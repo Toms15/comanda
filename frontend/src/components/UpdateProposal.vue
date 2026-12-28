@@ -4,7 +4,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { watchForUpdates } from '../update'
 
-const { available, apply, postpone } = watchForUpdates()
+const { available, applying, problem, apply, postpone } = watchForUpdates()
 </script>
 
 <template>
@@ -13,12 +13,15 @@ const { available, apply, postpone } = watchForUpdates()
     <Alert role="status">
       <RefreshCw aria-hidden="true" />
       <AlertDescription class="flex flex-wrap items-center gap-x-6 gap-y-3 text-foreground">
-        <p class="flex-1 basis-60">
-          È disponibile una nuova versione. L'app si ricarica: prima finisci quello che stai facendo.
-        </p>
+        <div class="flex-1 basis-60">
+          <p>È disponibile una nuova versione. L'app si ricarica: prima finisci quello che stai facendo.</p>
+          <p v-if="problem" role="alert" class="font-semibold text-destructive">{{ problem }}</p>
+        </div>
         <div class="flex flex-wrap gap-3">
-          <Button type="button" variant="outline" @click="postpone">Più tardi</Button>
-          <Button type="button" @click="apply">Aggiorna ora</Button>
+          <Button type="button" variant="outline" :disabled="applying" @click="postpone">Più tardi</Button>
+          <Button type="button" :disabled="applying" @click="apply">
+            {{ applying ? 'Aggiornamento…' : 'Aggiorna ora' }}
+          </Button>
         </div>
       </AlertDescription>
     </Alert>

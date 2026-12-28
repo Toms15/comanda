@@ -20,6 +20,7 @@
 /public/index.html
 /public/manifest.json
 /public/sw.js
+/public/sw-consent.js
 /public/storage
 /storage/*.key
 /storage/pail

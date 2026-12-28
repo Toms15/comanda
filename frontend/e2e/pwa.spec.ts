@@ -69,26 +69,34 @@ test('the service worker leaves the API and missing files to the server', async 
   }
 })
 
-/** The app on its own origin, where a new version can be published without touching the real build. */
+/** The app on its own origin, where new versions can be published without touching the real build. */
 async function serveApp(upstream: string) {
-  let published = false
+  let version = ''
+  let broken: string[] = []
+  let delay = 0
   const server = createServer(async (request, response) => {
+    if (broken.includes(new URL(request.url!, upstream).pathname)) return response.destroy()
+    if (request.url?.startsWith('/index.html')) await new Promise((resolve) => setTimeout(resolve, delay))
     const answer = await fetch(new URL(request.url!, upstream))
     let body: string | Buffer = Buffer.from(await answer.arrayBuffer())
-    if (published && request.url === '/sw.js') {
+    if (version && request.url === '/sw.js') {
       const current = body.toString()
-      body = current.replace(/(url:"index\.html",revision:")[^"]+/, '$1next')
+      body = current.replace(/(url:"index\.html",revision:")[^"]+/, `$1${version}`)
       if (body === current) throw new Error('index.html is not in the precache')
     }
-    if (published && request.url?.startsWith('/index.html')) {
-      body = body.toString().replace('<title>Comanda', '<title>Comanda nuova')
+    if (version && request.url?.startsWith('/index.html')) {
+      body = body.toString().replace('<title>Comanda', `<title>Comanda ${version}`)
     }
     response.writeHead(answer.status, { 'Content-Type': answer.headers.get('Content-Type') ?? '' }).end(body)
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
-    publishNewVersion: () => void (published = true),
+    publish: (name: string) => void (version = name),
+    /** Requests for these paths fail as with no connection. */
+    breakPaths: (...paths: string[]) => void (broken = paths),
+    /** Makes every download of a new version last this long. */
+    slowDown: (milliseconds: number) => void (delay = milliseconds),
     close: () => {
       server.closeAllConnections()
       server.close()
@@ -96,36 +104,150 @@ async function serveApp(upstream: string) {
   }
 }
 
+const updateTest = test.extend<{ app: Awaited<ReturnType<typeof serveApp>> }>({
+  app: async ({ baseURL }, use) => {
+    const app = await serveApp(baseURL!)
+    await use(app)
+    app.close()
+  },
+})
+
 const returnToForeground = (page: Page) =>
   page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')))
+const proposal = (page: Page) => page.getByRole('status').filter({ hasText: 'nuova versione' })
+const updateNow = (page: Page) => proposal(page).getByRole('button', { name: 'Aggiorna ora' })
 
-test('a new version is proposed and applied only when the user asks', async ({ page, baseURL }) => {
-  const app = await serveApp(baseURL!)
-  try {
-    const proposal = page.getByRole('status').filter({ hasText: 'nuova versione' })
+updateTest('a new version is proposed and applied only when the user asks', async ({ page, app }) => {
+  await page.goto(app.url)
+  await readyOffline(page)
+  await expect(proposal(page)).toBeHidden()
+
+  // Found while the app stays open, even though it is the very first visit.
+  app.publish('nuova')
+  await returnToForeground(page)
+  await expect(proposal(page)).toBeVisible()
+  await proposal(page).getByRole('button', { name: 'Più tardi' }).click()
+  await expect(proposal(page)).toBeHidden()
+
+  // Reloading still opens the old version, and proposes the new one again.
+  await page.reload()
+  await expect(proposal(page)).toBeVisible()
+  await expect(page).toHaveTitle('Comanda')
+
+  await updateNow(page).click()
+  await expect(page).toHaveTitle('Comanda nuova')
+  await expect(page.getByRole('heading', { name: 'Accedi a Comanda' })).toBeVisible()
+  await expect(proposal(page)).toBeHidden()
+})
+
+updateTest('closing the app never applies a new version, and each one needs its own approval', async ({ context, app }) => {
+  const reopen = async () => {
+    await Promise.all(context.pages().map((page) => page.close()))
+    // With no page left, a waiting version would become active now.
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const page = await context.newPage()
+    await page.goto(app.url)
+    return page
+  }
+
+  let page = await reopen()
+  await readyOffline(page)
+  app.publish('due')
+  await returnToForeground(page)
+  await expect(proposal(page)).toBeVisible()
+
+  for (let opening = 0; opening < 2; opening++) {
+    page = await reopen()
+    await expect(page).toHaveTitle('Comanda')
+    await expect(proposal(page)).toBeVisible()
+  }
+
+  // The old version is still whole on the device.
+  await context.setOffline(true)
+  page = await reopen()
+  await expect(page).toHaveTitle('Comanda')
+  await expect(page.getByRole('heading', { name: 'Accedi a Comanda' })).toBeVisible()
+  await context.setOffline(false)
+
+  page = await reopen()
+  await updateNow(page).click()
+  await expect(page).toHaveTitle('Comanda due')
+
+  app.publish('tre')
+  page = await reopen()
+  await expect(proposal(page)).toBeVisible()
+  page = await reopen()
+  await expect(page).toHaveTitle('Comanda due')
+  await updateNow(page).click()
+  await expect(page).toHaveTitle('Comanda tre')
+})
+
+for (const [failure, path] of [
+  ['no connection', '/sw.js'],
+  ['a failed download', '/index.html'],
+] as const) {
+  updateTest(`with ${failure} the update explains what to do and is not applied later`, async ({ page, app }) => {
     await page.goto(app.url)
     await readyOffline(page)
-    await expect(proposal).toBeHidden()
-
-    // Found while the app stays open, even though it is the very first visit.
-    app.publishNewVersion()
+    if (path === '/index.html') app.breakPaths(path)
+    app.publish('nuova')
     await returnToForeground(page)
-    await expect(proposal).toBeVisible()
-    await proposal.getByRole('button', { name: 'Più tardi' }).click()
-    await expect(proposal).toBeHidden()
+    await expect(proposal(page)).toBeVisible()
+    app.breakPaths(path)
 
-    // Reloading still opens the old version, and proposes the new one again.
-    await page.reload()
-    await expect(proposal).toBeVisible()
+    await updateNow(page).click()
+    await expect(page.getByRole('alert')).toContainText('Controlla la connessione e riprova')
     await expect(page).toHaveTitle('Comanda')
 
-    await proposal.getByRole('button', { name: 'Aggiorna ora' }).click()
+    // The approval is over: with the connection back, the new version is proposed again and not applied.
+    app.breakPaths()
+    await page.reload()
+    await expect(proposal(page)).toBeVisible()
+    await expect(page).toHaveTitle('Comanda')
+
+    await updateNow(page).click()
     await expect(page).toHaveTitle('Comanda nuova')
-    await expect(page.getByRole('heading', { name: 'Accedi a Comanda' })).toBeVisible()
-    await expect(proposal).toBeHidden()
-  } finally {
-    app.close()
-  }
+  })
+}
+
+updateTest('an update asked while a refused one is still downloading is applied', async ({ page, app }) => {
+  await page.goto(app.url)
+  await readyOffline(page)
+  app.publish('due')
+  await returnToForeground(page)
+  await expect(proposal(page)).toBeVisible()
+
+  app.publish('tre')
+  app.slowDown(1500)
+  await returnToForeground(page)
+  await expect
+    .poll(() => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration())?.installing))
+    .toBe(true)
+  // Long enough for the new worker to look for the consent and not find it.
+  await page.waitForTimeout(500)
+  await updateNow(page).click()
+  await expect(page).toHaveTitle('Comanda tre')
+})
+
+updateTest('an update asked in one tab never reloads the other', async ({ page, context, app }) => {
+  await page.goto(app.url)
+  await readyOffline(page)
+  app.publish('nuova')
+  const other = await context.newPage()
+  await other.goto(app.url)
+  await expect(proposal(other)).toBeVisible()
+
+  await updateNow(page).click()
+  await expect(page).toHaveTitle('Comanda nuova')
+  await expect(other).toHaveTitle('Comanda')
+  await expect(proposal(other)).toBeVisible()
+
+  let loads = 0
+  other.on('load', () => loads++)
+  await updateNow(other).click()
+  await expect(other).toHaveTitle('Comanda nuova')
+  await expect(proposal(other)).toBeHidden()
+  expect(loads).toBe(1)
 })
 
 test.describe('on an iPad', () => {
@@ -145,6 +267,11 @@ test.describe('on an iPad', () => {
 
     await page.getByRole('button', { name: 'Continua nel browser' }).click()
     await expect(page.getByRole('heading', { name: 'Accedi a Comanda' })).toBeVisible()
+
+    // The choice is remembered on this device.
+    await page.reload()
+    await expect(page.getByRole('heading', { name: 'Accedi a Comanda' })).toBeVisible()
+    await expect(guide(page)).toBeHidden()
   })
 
   test('the installed app opens without the guide', async ({ page }) => {

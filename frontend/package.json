@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "npm run clean && vite build --watch",
     "build": "npm run typecheck && npm run clean && vite build",
-    "clean": "node -e \"for (const name of ['assets', 'icons', 'index.html', 'manifest.json', 'sw.js']) fs.rmSync('../backend/public/' + name, { recursive: true, force: true })\"",
+    "clean": "node -e \"for (const name of ['assets', 'icons', 'index.html', 'manifest.json', 'sw.js', 'sw-consent.js']) fs.rmSync('../backend/public/' + name, { recursive: true, force: true })\"",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test"

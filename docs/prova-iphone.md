@@ -12,7 +12,15 @@ Installa `cloudflared` (una volta sola):
 brew install cloudflared
 ```
 
-In `backend/.env`:
+Salva una copia della configurazione, da ripristinare alla fine:
+
+```sh
+cp -n backend/.env backend/.env.backup
+```
+
+Se `backend/.env.backup` esiste già, `-n` non lo sovrascrive: una prova precedente non è stata chiusa. Esegui prima il ripristino del passo 5.
+
+Poi, in `backend/.env`, imposta queste righe, modificando quelle già presenti:
 
 ```sh
 SANCTUM_STATEFUL_DOMAINS=comanda.test,*.trycloudflare.com
@@ -51,16 +59,23 @@ cloudflared tunnel --url https://comanda.test --http-host-header comanda.test --
 | Chiudi l'app dal selettore, attiva la modalità aereo (Wi-Fi spento) e riaprila | Si apre subito nell'area dell'utente, senza login |
 | Tocca «Esci» in modalità aereo | Un messaggio dice che il server non risponde; l'utente resta dentro |
 | Togli la modalità aereo, cambia un testo, esegui `npm run build`, poi metti l'app in secondo piano e riaprila | Compare «È disponibile una nuova versione»; nulla cambia finché non tocchi «Aggiorna ora» |
+| Prima di toccare «Aggiorna ora», chiudi l'app dal selettore e riaprila | Si apre la versione vecchia e la proposta ricompare |
 | Ruota l'iPhone in orizzontale | Notch e barra in basso non coprono testi o pulsanti |
 
-Mentre l'app è aperta, anche in secondo piano, la versione non cambia mai da sola. Se invece la chiudi del tutto dopo la proposta, alla riapertura il sistema può usare direttamente la versione nuova, già scaricata: non c'è lavoro in corso da perdere, ma è meglio non pubblicare versioni durante una serata.
+La versione non cambia mai da sola, neanche se chiudi del tutto l'app e la riapri: resta quella vecchia e la proposta ricompare, se c'è rete. Per aggiornare serve la connessione. Se manca, un messaggio lo dice e la versione vecchia continua a funzionare.
 
 iOS può ignorare l'orientamento orizzontale del manifest: in quel caso si gira il dispositivo a mano.
 
 ## 5. Chiudere
 
 1. Ferma `cloudflared` con `Ctrl+C`: l'indirizzo smette di funzionare.
-2. Togli le due modifiche da `backend/.env` ed esegui `php artisan config:clear`.
+2. Ripristina la configurazione, dalla cartella principale del progetto:
+
+   ```sh
+   mv backend/.env.backup backend/.env
+   cd backend && php artisan config:clear
+   ```
+
 3. Elimina l'app dall'iPhone: è legata a quell'indirizzo. A ogni nuovo tunnel va reinstallata.
 
 ## Se qualcosa non va

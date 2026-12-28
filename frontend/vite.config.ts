@@ -9,7 +9,7 @@ export default defineConfig({
     vue(),
     tailwindcss(),
     VitePWA({
-      // A new version waits until the user asks for it: src/update.ts registers the worker and proposes it.
+      // src/update.ts registers the worker and proposes new versions; public/sw-consent.js refuses them until approved.
       registerType: 'prompt',
       injectRegister: false,
       // Many servers, Herd included, do not know the .webmanifest type.
@@ -37,7 +37,8 @@ export default defineConfig({
         // Only our output: the folder also holds Laravel's files. The plugin adds the manifest.
         globPatterns: ['index.html', 'assets/**/*', 'icons/**/*'],
         inlineWorkboxRuntime: true,
-        // Without it the page of the very first visit is not controlled, and an update would not wait for it.
+        importScripts: ['/sw-consent.js'],
+        // Without it the page of the very first visit is not controlled, and its resources would not come from the device.
         clientsClaim: true,
         navigateFallback: '/index.html',
         // As in backend/routes/web.php: the API, Sanctum, Laravel's health check and files are never the app shell.
