@@ -126,3 +126,20 @@ test('a camera suspended by the device is explained, and works again when it com
   setMuted(true)
   expect(scanner.state.value).toBe('off')
 })
+
+test('a camera that starts suspended is shown at once, and reads when the device frees it', async () => {
+  const { scanner, openCamera, show, frame } = setUp()
+  const { track, stream } = fakeStream()
+  track.muted = true
+  openCamera.mockResolvedValueOnce(stream)
+
+  void scanner.start()
+  await vi.waitFor(() => expect(scanner.state.value).toBe('suspended'))
+  expect(show).toHaveBeenLastCalledWith(stream)
+
+  track.muted = false
+  track.dispatchEvent(new Event('unmute'))
+  expect(scanner.state.value).toBe('scanning')
+  frame('contenuto')
+  await vi.waitFor(() => expect(scanner.reading.value?.text).toBe('contenuto'))
+})

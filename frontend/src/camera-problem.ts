@@ -37,7 +37,7 @@ const DENIED_IN_APP: ScanProblem = {
   steps: [
     "Chiudi del tutto l'app: apri il selettore delle app e trascinala verso l'alto.",
     'Riaprila, torna qui e tocca «Avvia fotocamera». Alla richiesta scegli «Consenti».',
-    'Se la richiesta non compare, apri Impostazioni, poi Apps, poi Safari (sui sistemi meno recenti Safari è già in Impostazioni). In «Fotocamera» scegli «Chiedi», poi riapri questa app.',
+    'Se la richiesta non compare, apri Impostazioni, poi App, poi Safari (sui sistemi meno recenti Safari è già in Impostazioni). In «Fotocamera» scegli «Chiedi», poi riapri questa app.',
     "Non eliminare l'app dalla schermata Home: cancelleresti i dati non ancora inviati.",
   ],
 }
@@ -48,6 +48,6 @@ const DENIED_IN_BROWSER: ScanProblem = {
     "In Safari tocca il pulsante del menu nella barra dell'indirizzo, poi «Impostazioni sito web». Se non lo vedi, tocca prima i tre puntini.",
     'In «Fotocamera» scegli «Consenti».',
     'Ricarica la pagina e tocca «Avvia fotocamera».',
-    'Se non basta, apri Impostazioni, poi Apps, poi Safari (sui sistemi meno recenti Safari è già in Impostazioni), e in «Fotocamera» scegli «Chiedi».',
+    'Se non basta, apri Impostazioni, poi App, poi Safari (sui sistemi meno recenti Safari è già in Impostazioni), e in «Fotocamera» scegli «Chiedi».',
   ],
 }

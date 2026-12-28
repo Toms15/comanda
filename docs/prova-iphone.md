@@ -115,7 +115,7 @@ Il valore misurato dal software **non** è quello dell'iPhone. In Chromium, con 
 
 | | Prova | Risultato atteso | Esito |
 | --- | --- | --- | --- |
-| 11 | Nell'app installata: chiudila e riaprila, avvia la fotocamera e scegli **Non consentire**. Se iOS non lo chiede più, scegli «Non consentire» in Impostazioni → Apps → Safari → Fotocamera | Compaiono le istruzioni per l'app installata | |
+| 11 | Nell'app installata: chiudila e riaprila, avvia la fotocamera e scegli **Non consentire**. Se iOS non lo chiede più, scegli «Non consentire» in Impostazioni → App → Safari → Fotocamera | Compaiono le istruzioni per l'app installata | |
 | 12 | Segui le istruzioni alla lettera | La fotocamera riparte. Se un passaggio non corrisponde, scrivi qui quello giusto | |
 | 13 | Togli la modalità aereo. In Safari apri `/prova-qr` sull'indirizzo del tunnel (nella guida tocca «Continua nel browser») e nega il permesso | Compaiono le istruzioni per Safari | |
 | 14 | Segui le istruzioni alla lettera | La fotocamera riparte. Se un passaggio non corrisponde, scrivi qui quello giusto | |

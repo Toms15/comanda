@@ -69,8 +69,8 @@ export function createQrScanner({ openCamera, loadReader, show, interval = 100 }
       const follow = () => {
         if (current !== attempt) return
         state.value = opened.getTracks().some((track) => track.muted) ? 'suspended' : 'scanning'
-        // Again after a suspension, which may have paused the picture.
-        if (state.value === 'scanning') show(opened)
+        // Also after a suspension, which may have paused the picture.
+        show(opened)
       }
       for (const track of opened.getTracks()) {
         // Only the device ends a track by itself: stopping it from here fires no event.
