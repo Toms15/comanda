@@ -186,19 +186,56 @@ describe('after a save with no answer', () => {
     expect(priceList.products()).toEqual(['Tè'])
   })
 
-  test('a new product that had been created, then corrected, becomes one product and not two', async () => {
-    const priceList = await openPriceList(drinks, 'offline', withTea, 'offline', withTea)
+  test('a new product already in the list, then corrected, is never changed: it could be of another admin', async () => {
+    const corrected = list(category(1, 'Bibite', [product(4, 'Tè', 250), product(5, 'Tè freddo', 250)]))
+    const priceList = await openPriceList(drinks, 'offline', withTea, corrected)
     const attempt = {}
 
     await priceList.saveProduct(tea, null, attempt)
-    await priceList.saveProduct({ ...tea, name: 'Tè freddo' }, null, attempt)
-    expect(await priceList.saveProduct(tea, null, attempt)).toBeNull()
+    const refusal = await priceList.saveProduct({ ...tea, name: 'Tè freddo' }, null, attempt)
+    expect(refusal?.fields.name).toBe(
+      '«Tè» è già nel listino, forse dal tentativo precedente. Annulla e modifica quello, o salva di nuovo per creare anche questo.',
+    )
+    expect(priceList.requests.map(({ method }) => method)).toEqual(['POST', 'GET'])
 
-    expect(priceList.requests.slice(1)).toEqual([
-      { method: 'GET', path: '/api/admin/price-list', body: undefined },
-      { method: 'PATCH', path: '/api/admin/products/4', body: { name: 'Tè freddo' } },
-      { method: 'PATCH', path: '/api/admin/products/4', body: { name: 'Tè' } },
-    ])
+    // Asked again, knowing it: a second product.
+    expect(await priceList.saveProduct({ ...tea, name: 'Tè freddo' }, null, attempt)).toBeNull()
+    expect(priceList.requests.at(-1)).toMatchObject({ method: 'POST', body: { name: 'Tè freddo' } })
+  })
+
+  test('an item created meanwhile with the same name and another price is not taken for ours', async () => {
+    const priceList = await openPriceList(drinks, 'offline', list(category(1, 'Bibite', [product(4, 'Tè', 300)])))
+    const attempt = {}
+
+    await priceList.saveProduct(tea, null, attempt)
+    expect((await priceList.saveProduct(tea, null, attempt))?.fields.name).toContain('è già nel listino')
+    expect(priceList.requests.map(({ method }) => method)).toEqual(['POST', 'GET'])
+  })
+
+  test('a product that was there before the first attempt is never touched nor taken for the new one', async () => {
+    const duplicate = { status: 422, data: { errors: { name: ['Esiste già.'] } } }
+    const priceList = await openPriceList(drinks, 'offline', drinks, duplicate, drinks, 'offline', drinks, drinks)
+    const attempt = {}
+
+    // The same as an existing one: the server refuses it, but the answer is lost.
+    await priceList.saveProduct(waterForm, null, attempt)
+    expect((await priceList.saveProduct(waterForm, null, attempt))?.fields.name).toBe('Esiste già.')
+
+    await priceList.saveProduct(waterForm, null, attempt)
+    expect(await priceList.saveProduct({ ...waterForm, name: 'Vino', price: '5' }, null, attempt)).toBeNull()
+
+    expect(priceList.requests.map(({ method }) => method)).toEqual(['POST', 'GET', 'POST', 'GET', 'POST', 'GET', 'POST'])
+    expect(priceList.requests.at(-1)?.body).toEqual({ category_id: 1, name: 'Vino', price_cents: 500, active: true })
+  })
+
+  test('a category that was there before the first attempt is never touched', async () => {
+    const priceList = await openPriceList(drinks, 'offline', drinks, drinks)
+    const attempt = {}
+
+    await priceList.saveCategory({ name: 'Bibite', active: true }, null, attempt)
+    await priceList.saveCategory({ name: 'Birre', active: true }, null, attempt)
+
+    expect(priceList.requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/admin/categories', body: { name: 'Birre' } })
   })
 
   test('a new product that had not been created is sent again', async () => {

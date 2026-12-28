@@ -21,8 +21,8 @@ type Fields = Record<string, unknown>
  */
 export type Attempt = {
   sent?: Fields
-  /** The new item, once we know that a save with no answer had created it. */
-  created?: Fields & { id: number }
+  /** For a new item, the ids already in the list before sending it: none of them can be the new one. */
+  known?: number[]
 }
 
 /** Why a save failed, in Italian: next to each field, or as a whole. */
@@ -87,31 +87,35 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
     fields: Fields,
     original: (Fields & { id: number }) | null,
     attempt: Attempt,
-    listed: () => (Fields & { id: number })[],
+    listed: () => (Fields & { id: number; name: string })[],
   ) =>
     inTurn(async () => {
-      if (!original && !attempt.created && attempt.sent) {
-        // Names are unique: if the item is in the list as it was sent, that save had worked.
+      if (!original && attempt.sent) {
         const { ok, result } = await refresh()
         if (!ok) return explainSave(result)
-        const { sent } = attempt
-        attempt.created = listed().find((item) => Object.keys(sent).every((key) => item[key] === sent[key]))
+        const { sent, known } = attempt
         attempt.sent = undefined
+        const found = listed().find(({ id, name }) => name === sent.name && !known?.includes(id))
+        if (found) {
+          // Either that save had worked or another admin has just added the same: no way to tell, so it is never changed.
+          if (Object.keys(fields).every((key) => found[key] === fields[key])) return null
+          return { fields: { name: explainFound(found.name) }, message: null }
+        }
       }
 
-      const before = original ?? attempt.created
       const sent = attempt.sent ?? {}
+      const known = listed().map(({ id }) => id)
       // Only the differences, to leave alone what another device may have changed meanwhile. What was sent without an
       // answer goes again even if it is back to the original value: the server may hold the other one.
-      const changes = before
-        ? Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== before[key] || key in sent))
+      const changes = original
+        ? Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== original[key] || key in sent))
         : fields
       if (Object.keys(changes).length === 0) return null
-      const { ok, result, unanswered } = before
-        ? await request('PATCH', `${path}/${before.id}`, changes)
+      const { ok, result, unanswered } = original
+        ? await request('PATCH', `${path}/${original.id}`, changes)
         : await request('POST', path, changes)
       if (ok) return null
-      if (unanswered) attempt.sent = { ...sent, ...changes }
+      if (unanswered) Object.assign(attempt, { sent: { ...sent, ...changes }, known })
       // Another device may have changed the list.
       if (result?.status === 422 || result?.status === 404) await refresh()
       return explainSave(result)
@@ -223,6 +227,10 @@ function explainSave(result: ApiResult | null): Refusal {
     if (Object.keys(fields).length > 0) return { fields, message: null }
   }
   return whole(`${SERVER_PROBLEM} Quello che hai scritto resta qui: riprova tra poco.`)
+}
+
+function explainFound(name: string): string {
+  return `«${name}» è già nel listino, forse dal tentativo precedente. Annulla e modifica quello, o salva di nuovo per creare anche questo.`
 }
 
 function explainMove(result: ApiResult | null): string {

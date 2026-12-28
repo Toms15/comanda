@@ -259,3 +259,60 @@ test('closing the form leaves the page where it was, even if a click gives no fo
     expect(await scroll()).toBe(before)
   }
 })
+
+test.describe('while the list is uncertain', () => {
+  let reloads = 0
+  let answer: (route: Route) => unknown
+
+  test.beforeEach(async ({ page }) => {
+    const now = Date.now()
+    await addCategory(page, `Vini ${now}`)
+    await addCategory(page, `Vini ${now} bis`)
+    await page.clock.install()
+    reloads = 0
+    answer = (route) => route.abort()
+    await page.route('**/api/admin/price-list', (route) => {
+      reloads++
+      return answer(route)
+    })
+    await page.route('**/api/admin/categories/order', (route) => route.abort())
+  })
+  const makeUncertain = (page: Page) => page.getByRole('button', { name: /^Sposta su Vini/ }).last().click()
+  const notice = (page: Page) => page.getByRole('alert').filter({ hasText: 'potrebbe non essere aggiornato' })
+
+  test('it is not loaded again after leaving the area', async ({ page }) => {
+    const held: Route[] = []
+    answer = (route) => void held.push(route)
+    await makeUncertain(page)
+    await expect.poll(() => held.length).toBe(1)
+
+    await page.getByRole('link', { name: 'Prova lettura QR' }).click()
+    await expect(page.getByRole('heading', { name: 'Prova QR' })).toBeVisible()
+    const failed = page.waitForEvent('requestfailed')
+    await held[0]!.abort()
+    await failed
+    for (let i = 0; i < 3; i++) await page.clock.runFor(4000)
+    expect(reloads).toBe(1)
+  })
+
+  test('it is loaded again only while the app is visible', async ({ page }) => {
+    const show = (visible: boolean) =>
+      page.evaluate((visible) => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: !visible })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }, visible)
+    await makeUncertain(page)
+    await expect(notice(page)).toBeVisible()
+    await expect.poll(async () => (await page.clock.runFor(4000), reloads)).toBeGreaterThan(1)
+
+    await show(false)
+    await page.clock.runFor(4000)
+    const before = reloads
+    for (let i = 0; i < 3; i++) await page.clock.runFor(4000)
+    expect(reloads).toBe(before)
+
+    answer = (route) => route.continue()
+    await show(true)
+    await expect(notice(page)).toBeHidden()
+  })
+})

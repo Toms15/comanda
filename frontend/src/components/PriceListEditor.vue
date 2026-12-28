@@ -35,17 +35,23 @@ async function load() {
 /** While the list may be old it is loaded again until the server answers. An open form does so when it is saved again. */
 const RELOAD_EVERY = 3000
 let reload: ReturnType<typeof setTimeout> | undefined
+let left = false
 
 async function reloadUncertain() {
   clearTimeout(reload)
-  if (!uncertain.value || openDraft.value) return
+  if (left || document.hidden || !uncertain.value || openDraft.value) return
   await priceList.load()
   clearTimeout(reload)
-  if (uncertain.value) reload = setTimeout(reloadUncertain, RELOAD_EVERY)
+  if (uncertain.value && !left) reload = setTimeout(reloadUncertain, RELOAD_EVERY)
 }
 
 watch([uncertain, openDraft], reloadUncertain)
-onUnmounted(() => clearTimeout(reload))
+onMounted(() => document.addEventListener('visibilitychange', reloadUncertain))
+onUnmounted(() => {
+  left = true
+  clearTimeout(reload)
+  document.removeEventListener('visibilitychange', reloadUncertain)
+})
 
 /** `event`, because in Safari a click does not focus the button: `activeElement` would not be it. */
 function open(event: Event, draft: Draft) {
@@ -117,14 +123,13 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
     <!-- Sticky: the list can be long, and the message is about the rows below. -->
     <Alert v-if="uncertain && !openDraft" variant="destructive" class="sticky top-2 z-10">
       <CircleAlert aria-hidden="true" />
-      <AlertDescription>
-        Non sappiamo se l'ultima modifica è stata salvata: il listino qui sotto potrebbe non essere aggiornato. Controlla la
-        connessione: appena il server risponde si aggiorna da solo, poi potrai modificarlo.
+      <AlertDescription class="max-sm:text-base">
+        Modifica incerta: il listino potrebbe non essere aggiornato. Controlla la rete.
       </AlertDescription>
     </Alert>
     <Alert v-else-if="problem" variant="destructive" class="sticky top-2 z-10">
       <CircleAlert aria-hidden="true" />
-      <AlertDescription>{{ problem }}</AlertDescription>
+      <AlertDescription class="max-sm:text-base">{{ problem }}</AlertDescription>
     </Alert>
 
     <template v-if="!categories">
