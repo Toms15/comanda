@@ -49,6 +49,7 @@ Il service worker è attivo anche su https://comanda.test: dopo una build la pag
 - Precache: un file oltre 2 MiB fa fallire la build (vite-plugin-pwa), e un test E2E confronta tutti i file prodotti, wasm compreso, con il precache.
 - `frontend/src/session.ts` contiene utente, login e logout. L'ultimo utente è ricordato in `localStorage` e l'app si apre senza attendere il server: solo un 401 chiude la sessione, mai un errore di rete o del server. `router.ts` porta ogni ruolo alla propria area; `api.ts` è l'unico punto che parla con il server e recupera da solo un token CSRF scaduto.
 - Listino: `src/price-list.ts` (dati e salvataggi) e `src/components/PriceListEditor.vue`; sul server `PriceListController`. È solo online. Ogni modifica risponde con il listino intero e invia solo i campi cambiati, così due dispositivi admin non si sovrascrivono. L'ordine si invia come elenco completo di id: se nel frattempo il listino è cambiato, il server risponde 409.
+- Modifica senza risposta (rete assente, timeout, 5xx): il server potrebbe averla salvata. Il modulo reinvia i campi già inviati anche se tornano al valore di prima, una creazione controlla prima se il prodotto esiste già, e il listino resta segnalato come incerto e bloccato finché non si ricarica. Mai mostrare «Salvato» o un prezzo come sicuro in questo stato.
 - Prodotti e categorie non si eliminano: si disattivano. Gli id dei prodotti finiscono nei QR degli ordini, quindi restano interi brevi e non si riusano mai. I nomi sono unici, così un salvataggio ripetuto dopo una risposta persa non crea doppioni.
 - Prezzi: `src/money.ts` converte il testo in centesimi interi e viceversa, senza passare dai decimali.
 - `AdminView` si carica su richiesta, come `/prova-qr`, per non pesare su cassa e operatore.
@@ -70,7 +71,7 @@ Il service worker è attivo anche su https://comanda.test: dopo una build la pag
 - Moduli TypeScript piccoli con named export. Dipendenze al minimo.
 - L'interfaccia parte dai componenti e dai [blocchi](https://www.shadcn-vue.com/blocks) di shadcn-vue. Di un blocco si tiene solo ciò che serve: via dati finti, voci inventate, file e dipendenze inutilizzati.
 - Dopo ogni `add`, adegua il sorgente in `components/ui/` e non i singoli usi: tocco di almeno 48×48 px, testi grandi, focus ben visibile. Non sovrascrivere i componenti già adattati. Le animazioni (`animate-in`…) vengono da `tw-animate-css`; `style.css` le spegne con `prefers-reduced-motion`.
-- Eccezione voluta ai 48 px della spec, solo per l'area admin: senza tocco i controlli hanno le dimensioni standard di shadcn. Le dà la variante `compact:` definita in `style.css`, attiva dentro `data-area="admin"` se nessun puntatore è `coarse`. Un componente nuovo parte da 48 px e aggiunge le misure `compact:`. Cassa, operatore e login restano sempre grandi.
+- Eccezione voluta ai 48 px della spec, solo per l'area admin: senza tocco i controlli hanno le dimensioni standard di shadcn. Le dà la variante `compact:` definita in `style.css`, attiva in tutta la pagina, finestre di dialogo comprese, quando contiene un elemento con `data-area="admin"` e nessun puntatore è `coarse`. Un componente nuovo parte da 48 px e aggiunge le misure `compact:`. Cassa, operatore e login restano sempre grandi.
 - Solo tema chiaro. Nessun font o risorsa da CDN.
 - Niente Livewire, Inertia, rendering lato server o WebSocket.
 

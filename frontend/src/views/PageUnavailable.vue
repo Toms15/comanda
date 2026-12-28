@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { CircleAlert } from '@lucide/vue'
+import { useRoute } from 'vue-router'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+
+// A role's own area is where «Torna all'app» leads: from there it would open this page again.
+const isHome = useRoute().meta.role !== undefined
 
 const reload = () => location.reload()
 </script>
@@ -12,12 +16,12 @@ const reload = () => location.reload()
       <CircleAlert aria-hidden="true" />
       <AlertDescription>
         <p class="font-bold">Questa pagina non si è aperta.</p>
-        <p>Collegati a internet e tocca «Ricarica». Il resto dell'app continua a funzionare.</p>
+        <p>Collegati a internet e tocca «Ricarica».<template v-if="!isHome"> Il resto dell'app continua a funzionare.</template></p>
       </AlertDescription>
     </Alert>
     <div class="flex flex-wrap gap-3">
       <Button type="button" @click="reload">Ricarica</Button>
-      <Button as-child variant="outline">
+      <Button v-if="!isHome" as-child variant="outline">
         <RouterLink to="/">Torna all'app</RouterLink>
       </Button>
     </div>

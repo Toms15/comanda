@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import type { ApiResult } from './api'
+import { createApi, type ApiResult } from './api'
 import { createPriceList } from './price-list'
 
 type Request = { method: string; path: string; body: unknown }
@@ -12,13 +12,13 @@ const list = (...categories: unknown[]): Reply => ({ status: 200, data: { catego
 const drinks = list(category(1, 'Bibite', [product(1, 'Acqua'), product(2, 'Birra', 450), product(3, 'Cola', 300)]))
 
 /** Opens the price list against a scripted server, which gives its replies in order. The first one loads the list. */
-async function openPriceList(...replies: Reply[]) {
+async function openPriceList(...replies: (Reply | Promise<Reply>)[]) {
   const requests: Request[] = []
   let denials = 0
   const priceList = createPriceList(
     async (method, path, body) => {
       requests.push({ method, path, body })
-      const reply = replies.shift()
+      const reply = await replies.shift()
       if (!reply) throw new Error(`Unexpected request to ${path}`)
       if (reply === 'offline') throw new TypeError('Failed to fetch')
       return { status: 200, data: null, retryAfter: null, ...reply }
@@ -121,6 +121,7 @@ describe('saving', () => {
   test.each<[string, Reply, string]>([
     ['no network', 'offline', 'Il server non risponde. Quello che hai scritto resta qui: controlla la connessione e tocca di nuovo «Salva».'],
     ['a server error', { status: 500 }, 'Il server ha avuto un problema. Quello che hai scritto resta qui: riprova tra poco.'],
+    ['a hotspot page', { status: 200 }, 'Il server ha avuto un problema. Quello che hai scritto resta qui: riprova tra poco.'],
   ])('with %s says what to do and keeps the list', async (_case, reply, message) => {
     const priceList = await openPriceList(drinks, reply)
 
@@ -133,6 +134,146 @@ describe('saving', () => {
 
     expect((await priceList.saveProduct(waterForm, null))?.message).toContain('Accedi di nuovo')
     expect(priceList.denials()).toBe(1)
+  })
+})
+
+describe('after a save with no answer', () => {
+  const lost: [string, Reply][] = [
+    ['no answer', 'offline'],
+    ['a server error', { status: 500 }],
+    ['a hotspot page', { status: 200 }],
+  ]
+
+  test.each(lost)('%s: going back to the old values sends them again', async (_case, reply) => {
+    const priceList = await openPriceList(drinks, reply, reply, drinks)
+    const attempt = {}
+
+    await priceList.saveProduct({ ...waterForm, price: '1,50' }, water, attempt)
+    expect(priceList.uncertain.value).toBe(true)
+    await priceList.saveProduct({ ...waterForm, active: false }, water, attempt)
+    expect(await priceList.saveProduct(waterForm, water, attempt)).toBeNull()
+
+    expect(priceList.requests.map(({ body }) => body)).toEqual([
+      { price_cents: 150 },
+      { price_cents: 100, active: false },
+      { price_cents: 100, active: true },
+    ])
+    expect(priceList.uncertain.value).toBe(false)
+  })
+
+  test('a category goes back to active too', async () => {
+    const priceList = await openPriceList(drinks, 'offline', drinks)
+    const original = { id: 1, name: 'Bibite', active: true }
+    const attempt = {}
+
+    await priceList.saveCategory({ name: 'Bibite', active: false }, original, attempt)
+    await priceList.saveCategory({ name: 'Bibite', active: true }, original, attempt)
+
+    expect(priceList.requests.at(-1)?.body).toEqual({ active: true })
+  })
+
+  const tea = { categoryId: 1, name: 'Tè', price: '2,50', active: true }
+  const withTea = list(category(1, 'Bibite', [product(4, 'Tè', 250)]))
+
+  test('a new product that had been created is not created again', async () => {
+    const priceList = await openPriceList(drinks, 'offline', withTea)
+    const attempt = {}
+
+    await priceList.saveProduct(tea, null, attempt)
+    expect(await priceList.saveProduct(tea, null, attempt)).toBeNull()
+
+    expect(priceList.requests.map(({ method }) => method)).toEqual(['POST', 'GET'])
+    expect(priceList.products()).toEqual(['Tè'])
+  })
+
+  test('a new product that had been created, then corrected, becomes one product and not two', async () => {
+    const priceList = await openPriceList(drinks, 'offline', withTea, 'offline', withTea)
+    const attempt = {}
+
+    await priceList.saveProduct(tea, null, attempt)
+    await priceList.saveProduct({ ...tea, name: 'Tè freddo' }, null, attempt)
+    expect(await priceList.saveProduct(tea, null, attempt)).toBeNull()
+
+    expect(priceList.requests.slice(1)).toEqual([
+      { method: 'GET', path: '/api/admin/price-list', body: undefined },
+      { method: 'PATCH', path: '/api/admin/products/4', body: { name: 'Tè freddo' } },
+      { method: 'PATCH', path: '/api/admin/products/4', body: { name: 'Tè' } },
+    ])
+  })
+
+  test('a new product that had not been created is sent again', async () => {
+    const priceList = await openPriceList(drinks, 'offline', drinks, withTea)
+    const attempt = {}
+
+    await priceList.saveProduct(tea, null, attempt)
+    expect(await priceList.saveProduct(tea, null, attempt)).toBeNull()
+
+    expect(priceList.requests.map(({ method }) => method)).toEqual(['POST', 'GET', 'POST'])
+  })
+
+  test('nothing new is created until the list can be loaded', async () => {
+    const priceList = await openPriceList(drinks, 'offline', 'offline')
+    const attempt = {}
+
+    await priceList.saveProduct(tea, null, attempt)
+    expect((await priceList.saveProduct(tea, null, attempt))?.message).toContain('Il server non risponde')
+
+    expect(priceList.requests.map(({ method }) => method)).toEqual(['POST', 'GET'])
+  })
+
+  test('a refusal leaves no doubt', async () => {
+    const priceList = await openPriceList(drinks, { status: 401 })
+
+    await priceList.saveProduct({ ...waterForm, price: '1,50' }, water)
+    expect(priceList.uncertain.value).toBe(false)
+  })
+
+  test('a server that never answers gives control back', async () => {
+    const silent: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))
+    const priceList = createPriceList(createApi(silent, () => 'XSRF-TOKEN=token', 10), async () => {})
+
+    expect((await priceList.saveProduct(waterForm, null))?.message).toContain('Il server non risponde')
+  })
+})
+
+describe('one request at a time', () => {
+  /** A reply that arrives only when told. */
+  const held = (reply: Reply) => {
+    let answer = () => {}
+    const promise = new Promise<Reply>((resolve) => (answer = () => resolve(reply)))
+    return { promise, answer: () => answer() }
+  }
+  const settled = () => new Promise((resolve) => setTimeout(resolve))
+
+  test('a slow answer never replaces a newer list', async () => {
+    const slow = held(drinks)
+    const priceList = await openPriceList(drinks, slow.promise, list(category(1, 'Bibite', [product(4, 'Tè')])))
+
+    const load = priceList.load()
+    const save = priceList.saveProduct(waterForm, null)
+    await settled()
+    expect(priceList.requests.map(({ method }) => method)).toEqual(['GET'])
+
+    slow.answer()
+    await Promise.all([load, save])
+    expect(priceList.products()).toEqual(['Tè'])
+  })
+
+  test('an answer that knows nothing of the latest move does not undo it on screen', async () => {
+    const slow = held(drinks)
+    const reordered = held(list(category(1, 'Bibite', [product(2, 'Birra'), product(1, 'Acqua'), product(3, 'Cola')])))
+    const priceList = await openPriceList(drinks, slow.promise, reordered.promise)
+
+    const load = priceList.load()
+    const move = priceList.moveProduct(1, 1)
+    slow.answer()
+    await load
+    expect(priceList.products()).toEqual(['Birra', 'Acqua', 'Cola'])
+
+    reordered.answer()
+    await move
+    expect(priceList.products()).toEqual(['Birra', 'Acqua', 'Cola'])
   })
 })
 
@@ -168,13 +309,24 @@ describe('ordering', () => {
     expect(priceList.categories.value?.map(({ name }) => name)).toEqual(['Panini', 'Bibite'])
   })
 
-  test('with no network goes back to the saved order and says so', async () => {
-    const priceList = await openPriceList(drinks, 'offline')
+  test.each<[string, Reply, string]>([
+    ['no network', 'offline', 'Il server non risponde.'],
+    ['a server error', { status: 500 }, 'Il server ha avuto un problema.'],
+  ])('with %s goes back to the saved order, but as uncertain until the list is loaded again', async (_case, reply, message) => {
+    const reordered = list(category(1, 'Bibite', [product(2, 'Birra'), product(1, 'Acqua'), product(3, 'Cola')]))
+    const priceList = await openPriceList(drinks, reply, 'offline', reordered)
 
-    expect(await priceList.moveProduct(1, 1)).toBe(
-      "Il server non risponde: l'ordine non è cambiato. Controlla la connessione e riprova.",
-    )
+    expect(await priceList.moveProduct(1, 1)).toBe(`${message} Non sappiamo se il nuovo ordine è stato salvato.`)
     expect(priceList.products()).toEqual(['Acqua', 'Birra', 'Cola'])
+    expect(priceList.uncertain.value).toBe(true)
+
+    await priceList.load()
+    expect(priceList.uncertain.value).toBe(true)
+
+    // The order had been saved after all.
+    await priceList.load()
+    expect(priceList.uncertain.value).toBe(false)
+    expect(priceList.products()).toEqual(['Birra', 'Acqua', 'Cola'])
   })
 
   test('when another device has changed the list shows the new one', async () => {

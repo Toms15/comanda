@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 import { login } from './login'
 
 const dialog = (page: Page) => page.getByRole('dialog')
@@ -121,8 +121,17 @@ test('a move that fails with no network is undone and explained, even far down t
   await context.setOffline(true)
   await button(page, 'Sposta su Verdure').click()
   await expect(page.getByRole('alert')).toBeInViewport()
-  await expect(page.getByRole('alert')).toContainText("l'ordine non è cambiato")
+  await expect(page.getByRole('alert')).toContainText('potrebbe non essere aggiornato')
   await expect(productNames(page, 'Contorni')).toHaveText(['Insalata', 'Verdure'])
+
+  // Nothing can be changed starting from a list that may be old. It is loaded again by itself.
+  await expect(button(page, 'Modifica Verdure')).toBeDisabled()
+  await button(page, 'Modifica Verdure').click({ force: true })
+  await expect(dialog(page)).toBeHidden()
+  await context.setOffline(false)
+  await expect(page.getByRole('alert')).toBeHidden()
+  await button(page, 'Modifica Verdure').click()
+  await expect(dialog(page)).toBeVisible()
 })
 
 test('with no network the area opens, says so and tries again', async ({ page, context }) => {
@@ -153,4 +162,100 @@ test('an expired session asks to sign in, then the form is still there', async (
   await expect(dialog(page).getByLabel('Prezzo')).toHaveValue('4,50')
   await save(page)
   await expect(productNames(page, 'Birre')).toHaveText(['Birra rossa'])
+})
+
+test('after a lost answer the price shown is always the one on the server', async ({ page }) => {
+  await addCategory(page, 'Gelati')
+  await addProduct(page, 'Gelati', 'Cono', '1')
+  await addProduct(page, 'Gelati', 'Coppa', '2')
+  const loseAnswer = async (route: Route) => {
+    if (route.request().method() !== 'PATCH') return route.continue()
+    await route.fetch()
+    await route.abort()
+  }
+  const changePrice = async (name: string, price: string) => {
+    await button(page, `Modifica ${name}`).click()
+    await dialog(page).getByLabel('Prezzo').fill(price)
+    await page.route('**/api/admin/products/*', loseAnswer)
+    await save(page)
+    await expect(dialog(page).getByRole('alert')).toContainText('Il server non risponde')
+    await page.unroute('**/api/admin/products/*', loseAnswer)
+  }
+
+  // Back to the old price: it must really go back.
+  await changePrice('Cono', '1,50')
+  await dialog(page).getByLabel('Prezzo').fill('1,00')
+  await save(page)
+  await expect(dialog(page)).toBeHidden()
+
+  // Given up: the list shows what was saved.
+  await changePrice('Coppa', '2,50')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('row', { name: /Coppa/ })).toContainText('2,50 €')
+
+  await page.reload()
+  await expect(page.getByRole('row', { name: /Cono/ })).toContainText('1,00 €')
+  await expect(page.getByRole('row', { name: /Coppa/ })).toContainText('2,50 €')
+})
+
+test('while saving the form stays as it is, and is sent once', async ({ page }) => {
+  await addCategory(page, 'Caffetteria')
+  await button(page, 'Aggiungi prodotto a Caffetteria').click()
+  await dialog(page).getByLabel('Nome').fill('Caffè')
+  await dialog(page).getByLabel('Prezzo').fill('1,20')
+
+  const requests: Route[] = []
+  await page.route('**/api/admin/products', (route) => void requests.push(route))
+  await dialog(page).getByLabel('Prezzo').press('Enter')
+  await expect.poll(() => requests.length).toBe(1)
+
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Escape')
+  for (const name of ['Annulla', 'Chiudi', 'Salvataggio…']) {
+    await dialog(page).getByRole('button', { name }).click({ force: true })
+  }
+  await page.mouse.click(5, 5)
+  await expect(dialog(page)).toBeVisible()
+  await expect(dialog(page).getByLabel('Nome')).toBeDisabled()
+  await expect(dialog(page).getByRole('switch')).toBeDisabled()
+
+  await requests[0]!.abort()
+  await expect(dialog(page).getByRole('alert')).toContainText('Il server non risponde')
+  await expect(dialog(page).getByLabel('Nome')).toHaveValue('Caffè')
+  await expect(dialog(page).getByLabel('Prezzo')).toHaveValue('1,20')
+  await expect(dialog(page).getByLabel('Prezzo')).toBeFocused()
+
+  await save(page)
+  await expect.poll(() => requests.length).toBe(2)
+  await dialog(page).getByRole('button', { name: 'Salvataggio…' }).click({ force: true })
+  await requests[1]!.continue()
+  await expect(productNames(page, 'Caffetteria')).toHaveText(['Caffè'])
+  await page.waitForTimeout(300)
+  expect(requests).toHaveLength(2)
+})
+
+test('closing the form leaves the page where it was, even if a click gives no focus', async ({ page }) => {
+  // As in Safari, where clicking a button does not focus it.
+  await page.evaluate(() =>
+    document.addEventListener('mousedown', (event) => {
+      if ((event.target as Element).closest('button')) event.preventDefault()
+    }),
+  )
+  await addCategory(page, 'Amari')
+  await addProduct(page, 'Amari', 'Genziana', '3')
+  await page.setViewportSize({ width: 1180, height: 300 })
+  const scroll = () => page.evaluate(() => scrollY)
+
+  for (const end of ['Salva', 'Annulla']) {
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+    await button(page, 'Modifica Genziana').scrollIntoViewIfNeeded()
+    const before = await scroll()
+    expect(before).toBeGreaterThan(0)
+    await button(page, 'Modifica Genziana').click()
+    if (end === 'Salva') await dialog(page).getByLabel('Prezzo').fill('3,20')
+    await dialog(page).getByRole('button', { name: end }).click()
+    await expect(dialog(page)).toBeHidden()
+    await expect(button(page, 'Modifica Genziana')).toBeFocused()
+    expect(await scroll()).toBe(before)
+  }
 })

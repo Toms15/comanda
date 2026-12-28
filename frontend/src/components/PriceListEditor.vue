@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, useTemplateRef } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { CircleAlert, Pencil, Plus } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -14,14 +14,13 @@ import MoveButtons from './MoveButtons.vue'
 import PriceListDialog from './PriceListDialog.vue'
 
 const priceList = createPriceList(useApi(), useSession().check)
-const { categories } = priceList
+const { categories, uncertain } = priceList
 const problem = ref<string | null>(null)
 const loading = ref(false)
 /** Read aloud by screen readers. */
 const announcement = ref('')
 const heading = useTemplateRef<HTMLElement>('heading')
-const problemElement = useTemplateRef<HTMLElement>('problemElement')
-let opener: Element | null = null
+let opener: HTMLElement | null = null
 
 onMounted(load)
 
@@ -33,21 +32,40 @@ async function load() {
   loading.value = false
 }
 
-function open(draft: Draft) {
-  opener = document.activeElement
+/** While the list may be old it is loaded again until the server answers. An open form does so when it is saved again. */
+const RELOAD_EVERY = 3000
+let reload: ReturnType<typeof setTimeout> | undefined
+
+async function reloadUncertain() {
+  clearTimeout(reload)
+  if (!uncertain.value || openDraft.value) return
+  await priceList.load()
+  clearTimeout(reload)
+  if (uncertain.value) reload = setTimeout(reloadUncertain, RELOAD_EVERY)
+}
+
+watch([uncertain, openDraft], reloadUncertain)
+onUnmounted(() => clearTimeout(reload))
+
+/** `event`, because in Safari a click does not focus the button: `activeElement` would not be it. */
+function open(event: Event, draft: Draft) {
+  if (uncertain.value) return
+  opener = event.currentTarget as HTMLElement
   problem.value = null
   openDraft.value = draft
 }
 
-const editCategory = (category: Category | null) =>
-  open({
+const editCategory = (event: Event, category: Category | null) =>
+  open(event, {
+    attempt: {},
     kind: 'category',
     original: category && { id: category.id, name: category.name, active: category.active },
     form: { name: category?.name ?? '', active: category?.active ?? true },
   })
 
-const editProduct = (category: Category, product: Product | null) =>
-  open({
+const editProduct = (event: Event, category: Category, product: Product | null) =>
+  open(event, {
+    attempt: {},
     kind: 'product',
     original: product && { ...product, categoryId: category.id },
     form: {
@@ -63,8 +81,8 @@ async function close() {
   await nextTick()
   // The dialog gives the focus back in a timeout of its own: this one comes after it.
   setTimeout(() => {
-    const target = opener?.isConnected && opener !== document.body ? (opener as HTMLElement) : heading.value
-    target?.focus()
+    if (opener?.isConnected) opener.focus()
+    else heading.value?.focus({ preventScroll: true })
   })
 }
 
@@ -74,15 +92,13 @@ function saved(name: string) {
 }
 
 async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: number; name: string }[], index: number, step: -1 | 1) {
+  if (uncertain.value) return
   const item = items[index]!
   problem.value = null
   announcement.value = `${item.name}: posizione ${index + step + 1} di ${items.length}`
   const failure = await priceList[kind](item.id, step)
-  if (!failure) return
-  problem.value = failure
-  await nextTick()
-  // The list can be long, and the message is at its top.
-  problemElement.value?.scrollIntoView({ block: 'nearest' })
+  // An uncertain list has its own message, which goes away when the list is loaded again.
+  if (failure && !uncertain.value) problem.value = failure
 }
 </script>
 
@@ -90,7 +106,7 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
   <section class="mx-auto mb-10 flex w-full max-w-4xl flex-col gap-6" aria-labelledby="price-list-title">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 id="price-list-title" ref="heading" tabindex="-1" class="text-2xl font-bold outline-none">Listino</h2>
-      <Button v-if="categories?.length" type="button" @click="editCategory(null)">
+      <Button v-if="categories?.length" type="button" :aria-disabled="uncertain" @click="editCategory($event, null)">
         <Plus aria-hidden="true" />
         Aggiungi categoria
       </Button>
@@ -98,12 +114,18 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
 
     <p class="sr-only" role="status">{{ announcement }}</p>
 
-    <div v-if="problem" ref="problemElement">
-      <Alert variant="destructive">
-        <CircleAlert aria-hidden="true" />
-        <AlertDescription>{{ problem }}</AlertDescription>
-      </Alert>
-    </div>
+    <!-- Sticky: the list can be long, and the message is about the rows below. -->
+    <Alert v-if="uncertain && !openDraft" variant="destructive" class="sticky top-2 z-10">
+      <CircleAlert aria-hidden="true" />
+      <AlertDescription>
+        Non sappiamo se l'ultima modifica è stata salvata: il listino qui sotto potrebbe non essere aggiornato. Controlla la
+        connessione: appena il server risponde si aggiorna da solo, poi potrai modificarlo.
+      </AlertDescription>
+    </Alert>
+    <Alert v-else-if="problem" variant="destructive" class="sticky top-2 z-10">
+      <CircleAlert aria-hidden="true" />
+      <AlertDescription>{{ problem }}</AlertDescription>
+    </Alert>
 
     <template v-if="!categories">
       <p v-if="loading">Caricamento del listino…</p>
@@ -116,7 +138,7 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
         <EmptyDescription>Comincia da una categoria, per esempio «Panini». Poi aggiungi i suoi prodotti.</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button type="button" @click="editCategory(null)">
+        <Button type="button" :aria-disabled="uncertain" @click="editCategory($event, null)">
           <Plus aria-hidden="true" />
           Aggiungi categoria
         </Button>
@@ -131,15 +153,16 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
     >
       <div class="bg-muted flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-2">
         <h3 :id="`category-${category.id}`" class="text-xl font-bold wrap-anywhere compact:text-base">{{ category.name }}</h3>
-        <Badge v-if="!category.active" variant="outline" class="bg-background">Non attiva</Badge>
+        <Badge v-if="!category.active" class="bg-background">Non attiva</Badge>
         <span class="ml-auto inline-flex">
           <MoveButtons
             :name="category.name"
             :first="index === 0"
             :last="index === categories!.length - 1"
+            :locked="uncertain"
             @move="(step) => move('moveCategory', categories!, index, step)"
           />
-          <Button type="button" variant="ghost" size="icon" :aria-label="`Modifica ${category.name}`" @click="editCategory(category)">
+          <Button type="button" variant="ghost" size="icon" :aria-label="`Modifica ${category.name}`" :aria-disabled="uncertain" @click="editCategory($event, category)">
             <Pencil aria-hidden="true" />
           </Button>
         </span>
@@ -158,7 +181,7 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
           <TableRow v-for="(product, position) in category.products" :key="product.id">
             <TableCell class="w-full">
               <span class="mr-2 wrap-anywhere">{{ product.name }}</span>
-              <Badge v-if="!product.active" variant="outline">Non attivo</Badge>
+              <Badge v-if="!product.active">Non attivo</Badge>
               <!-- On a phone there is no room for the price column. -->
               <span class="block tabular-nums sm:hidden">{{ formatPrice(product.priceCents) }} €</span>
             </TableCell>
@@ -168,9 +191,10 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
                 :name="product.name"
                 :first="position === 0"
                 :last="position === category.products.length - 1"
+                :locked="uncertain"
                 @move="(step) => move('moveProduct', category.products, position, step)"
               />
-              <Button type="button" variant="ghost" size="icon" :aria-label="`Modifica ${product.name}`" @click="editProduct(category, product)">
+              <Button type="button" variant="ghost" size="icon" :aria-label="`Modifica ${product.name}`" :aria-disabled="uncertain" @click="editProduct($event, category, product)">
                 <Pencil aria-hidden="true" />
               </Button>
             </TableCell>
@@ -180,7 +204,7 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
       <p v-else class="text-muted-foreground px-3 pt-3">Nessun prodotto in questa categoria.</p>
 
       <div class="p-3">
-        <Button type="button" variant="outline" :aria-label="`Aggiungi prodotto a ${category.name}`" @click="editProduct(category, null)">
+        <Button type="button" variant="outline" :aria-label="`Aggiungi prodotto a ${category.name}`" :aria-disabled="uncertain" @click="editProduct($event, category, null)">
           <Plus aria-hidden="true" />
           Aggiungi prodotto
         </Button>

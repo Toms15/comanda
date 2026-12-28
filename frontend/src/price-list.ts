@@ -13,6 +13,18 @@ export type ProductForm = { categoryId: number; name: string; price: string; act
 export type CategoryOriginal = Omit<Category, 'products'>
 export type ProductOriginal = Product & { categoryId: number }
 
+type Fields = Record<string, unknown>
+
+/**
+ * What a form has sent without getting an answer, so the server may or may not hold it.
+ * Kept with the form, empty at first, and passed to every save of that form.
+ */
+export type Attempt = {
+  sent?: Fields
+  /** The new item, once we know that a save with no answer had created it. */
+  created?: Fields & { id: number }
+}
+
 /** Why a save failed, in Italian: next to each field, or as a whole. */
 export type Refusal = { fields: Partial<Record<'name' | 'price' | 'category', string>>; message: string | null }
 
@@ -22,19 +34,23 @@ type Problem = string | null
 export type PriceList = {
   /** Null until the first successful load. */
   categories: Readonly<Ref<readonly Category[] | null>>
+  /** True after a change with no answer, until the list is loaded again: what is on screen may be old. */
+  uncertain: Readonly<Ref<boolean>>
   load: () => Promise<Problem>
-  saveCategory: (form: CategoryForm, original: CategoryOriginal | null) => Promise<Refusal | null>
-  saveProduct: (form: ProductForm, original: ProductOriginal | null) => Promise<Refusal | null>
+  saveCategory: (form: CategoryForm, original: CategoryOriginal | null, attempt?: Attempt) => Promise<Refusal | null>
+  saveProduct: (form: ProductForm, original: ProductOriginal | null, attempt?: Attempt) => Promise<Refusal | null>
   moveCategory: (id: number, step: -1 | 1) => Promise<Problem>
   moveProduct: (id: number, step: -1 | 1) => Promise<Problem>
 }
 
+const UNREACHABLE = 'Il server non risponde.'
 const SERVER_PROBLEM = 'Il server ha avuto un problema.'
 const SESSION_OVER = 'La sessione è scaduta.'
 
 /** The admin's price list. It lives on the server: nothing is kept on the device. */
 export function createPriceList(api: Api, checkSession: () => Promise<void>): PriceList {
   const categories = shallowRef<Category[] | null>(null)
+  const uncertain = shallowRef(false)
   /** The last list received, to go back to when a move fails. */
   let saved: Category[] | null = null
   /** Orders already on screen and not yet sent: only the latest of each list matters. */
@@ -49,24 +65,54 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
   }
 
   /** Shows the list in the answer, if there is one. */
-  const request = async (...args: Parameters<Api>) => {
-    const result = await api(...args).catch(() => null)
+  const request = async (...[method, ...args]: Parameters<Api>) => {
+    const result = await api(method, ...args).catch(() => null)
     const received = result?.status === 200 ? readPriceList(result.data) : null
     if (received) {
       saved = received
+      uncertain.value = false
       if (orders.size === 0) categories.value = received
     }
     if (result?.status === 401 || result?.status === 403) void checkSession()
-    return { ok: received !== null, result }
+    const ok = received !== null
+    // Only a 4xx says that nothing was changed.
+    const unanswered = !ok && method !== 'GET' && !(result && result.status >= 400 && result.status < 500)
+    if (unanswered) uncertain.value = true
+    return { ok, result, unanswered }
   }
   const refresh = () => request('GET', '/api/admin/price-list')
 
-  const save = (path: string, id: number | undefined, fields: Record<string, unknown>) =>
+  const save = (
+    path: string,
+    fields: Fields,
+    original: (Fields & { id: number }) | null,
+    attempt: Attempt,
+    listed: () => (Fields & { id: number })[],
+  ) =>
     inTurn(async () => {
-      if (Object.keys(fields).length === 0) return null
-      const { ok, result } = id ? await request('PATCH', `${path}/${id}`, fields) : await request('POST', path, fields)
+      if (!original && !attempt.created && attempt.sent) {
+        // Names are unique: if the item is in the list as it was sent, that save had worked.
+        const { ok, result } = await refresh()
+        if (!ok) return explainSave(result)
+        const { sent } = attempt
+        attempt.created = listed().find((item) => Object.keys(sent).every((key) => item[key] === sent[key]))
+        attempt.sent = undefined
+      }
+
+      const before = original ?? attempt.created
+      const sent = attempt.sent ?? {}
+      // Only the differences, to leave alone what another device may have changed meanwhile. What was sent without an
+      // answer goes again even if it is back to the original value: the server may hold the other one.
+      const changes = before
+        ? Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== before[key] || key in sent))
+        : fields
+      if (Object.keys(changes).length === 0) return null
+      const { ok, result, unanswered } = before
+        ? await request('PATCH', `${path}/${before.id}`, changes)
+        : await request('POST', path, changes)
       if (ok) return null
-      // Another device may have changed the list, or an earlier save may have succeeded without an answer.
+      if (unanswered) attempt.sent = { ...sent, ...changes }
+      // Another device may have changed the list.
       if (result?.status === 422 || result?.status === 404) await refresh()
       return explainSave(result)
     })
@@ -101,6 +147,7 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
 
   return {
     categories: readonly(categories) as PriceList['categories'],
+    uncertain: readonly(uncertain),
 
     load: () =>
       inTurn(async () => {
@@ -108,14 +155,16 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
         return ok ? null : explainLoad(result)
       }),
 
-    async saveCategory(form, original) {
+    async saveCategory(form, original, attempt = {}) {
       const name = form.name.trim()
       if (!name) return { fields: { name: 'Scrivi il nome.' }, message: null }
       const fields = { name, active: form.active }
-      return save('/api/admin/categories', original?.id, original ? changes(fields, original) : fields)
+      return save('/api/admin/categories', fields, original, attempt, () =>
+        (saved ?? []).map((category) => ({ id: category.id, name: category.name, active: category.active })),
+      )
     },
 
-    async saveProduct(form, original) {
+    async saveProduct(form, original, attempt = {}) {
       const name = form.name.trim()
       const price = parsePrice(form.price)
       if (!name || 'problem' in price) {
@@ -125,13 +174,9 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
         }
       }
       const fields = { category_id: form.categoryId, name, price_cents: price.cents, active: form.active }
-      const before = original && {
-        category_id: original.categoryId,
-        name: original.name,
-        price_cents: original.priceCents,
-        active: original.active,
-      }
-      return save('/api/admin/products', original?.id, before ? changes(fields, before) : fields)
+      return save('/api/admin/products', fields, original && productFields(original), attempt, () =>
+        (saved ?? []).flatMap(({ id, products }) => products.map((product) => productFields({ ...product, categoryId: id }))),
+      )
     },
 
     moveCategory: (id, step) =>
@@ -148,14 +193,14 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
   }
 }
 
-/** Sending only these leaves alone the fields that another device may have changed meanwhile. */
-function changes<T extends Record<string, unknown>>(fields: T, before: T): Partial<T> {
-  return Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== before[key])) as Partial<T>
+/** A product as the server names its fields. */
+function productFields({ id, categoryId, name, priceCents, active }: ProductOriginal) {
+  return { id, category_id: categoryId, name, price_cents: priceCents, active }
 }
 
 function explainLoad(result: ApiResult | null): string {
   if (!result) {
-    return 'Il server non risponde. Il listino si può vedere e modificare solo con la rete: controlla la connessione e riprova.'
+    return `${UNREACHABLE} Il listino si può vedere e modificare solo con la rete: controlla la connessione e riprova.`
   }
   if (result.status === 401 || result.status === 403) return `${SESSION_OVER} Accedi di nuovo.`
   return `${SERVER_PROBLEM} Riprova tra poco.`
@@ -164,7 +209,7 @@ function explainLoad(result: ApiResult | null): string {
 function explainSave(result: ApiResult | null): Refusal {
   const whole = (message: string): Refusal => ({ fields: {}, message })
   if (!result) {
-    return whole('Il server non risponde. Quello che hai scritto resta qui: controlla la connessione e tocca di nuovo «Salva».')
+    return whole(`${UNREACHABLE} Quello che hai scritto resta qui: controlla la connessione e tocca di nuovo «Salva».`)
   }
   if (result.status === 401 || result.status === 403) {
     return whole(`${SESSION_OVER} Accedi di nuovo: quello che hai scritto resta qui.`)
@@ -181,10 +226,9 @@ function explainSave(result: ApiResult | null): Refusal {
 }
 
 function explainMove(result: ApiResult | null): string {
-  if (!result) return "Il server non risponde: l'ordine non è cambiato. Controlla la connessione e riprova."
-  if (result.status === 409) return 'Il listino è cambiato da un altro dispositivo. Ora vedi quello aggiornato: riprova.'
-  if (result.status === 401 || result.status === 403) return `${SESSION_OVER} Accedi di nuovo.`
-  return `${SERVER_PROBLEM} L'ordine non è cambiato: riprova tra poco.`
+  if (result?.status === 409) return 'Il listino è cambiato da un altro dispositivo. Ora vedi quello aggiornato: riprova.'
+  if (result?.status === 401 || result?.status === 403) return `${SESSION_OVER} Accedi di nuovo.`
+  return `${result ? SERVER_PROBLEM : UNREACHABLE} Non sappiamo se il nuovo ordine è stato salvato.`
 }
 
 /** Null when the answer is not a price list, for example the login page of a hotspot. */

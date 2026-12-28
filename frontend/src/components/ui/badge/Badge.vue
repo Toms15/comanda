@@ -1,26 +1,17 @@
 <script setup lang="ts">
-import type { PrimitiveProps } from "reka-ui"
 import type { HTMLAttributes } from "vue"
-import type { BadgeVariants } from "."
-import { reactiveOmit } from "@vueuse/core"
 import { cn } from "cn"
-import { Primitive } from "reka-ui"
-import { badgeVariants } from "."
 
-const props = defineProps<PrimitiveProps & {
-  variant?: BadgeVariants["variant"]
+const props = defineProps<{
   class?: HTMLAttributes["class"]
 }>()
-
-const delegatedProps = reactiveOmit(props, "class")
 </script>
 
 <template>
-  <Primitive
+  <span
     data-slot="badge"
-    :class="cn(badgeVariants({ variant }), props.class)"
-    v-bind="delegatedProps"
+    :class="cn('text-foreground inline-flex w-fit shrink-0 items-center justify-center rounded-full border px-2.5 py-0.5 text-base font-medium whitespace-nowrap compact:px-2 compact:text-xs', props.class)"
   >
     <slot />
-  </Primitive>
+  </span>
 </template>

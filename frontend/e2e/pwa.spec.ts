@@ -358,6 +358,33 @@ updateTest.describe('a page whose file is no longer on the device', () => {
   })
 })
 
+updateTest('without its file, the admin area does not offer a way back that leads nowhere', async ({ page, app }) => {
+  await page.goto(app.url)
+  await readyOffline(page)
+  const [file] = await page.evaluate(async () => {
+    const files: string[] = []
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name)
+      for (const request of await cache.keys()) {
+        if (!request.url.includes('AdminView')) continue
+        await cache.delete(request)
+        files.push(new URL(request.url).pathname)
+      }
+    }
+    localStorage.setItem('comanda.user', JSON.stringify({ username: 'admin', role: 'admin' }))
+    return files
+  })
+  app.breakPaths(file!, '/api/user')
+
+  await page.goto(app.url)
+  await expect(page.getByRole('alert')).toContainText('Collegati a internet')
+  await expect(page.getByRole('link', { name: "Torna all'app" })).toBeHidden()
+
+  app.breakPaths('/api/user')
+  await page.getByRole('button', { name: 'Ricarica' }).click()
+  await expect(page.getByRole('heading', { name: 'Listino' })).toBeVisible()
+})
+
 test.describe('on an iPad', () => {
   const openedFrom = (page: Page, standalone: boolean) =>
     page.addInitScript((value) => {

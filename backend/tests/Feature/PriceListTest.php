@@ -4,6 +4,7 @@ use App\Enums\Role;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 /** The price list as [category => product names], in the order the admin sees it. */
 function listedNames(): array
@@ -151,15 +152,33 @@ describe('for the admin', function () {
         $payload = ['category_id' => $category->id, 'name' => 'acqua', 'price_cents' => 100];
 
         $this->postJson('/api/admin/products', $payload)->assertUnprocessable()
-            ->assertJsonPath('errors.name.0', 'Esiste già un prodotto con questo nome, forse non attivo. Cambia nome o modifica quello.');
+            ->assertJsonPath('errors.name.0', 'Esiste già un prodotto con questo nome, forse non attivo. Maiuscole, accenti ed emoji non bastano a distinguerlo: cambia nome o modifica quello.');
         $this->postJson('/api/admin/categories', ['name' => $category->name])->assertUnprocessable()
-            ->assertJsonPath('errors.name.0', 'Esiste già una categoria con questo nome. Cambia nome o modifica quella.');
+            ->assertJsonPath('errors.name.0', 'Esiste già una categoria con questo nome. Maiuscole, accenti ed emoji non bastano a distinguerla: cambia nome o modifica quella.');
 
         // Its own name is not a duplicate.
         $this->patchJson("/api/admin/products/{$product->id}", ['name' => 'ACQUA'])->assertOk();
         $this->patchJson("/api/admin/categories/{$category->id}", ['name' => $category->name])->assertOk();
         expect(Product::count())->toBe(1)->and(Category::count())->toBe(1);
     });
+
+    test('a name taken by another device at the same moment is explained too', function (string $model, string $path, string $message) {
+        $existing = $model::factory()->create(['name' => 'Acqua']);
+        // The other device saves after the validation of this one and before its write.
+        $model::saving(function () use ($model, $existing) {
+            $row = (array) DB::table((new $model)->getTable())->find($existing->id);
+            DB::table((new $model)->getTable())->insert([...$row, 'id' => $existing->id + 1000, 'name' => 'Birra']);
+        });
+        $payload = ['name' => 'Birra', 'price_cents' => 350, 'category_id' => $existing->category_id ?? null];
+
+        $this->postJson("/api/admin/$path", $payload)->assertUnprocessable()->assertJsonPath('errors.name.0', $message);
+        DB::table((new $model)->getTable())->delete($existing->id + 1000);
+        $this->patchJson("/api/admin/$path/{$existing->id}", ['name' => 'Birra'])
+            ->assertUnprocessable()->assertJsonPath('errors.name.0', $message);
+    })->with([
+        [Product::class, 'products', 'Esiste già un prodotto con questo nome, forse non attivo. Maiuscole, accenti ed emoji non bastano a distinguerlo: cambia nome o modifica quello.'],
+        [Category::class, 'categories', 'Esiste già una categoria con questo nome. Maiuscole, accenti ed emoji non bastano a distinguerla: cambia nome o modifica quella.'],
+    ]);
 
     test('ids and positions in the payload are ignored', function () {
         $product = Product::factory()->create(['position' => 1]);

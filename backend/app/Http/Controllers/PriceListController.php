@@ -4,12 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Models\Category;
 use App\Models\Product;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Every change answers with the whole price list, so a device also sees what the others have changed.
@@ -18,6 +21,12 @@ use Illuminate\Validation\Rule;
  */
 class PriceListController extends Controller
 {
+    private const CATEGORY_NAME_TAKEN = 'Esiste già una categoria con questo nome. '
+        .'Maiuscole, accenti ed emoji non bastano a distinguerla: cambia nome o modifica quella.';
+
+    private const PRODUCT_NAME_TAKEN = 'Esiste già un prodotto con questo nome, forse non attivo. '
+        .'Maiuscole, accenti ed emoji non bastano a distinguerlo: cambia nome o modifica quello.';
+
     private const MAX_NAME_LENGTH = 40;
 
     private const MAX_PRICE_CENTS = 99999;
@@ -34,14 +43,16 @@ class PriceListController extends Controller
 
     public function storeCategory(Request $request): JsonResponse
     {
-        Category::create([...$this->validateCategory($request), 'position' => Category::max('position') + 1]);
+        $fields = [...$this->validateCategory($request), 'position' => Category::max('position') + 1];
+        $this->write(fn () => Category::create($fields), self::CATEGORY_NAME_TAKEN);
 
         return $this->show();
     }
 
     public function updateCategory(Request $request, Category $category): JsonResponse
     {
-        $category->update($this->validateCategory($request, $category));
+        $fields = $this->validateCategory($request, $category);
+        $this->write(fn () => $category->update($fields), self::CATEGORY_NAME_TAKEN);
 
         return $this->show();
     }
@@ -56,7 +67,8 @@ class PriceListController extends Controller
     public function storeProduct(Request $request): JsonResponse
     {
         $fields = $this->validateProduct($request);
-        Product::create([...$fields, 'position' => $this->endOf($fields['category_id'])]);
+        $fields['position'] = $this->endOf($fields['category_id']);
+        $this->write(fn () => Product::create($fields), self::PRODUCT_NAME_TAKEN);
 
         return $this->show();
     }
@@ -67,7 +79,7 @@ class PriceListController extends Controller
         if ($product->isDirty('category_id')) {
             $product->position = $this->endOf($product->category_id);
         }
-        $product->save();
+        $this->write(fn () => $product->save(), self::PRODUCT_NAME_TAKEN);
 
         return $this->show();
     }
@@ -77,6 +89,16 @@ class PriceListController extends Controller
         $this->reorder($request, $category->products());
 
         return $this->show();
+    }
+
+    /** Another device can take the name between the validation and the write: only the database knows. */
+    private function write(Closure $write, string $nameTaken): void
+    {
+        try {
+            $write();
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['name' => $nameTaken]);
+        }
     }
 
     private function endOf(int $categoryId): int
@@ -121,7 +143,7 @@ class PriceListController extends Controller
             'active' => ['sometimes', 'required', 'boolean:strict'],
         ], [
             ...$this->messages(),
-            'name.unique' => 'Esiste già una categoria con questo nome. Cambia nome o modifica quella.',
+            'name.unique' => self::CATEGORY_NAME_TAKEN,
         ]);
     }
 
@@ -137,7 +159,7 @@ class PriceListController extends Controller
             'active' => ['sometimes', 'required', 'boolean:strict'],
         ], [
             ...$this->messages(),
-            'name.unique' => 'Esiste già un prodotto con questo nome, forse non attivo. Cambia nome o modifica quello.',
+            'name.unique' => self::PRODUCT_NAME_TAKEN,
         ]);
     }
 
