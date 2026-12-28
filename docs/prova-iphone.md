@@ -81,6 +81,8 @@ Sul Mac apri `https://comanda.test/prova-qr` e scegli **Mostra**. Se compare «�
 
 Nelle app installate iOS può chiedere di nuovo il permesso della fotocamera ([bug WebKit 280394](https://bugs.webkit.org/show_bug.cgi?id=280394)). Qui la fotocamera si riaccende a ogni lettura: se la richiesta torna ogni volta, la issue #20 dovrà tenerla accesa tra una lettura e l'altra. Scegli sempre **Consenti**.
 
+**Esito riferito il 28/12/2026 (issue #4):** sull'iPhone usato per la prova, iOS chiede il permesso della fotocamera solo la prima volta.
+
 | Quando | iOS chiede di nuovo il permesso? (sì / no) | Note |
 | --- | --- | --- |
 | A ogni **Leggi un altro QR**, senza uscire dalla pagina | | |
