@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { CircleAlert } from '@lucide/vue'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { useSession } from '../injection'
 
 defineProps<{ title: string }>()
@@ -19,19 +22,17 @@ async function logout() {
 </script>
 
 <template>
-  <header class="flex flex-wrap items-center gap-4 border-b border-stone-300 bg-white px-6 py-3">
+  <header class="flex flex-wrap items-center gap-4 border-b px-6 py-3">
     <h1 class="text-2xl font-bold">{{ title }}</h1>
     <span class="ml-auto">{{ session.user.value?.username }}</span>
-    <button
-      type="button"
-      class="min-h-12 rounded-lg border border-stone-500 px-5 font-semibold disabled:opacity-60"
-      :disabled="busy"
-      @click="logout"
-    >
-      Esci
-    </button>
+    <Button type="button" variant="outline" :disabled="busy" @click="logout">Esci</Button>
   </header>
-  <p v-if="problem" role="alert" class="bg-red-100 px-6 py-3 font-semibold text-red-900">{{ problem }}</p>
+  <div v-if="problem" class="px-6 pt-6">
+    <Alert variant="destructive">
+      <CircleAlert aria-hidden="true" />
+      <AlertDescription>{{ problem }}</AlertDescription>
+    </Alert>
+  </div>
   <main class="p-6">
     <slot />
   </main>

@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { CircleAlert } from '@lucide/vue'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
 import { useSession } from '../injection'
 
 const session = useSession()
@@ -20,41 +26,48 @@ async function submit() {
 </script>
 
 <template>
-  <main class="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 p-6">
-    <h1 class="text-3xl font-bold">Accedi a Comanda</h1>
-    <form class="flex flex-col gap-5" @submit.prevent="submit">
-      <label class="flex flex-col gap-2 font-semibold">
-        Nome utente
-        <input
-          v-model="username"
-          name="username"
-          autocomplete="username"
-          autocapitalize="none"
-          autocorrect="off"
-          spellcheck="false"
-          required
-          class="min-h-12 rounded-lg border border-stone-500 bg-white px-4 font-normal"
-        />
-      </label>
-      <label class="flex flex-col gap-2 font-semibold">
-        Password
-        <input
-          v-model="password"
-          type="password"
-          name="password"
-          autocomplete="current-password"
-          required
-          class="min-h-12 rounded-lg border border-stone-500 bg-white px-4 font-normal"
-        />
-      </label>
-      <p v-if="problem" role="alert" class="rounded-lg bg-red-100 p-4 font-semibold text-red-900">{{ problem }}</p>
-      <button
-        type="submit"
-        class="min-h-14 rounded-lg bg-emerald-800 px-6 text-xl font-bold text-white disabled:opacity-60"
-        :disabled="busy"
-      >
-        {{ busy ? 'Accesso in corso…' : 'Accedi' }}
-      </button>
-    </form>
+  <main class="flex min-h-dvh items-center justify-center p-6 md:p-10">
+    <Card class="w-full max-w-md">
+      <CardHeader>
+        <CardTitle as="h1">Accedi a Comanda</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <form @submit.prevent="submit">
+          <FieldGroup>
+            <Field>
+              <FieldLabel for="username">Nome utente</FieldLabel>
+              <Input
+                id="username"
+                v-model="username"
+                name="username"
+                autocomplete="username"
+                autocapitalize="none"
+                autocorrect="off"
+                spellcheck="false"
+                required
+              />
+            </Field>
+            <Field>
+              <FieldLabel for="password">Password</FieldLabel>
+              <Input
+                id="password"
+                v-model="password"
+                type="password"
+                name="password"
+                autocomplete="current-password"
+                required
+              />
+            </Field>
+            <Alert v-if="problem" variant="destructive">
+              <CircleAlert aria-hidden="true" />
+              <AlertDescription>{{ problem }}</AlertDescription>
+            </Alert>
+            <Button type="submit" size="lg" :disabled="busy">
+              {{ busy ? 'Accesso in corso…' : 'Accedi' }}
+            </Button>
+          </FieldGroup>
+        </form>
+      </CardContent>
+    </Card>
   </main>
 </template>

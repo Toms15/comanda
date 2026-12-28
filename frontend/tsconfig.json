@@ -8,6 +8,7 @@
     "moduleResolution": "bundler",
     "target": "es2022",
     "lib": ["es2022", "dom", "dom.iterable"],
+    "paths": { "@/*": ["./src/*"] },
     "types": ["vite/client", "node"],
     "skipLibCheck": true,
     "noEmit": true

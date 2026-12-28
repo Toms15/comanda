@@ -26,6 +26,7 @@ npm run build
 | Build continua, servita da Herd | `frontend/` | `npm run dev` |
 | Build di produzione, con typecheck | `frontend/` | `npm run build` |
 | Typecheck | `frontend/` | `npm run typecheck` |
+| Aggiunta di un componente o blocco shadcn-vue | `frontend/` | `npx shadcn-vue@latest add <nome>` |
 | Test client (Vitest) | `frontend/` | `npm test` |
 | Test E2E (Playwright, database `comanda_e2e`) | `frontend/` | `npm run test:e2e` |
 | Test API (Pest, database `comanda_test`) | `backend/` | `composer test` |
@@ -37,6 +38,7 @@ npm run build
 - `frontend/`: Vue 3, TypeScript strict, Vite, Tailwind CSS v4. La build finisce in `backend/public`, quindi frontend e API hanno sempre la stessa origine: non c'è un dev server Vite separato.
 - `backend/routes/web.php` manda alla SPA ogni path tranne `api`, `sanctum` e `assets`, che rispondono 404.
 - `frontend/src/session.ts` contiene utente, login e logout; `router.ts` porta ogni ruolo alla propria area; `api.ts` è l'unico punto che parla con il server e recupera da solo un token CSRF scaduto.
+- `frontend/src/components/ui/`: componenti shadcn-vue, copiati nel repo e modificabili. Tema e colori stanno in `src/style.css`, la configurazione della CLI in `components.json`.
 - I test stanno sui tre punti di prova della spec: API HTTP, logica client con trasporto finto, app completa.
 
 ## Principi non negoziabili
@@ -52,6 +54,9 @@ npm run build
 
 - Codice e commit in inglese, Conventional Commits concisi. Interfaccia e documentazione in italiano.
 - Moduli TypeScript piccoli con named export. Dipendenze al minimo.
+- L'interfaccia parte dai componenti e dai [blocchi](https://www.shadcn-vue.com/blocks) di shadcn-vue. Di un blocco si tiene solo ciò che serve: via dati finti, voci inventate, file e dipendenze inutilizzati.
+- Dopo ogni `add`, adegua il sorgente in `components/ui/` e non i singoli usi: tocco di almeno 48×48 px, testi grandi, focus ben visibile. Non sovrascrivere i componenti già adattati. Se il componente usa animazioni (`animate-in`…), serve anche `tw-animate-css`.
+- Solo tema chiaro. Nessun font o risorsa da CDN.
 - Niente Livewire, Inertia, rendering lato server o WebSocket.
 
 ## Agent skills

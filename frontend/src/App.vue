@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-dvh bg-stone-50 text-lg text-stone-950">
+  <div class="min-h-dvh text-lg">
     <RouterView />
   </div>
 </template>
