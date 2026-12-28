@@ -14,6 +14,19 @@ _Avoid_: Sessione, turno, servizio, `session`
 L'accesso autenticato di un utente su un dispositivo.
 _Avoid_: Usarlo per indicare la serata
 
+### Listino
+
+**Listino** (`price list`):
+Le categorie e i prodotti con i loro prezzi, preparati dall'admin.
+_Avoid_: Menu, catalogo
+
+**Categoria** (`category`):
+Un gruppo di prodotti del listino. Se non è attiva, nessuno dei suoi prodotti è in vendita.
+
+**Prodotto** (`product`):
+Ciò che si vende, con un nome e un prezzo. Non si elimina: si disattiva, così gli ordini passati restano leggibili.
+_Avoid_: Articolo, voce
+
 ### Ordini
 
 **Ordine** (`order`):

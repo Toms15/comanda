@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\Role;
+use App\Http\Controllers\PriceListController;
 use App\Http\Controllers\SessionController;
 use Illuminate\Support\Facades\Route;
 
@@ -16,4 +17,14 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/', fn () => response()->noContent());
         });
     }
+
+    Route::prefix('admin')->middleware('role:admin')->controller(PriceListController::class)->group(function () {
+        Route::get('/price-list', 'show');
+        Route::post('/categories', 'storeCategory');
+        Route::put('/categories/order', 'orderCategories');
+        Route::patch('/categories/{category}', 'updateCategory');
+        Route::put('/categories/{category}/products/order', 'orderProducts');
+        Route::post('/products', 'storeProduct');
+        Route::patch('/products/{product}', 'updateProduct');
+    });
 });
