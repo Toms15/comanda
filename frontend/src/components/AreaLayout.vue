@@ -33,5 +33,8 @@ async function logout() {
   </div>
   <main class="grow p-6">
     <slot />
+    <Button as-child variant="outline">
+      <RouterLink to="/prova-qr">Prova lettura QR</RouterLink>
+    </Button>
   </main>
 </template>

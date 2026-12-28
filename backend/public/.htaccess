@@ -30,3 +30,8 @@
         Header set Cache-Control "no-cache"
     </FilesMatch>
 </IfModule>
+
+# Browsers compile the QR reader while it downloads only with this type
+<IfModule mod_mime.c>
+    AddType application/wasm .wasm
+</IfModule>

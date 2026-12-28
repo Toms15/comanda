@@ -65,6 +65,9 @@ async function submit() {
             </Button>
           </FieldGroup>
         </form>
+        <Button as-child variant="link" class="mt-4 w-full">
+          <RouterLink to="/prova-qr">Prova lettura QR</RouterLink>
+        </Button>
       </CardContent>
     </Card>
   </main>

@@ -9,6 +9,8 @@ import OperatorView from './views/OperatorView.vue'
 declare module 'vue-router' {
   interface RouteMeta {
     role?: Role
+    /** Open to everyone, signed in or not. */
+    public?: boolean
   }
 }
 
@@ -23,12 +25,15 @@ export function createAppRouter(session: Session, history: RouterHistory): Route
       { path: HOME.cashier, component: CashierView, meta: { role: 'cashier' } },
       { path: HOME.operator, component: OperatorView, meta: { role: 'operator' } },
       { path: HOME.admin, component: AdminView, meta: { role: 'admin' } },
+      // Loaded on demand: the QR reader is large.
+      { path: '/prova-qr', component: () => import('./views/QrTrialView.vue'), meta: { public: true } },
       // Never rendered: the guard sends every other path to the login page or to the user's area.
       { path: '/:path(.*)*', component: LoginView },
     ],
   })
 
   router.beforeEach((to) => {
+    if (to.meta.public) return true
     const user = session.user.value
     if (!user) return to.path === LOGIN || LOGIN
     return to.meta.role === user.role || HOME[user.role]

@@ -72,6 +72,13 @@ describe('access by role', () => {
       expect(app.currentPath()).toBe('/accesso')
     }
   })
+
+  test('the QR trial is open to everyone, even without the server', async () => {
+    for (const reply of [guest, signedIn('cashier'), signedIn('admin'), 'offline'] as const) {
+      const app = await openApp('/prova-qr', { '/api/user': reply })
+      expect(app.currentPath()).toBe('/prova-qr')
+    }
+  })
 })
 
 describe('login', () => {
