@@ -26,6 +26,8 @@ class CreateUser extends Command
             'role' => ['required', Rule::enum(Role::class)],
             'password' => ['required', 'string', 'min:10', 'max:72', 'confirmed'],
         ], [
+            'username.required' => 'Il nome utente è obbligatorio.',
+            'username.max' => 'Il nome utente può avere al massimo :max caratteri.',
             'username.unique' => 'Esiste già un account con questo nome utente.',
             'role' => 'Il ruolo deve essere cashier, operator o admin.',
             'password.required' => 'La password è obbligatoria.',

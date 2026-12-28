@@ -67,3 +67,11 @@ test('the session survives a whole two-evening event', function () {
 
     expect($cookie->getExpiresTime())->toBeGreaterThan(now()->addDays(3)->getTimestamp());
 });
+
+test('spelling variants that MySQL considers equal share the same limit', function () {
+    foreach (['cassa', 'CASSA', 'càssa', 'cassà', 'Cässa'] as $username) {
+        $this->postJson('/api/login', ['username' => $username, 'password' => 'errata'])->assertUnprocessable();
+    }
+
+    $this->postJson('/api/login', ['username' => 'cássa', 'password' => 'errata'])->assertTooManyRequests();
+});

@@ -34,6 +34,8 @@ export default defineConfig({
       APP_URL: baseURL,
       // Ignore any cached config, which would point migrate:fresh at the development database.
       APP_CONFIG_CACHE: 'bootstrap/cache/config.e2e.php',
+      // A DB_URL in .env would win over DB_DATABASE.
+      DB_URL: '',
       DB_DATABASE: 'comanda_e2e',
       SESSION_SECURE_COOKIE: 'false',
     },
