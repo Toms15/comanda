@@ -1,0 +1,60 @@
+# Comanda
+
+Gestione degli ordini di uno stand per un singolo evento di due serate: la cassa incassa e crea gli ordini, l'operatore li prepara e li consegna.
+
+## Language
+
+### Evento
+
+**Serata** (`evening`):
+Il periodo di vendita aperto e chiuso dalla cassa, a cui appartiene ogni ordine. L'evento ne ha due.
+_Avoid_: Sessione, turno, servizio, `session`
+
+**Sessione** (`session`):
+L'accesso autenticato di un utente su un dispositivo.
+_Avoid_: Usarlo per indicare la serata
+
+### Ordini
+
+**Ordine** (`order`):
+L'insieme di prodotti pagato da un cliente e confermato dalla cassa. Una volta confermato non si modifica: si annulla e se ne crea un altro.
+_Avoid_: Comanda, scontrino, ticket
+
+**Foglietto**:
+Il tagliando di carta prenumerato consegnato al cliente. Appartiene a un solo ordine e non si riusa, nemmeno se l'ordine viene annullato e rifatto.
+_Avoid_: Scontrino, ricevuta, biglietto
+
+**Numero ordine**:
+Il numero stampato sul foglietto dell'ordine, usato per chiamare il cliente. Può ripetersi se i blocchi di foglietti ripartono, quindi non identifica l'ordine in modo univoco.
+_Avoid_: ID ordine
+
+**Annullamento**:
+La decisione della cassa di invalidare un ordine confermato. È distinto dallo stato di preparazione.
+_Avoid_: Eliminazione, cancellazione
+
+**Da verificare**:
+La condizione di un ordine annullato e consegnato senza che la cassa sapesse della consegna, finché la cassa non dichiara se i soldi sono stati restituiti o incassati.
+_Avoid_: Conflitto, errore
+
+### Denaro
+
+**Incasso**:
+La somma degli ordini validi in contanti. Esclude gli annullati e quelli ancora da verificare, e include quelli annullati dopo la consegna per cui la cassa ha dichiarato «Soldi incassati».
+_Avoid_: Fatturato, fondo cassa
+
+### Scorte
+
+**Movimento** (`stock movement`):
+Una variazione della quantità di un prodotto, che si somma alle altre e non viene mai modificata.
+
+**Giacenza**:
+La somma di tutti i movimenti di un prodotto. Prosegue da una serata all'altra senza azzerarsi.
+_Avoid_: Scorta attuale, stock
+
+**Carico**:
+Il movimento che aggiunge pezzi pronti alla vendita.
+_Avoid_: Rifornimento
+
+**Rettifica**:
+Il movimento che porta la giacenza alla quantità contata realmente.
+_Avoid_: Azzeramento, reset
