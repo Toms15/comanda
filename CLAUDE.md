@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs live as local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues on `Toms15/comanda`; the main spec is issue #1, its tickets are sub-issues. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
