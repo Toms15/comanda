@@ -94,6 +94,8 @@ Dopo il blocco dello schermo l'immagine riparte da sola? ________
 
 ### Misura massima leggibile
 
+**Esito riferito il 28/12/2026 (issue #4):** sull'iPhone usato per la prova, la misura 4 (8 prodotti, 1250 byte) si legge subito. Per le misure da 5 a 8 non c'è un esito, quindi il massimo resta da stabilire.
+
 Per ogni misura, dalla 4 in su, leggi il QR 5 volte con **Leggi un altro QR**, allontanando ogni volta l'iPhone. Una misura è affidabile se riesce 5 volte su 5, ciascuna entro 3 secondi. Se la 4 non lo è, scendi. Per i tempi vale quello mostrato dall'app.
 
 Schermo usato: ________ Lato del QR in cm: ________ Luce: ________
