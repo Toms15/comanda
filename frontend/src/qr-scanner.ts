@@ -4,8 +4,11 @@ import { readonly, shallowRef, type Ref } from 'vue'
 export type ReadFrame = () => Promise<string | null>
 export type Reading = { text: string; milliseconds: number }
 
+/** Suspended: the device has taken the camera for a while, for example for a call, and will give it back. */
+type ScannerState = 'off' | 'starting' | 'scanning' | 'suspended'
+
 export type QrScanner = {
-  state: Readonly<Ref<'off' | 'starting' | 'scanning'>>
+  state: Readonly<Ref<ScannerState>>
   /** The QR read, until the next start. */
   reading: Readonly<Ref<Reading | null>>
   /** Why the camera or the reader stopped, until the next start. */
@@ -28,7 +31,7 @@ type Options = {
 }
 
 export function createQrScanner({ openCamera, loadReader, show, interval = 100 }: Options): QrScanner {
-  const state = shallowRef<'off' | 'starting' | 'scanning'>('off')
+  const state = shallowRef<ScannerState>('off')
   const reading = shallowRef<Reading | null>(null)
   const failure = shallowRef<unknown>(null)
   let camera: MediaStream | null = null
@@ -63,14 +66,21 @@ export function createQrScanner({ openCamera, loadReader, show, interval = 100 }
       if (current !== attempt) return turnOff(opened)
 
       camera = opened
+      const follow = () => {
+        if (current !== attempt) return
+        state.value = opened.getTracks().some((track) => track.muted) ? 'suspended' : 'scanning'
+        // Again after a suspension, which may have paused the picture.
+        if (state.value === 'scanning') show(opened)
+      }
       for (const track of opened.getTracks()) {
         // Only the device ends a track by itself: stopping it from here fires no event.
         track.addEventListener('ended', () => {
           if (current === attempt) fail(new DOMException('The camera was taken away', 'NotReadableError'))
         })
+        track.addEventListener('mute', follow)
+        track.addEventListener('unmute', follow)
       }
-      show(opened)
-      state.value = 'scanning'
+      follow()
 
       const startedAt = performance.now()
       while (current === attempt) {

@@ -77,6 +77,19 @@ Sul Mac apri `https://comanda.test/prova-qr` e scegli **Mostra**. Se compare «�
 
 **Prove 7 e 8 riuscite in modalità aereo: sì / no.** Senza questo esito la issue #4 resta aperta.
 
+### Richieste ripetute del permesso
+
+Nelle app installate iOS può chiedere di nuovo il permesso della fotocamera ([bug WebKit 280394](https://bugs.webkit.org/show_bug.cgi?id=280394)). Qui la fotocamera si riaccende a ogni lettura: se la richiesta torna ogni volta, la issue #20 dovrà tenerla accesa tra una lettura e l'altra. Scegli sempre **Consenti**.
+
+| Quando | iOS chiede di nuovo il permesso? (sì / no) | Note |
+| --- | --- | --- |
+| A ogni **Leggi un altro QR**, senza uscire dalla pagina | | |
+| Dopo **Torna all'app** e di nuovo **Prova lettura QR** | | |
+| Dopo aver bloccato e sbloccato lo schermo con la fotocamera accesa | | |
+| Dopo aver chiuso l'app dal selettore e averla riaperta | | |
+
+Dopo il blocco dello schermo l'immagine riparte da sola? ________
+
 ### Misura massima leggibile
 
 Per ogni misura, dalla 4 in su, leggi il QR 5 volte con **Leggi un altro QR**, allontanando ogni volta l'iPhone. Una misura è affidabile se riesce 5 volte su 5, ciascuna entro 3 secondi. Se la 4 non lo è, scendi. Per i tempi vale quello mostrato dall'app.
@@ -102,12 +115,12 @@ Il valore misurato dal software **non** è quello dell'iPhone. In Chromium, con 
 
 | | Prova | Risultato atteso | Esito |
 | --- | --- | --- | --- |
-| 11 | Nell'app installata: chiudila e riaprila, avvia la fotocamera e scegli **Non consentire**. Se iOS non lo chiede più, imposta «Nega» in Impostazioni → App → Safari → Fotocamera | Compaiono le istruzioni per l'app installata | |
+| 11 | Nell'app installata: chiudila e riaprila, avvia la fotocamera e scegli **Non consentire**. Se iOS non lo chiede più, scegli «Non consentire» in Impostazioni → Apps → Safari → Fotocamera | Compaiono le istruzioni per l'app installata | |
 | 12 | Segui le istruzioni alla lettera | La fotocamera riparte. Se un passaggio non corrisponde, scrivi qui quello giusto | |
 | 13 | Togli la modalità aereo. In Safari apri `/prova-qr` sull'indirizzo del tunnel (nella guida tocca «Continua nel browser») e nega il permesso | Compaiono le istruzioni per Safari | |
 | 14 | Segui le istruzioni alla lettera | La fotocamera riparte. Se un passaggio non corrisponde, scrivi qui quello giusto | |
 
-I percorsi delle impostazioni non sono stati verificati su un dispositivo e possono cambiare con la versione di iOS: le prove 12 e 14 servono a questo.
+I nomi delle voci sono quelli del [manuale Apple](https://support.apple.com/it-it/guide/iphone/iphb01fc3c85/ios), che però descrive solo Safari e non l'app installata. Nulla è stato verificato su un dispositivo: le prove 12 e 14 servono a questo.
 
 ### Aggiornamento con consenso
 

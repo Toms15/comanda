@@ -68,10 +68,52 @@ test('with no network it reads a QR as large as a real order, and never asks oth
   await page.reload()
   await page.getByRole('link', { name: 'Prova lettura QR' }).click()
 
+  // Already there before the result, or VoiceOver would not announce it.
+  await expect(page.getByRole('status')).toBeAttached()
   await startCamera(page)
   await expect(page.getByRole('status')).toContainText('Misura 4 letta: contenuto identico')
   await expect(page.getByText(trialOrder(REALISTIC_SIZE))).toBeVisible()
   expect(foreign).toEqual([])
+})
+
+test.describe('QR reader', () => {
+  // Otherwise the wasm could come from the service worker, out of the test's reach.
+  test.use({ serviceWorkers: 'block', permissions: ['camera'] })
+
+  test('it starts once, however many QRs are read', async ({ page }) => {
+    await page.addInitScript(() => {
+      const counter = { instances: 0 }
+      Object.assign(window, { counter })
+      for (const name of ['instantiate', 'instantiateStreaming'] as const) {
+        const original = WebAssembly[name] as (...args: unknown[]) => Promise<unknown>
+        Object.assign(WebAssembly, {
+          [name]: async (...args: unknown[]) => {
+            const result = await original(...args)
+            counter.instances++
+            return result
+          },
+        })
+      }
+    })
+    await page.goto('/prova-qr')
+    await startCamera(page)
+    for (let reading = 0; reading < 3; reading++) {
+      await page.getByRole('button', { name: 'Leggi un altro QR' }).click()
+      await expect(page.getByRole('status')).toContainText('contenuto identico')
+    }
+    expect(await page.evaluate(() => (window as unknown as { counter: { instances: number } }).counter.instances)).toBe(1)
+  })
+
+  test('after a failed load, trying again is enough', async ({ page }) => {
+    await page.route('**/*.wasm', (route) => route.abort())
+    await page.goto('/prova-qr')
+    await startCamera(page)
+    await expect(page.getByRole('alert')).toContainText('Il lettore non si è avviato')
+
+    await page.unroute('**/*.wasm')
+    await page.getByRole('button', { name: 'Riprova' }).click()
+    await expect(page.getByRole('status')).toContainText('contenuto identico')
+  })
 })
 
 test('the QR shown grows up to the largest one', async ({ page }) => {

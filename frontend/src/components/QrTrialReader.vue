@@ -21,6 +21,14 @@ const { state, reading, failure, start, stop, pause, resume } = createQrScanner(
   },
 })
 
+const INSTRUCTIONS = {
+  off: '',
+  starting: 'Avvio della fotocamera…',
+  scanning: 'Inquadra il QR: deve entrare tutto e restare fermo.',
+  suspended:
+    "Il dispositivo ha sospeso la fotocamera, per esempio per una chiamata o un'altra app. Riparte da sola appena torna libera; se non succede, fermala e riavviala.",
+}
+
 const problem = computed(() => (failure.value ? explainScanProblem(failure.value) : null))
 const result = computed(() => {
   if (!reading.value) return null
@@ -61,10 +69,6 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <p v-if="state !== 'off'" role="status">
-      {{ state === 'starting' ? 'Avvio della fotocamera…' : 'Inquadra il QR: deve entrare tutto e restare fermo.' }}
-    </p>
-
     <Alert v-if="problem" variant="destructive">
       <CircleAlert aria-hidden="true" />
       <AlertDescription>
@@ -75,8 +79,10 @@ onBeforeUnmount(() => {
       </AlertDescription>
     </Alert>
 
-    <template v-if="result">
-      <Alert role="status">
+    <!-- Always in the page, even when empty: VoiceOver announces only what changes inside it. -->
+    <div role="status">
+      <p v-if="state !== 'off'">{{ INSTRUCTIONS[state] }}</p>
+      <Alert v-else-if="result" role="group">
         <CircleCheck v-if="result.products" aria-hidden="true" />
         <CircleX v-else aria-hidden="true" />
         <AlertDescription class="text-foreground">
@@ -90,11 +96,12 @@ onBeforeUnmount(() => {
           <p>{{ result.bytes }} byte in {{ result.seconds }} secondi.</p>
         </AlertDescription>
       </Alert>
-      <section aria-labelledby="qr-content">
-        <h2 id="qr-content" class="mb-2 font-semibold">Contenuto</h2>
-        <p class="rounded-lg border p-4 font-mono text-base break-all whitespace-pre-wrap">{{ result.text }}</p>
-      </section>
-    </template>
+    </div>
+
+    <section v-if="result" aria-labelledby="qr-content">
+      <h2 id="qr-content" class="mb-2 font-semibold">Contenuto</h2>
+      <p class="rounded-lg border p-4 font-mono text-base break-all whitespace-pre-wrap">{{ result.text }}</p>
+    </section>
 
     <Button v-if="state === 'off'" type="button" size="lg" class="order-first" @click="start">
       <Camera aria-hidden="true" />

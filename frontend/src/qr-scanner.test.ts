@@ -3,7 +3,7 @@ import { createQrScanner } from './qr-scanner'
 
 /** A camera whose track can be stopped by the app or ended by the device. */
 function fakeStream() {
-  const track = Object.assign(new EventTarget(), { live: true, stop: () => void (track.live = false) })
+  const track = Object.assign(new EventTarget(), { live: true, muted: false, stop: () => void (track.live = false) })
   return { track, stream: { getTracks: () => [track] } as unknown as MediaStream }
 }
 
@@ -98,4 +98,31 @@ test('a camera taken away by the device is reported', async () => {
   cameras[0]!.track.dispatchEvent(new Event('ended'))
   expect(scanner.state.value).toBe('off')
   expect(scanner.failure.value).toMatchObject({ name: 'NotReadableError' })
+})
+
+test('a camera suspended by the device is explained, and works again when it comes back', async () => {
+  const { scanner, cameras, show, frame } = setUp()
+  void scanner.start()
+  await vi.waitFor(() => expect(scanner.state.value).toBe('scanning'))
+  const { track, stream } = cameras[0]!
+  const setMuted = (muted: boolean) => {
+    track.muted = muted
+    track.dispatchEvent(new Event(muted ? 'mute' : 'unmute'))
+  }
+
+  setMuted(true)
+  expect(scanner.state.value).toBe('suspended')
+  expect(scanner.failure.value).toBeNull()
+  expect(track.live).toBe(true)
+
+  show.mockClear()
+  setMuted(false)
+  expect(scanner.state.value).toBe('scanning')
+  // The device may have paused the picture too.
+  expect(show).toHaveBeenCalledWith(stream)
+  frame('contenuto')
+  await vi.waitFor(() => expect(scanner.reading.value?.text).toBe('contenuto'))
+
+  setMuted(true)
+  expect(scanner.state.value).toBe('off')
 })

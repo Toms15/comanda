@@ -77,8 +77,13 @@ async function serveApp(upstream: string) {
   let workerPrelude = ''
   let consentScript = ''
   let startupBroken = false
+  let missingOnce = ''
   const server = createServer(async (request, response) => {
     if (broken.includes(new URL(request.url!, upstream).pathname)) return response.destroy()
+    if (request.url === missingOnce) {
+      missingOnce = ''
+      return response.writeHead(404).end()
+    }
     if (request.url?.startsWith('/index.html')) await new Promise((resolve) => setTimeout(resolve, delay))
     const answer = await fetch(new URL(request.url!, upstream))
     let body: string | Buffer = Buffer.from(await answer.arrayBuffer())
@@ -107,6 +112,8 @@ async function serveApp(upstream: string) {
     alterWorker: (code: string) => void (workerPrelude = code),
     /** Publishes this in place of public/sw-consent.js. */
     replaceConsent: (code: string) => void (consentScript = code),
+    /** The next request for this path finds nothing. */
+    missOnce: (path: string) => void (missingOnce = path),
     /** The versions published from now on never start. */
     breakStartup: (broken: boolean) => void (startupBroken = broken),
     close: () => {
@@ -304,6 +311,51 @@ updateTest('a version broken at startup is replaced by one published without the
   }).toPass()
   await expect(login).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('dati'))).toBe('intatti')
+})
+
+updateTest.describe('a page whose file is no longer on the device', () => {
+  const link = (page: Page) => page.getByRole('link', { name: 'Prova lettura QR' })
+  const trial = (page: Page) => page.getByRole('heading', { name: 'Prova QR' })
+
+  /** Opens the app, then removes the file as an update from another tab does. Returns its path. */
+  async function openWithoutTrial(page: Page, url: string) {
+    await page.goto(url)
+    await readyOffline(page)
+    return page.evaluate(async () => {
+      for (const name of await caches.keys()) {
+        const cache = await caches.open(name)
+        for (const request of await cache.keys()) {
+          if (!request.url.includes('QrTrialView')) continue
+          await cache.delete(request)
+          return new URL(request.url).pathname
+        }
+      }
+      throw new Error('The trial page is not in the precache')
+    })
+  }
+
+  updateTest('is reached anyway, by reopening the app once', async ({ page, app }) => {
+    app.missOnce(await openWithoutTrial(page, app.url))
+    await link(page).click()
+    await expect(trial(page)).toBeVisible()
+    await expect(page).toHaveURL(/prova-qr$/)
+  })
+
+  updateTest('with no connection says what to do, and never keeps reloading', async ({ page, context, app }) => {
+    await openWithoutTrial(page, app.url)
+    await context.setOffline(true)
+    let loads = 0
+    page.on('load', () => loads++)
+
+    await link(page).click()
+    await expect(page.getByRole('alert')).toContainText('Collegati a internet')
+    await page.waitForTimeout(1000)
+    expect(loads).toBe(1)
+
+    await context.setOffline(false)
+    await page.getByRole('button', { name: 'Ricarica' }).click()
+    await expect(trial(page)).toBeVisible()
+  })
 })
 
 test.describe('on an iPad', () => {
