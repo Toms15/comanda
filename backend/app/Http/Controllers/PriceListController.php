@@ -4,19 +4,20 @@ namespace App\Http\Controllers;
 
 use App\Models\Category;
 use App\Models\Product;
+use App\Sync\SyncLog;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
  * Every change answers with the whole price list, so a device also sees what the others have changed.
  * Updates touch only the fields they receive: two devices editing different fields never overwrite each other.
+ * Every write also goes to the log, in the same transaction: that is how it reaches cashier and operator.
  * Nothing is deleted: past orders refer to products by id, so what is no longer sold is deactivated.
  */
 class PriceListController extends Controller
@@ -43,8 +44,10 @@ class PriceListController extends Controller
 
     public function storeCategory(Request $request): JsonResponse
     {
-        $fields = [...$this->validateCategory($request), 'position' => Category::max('position') + 1];
-        $this->write(fn () => Category::create($fields), self::CATEGORY_NAME_TAKEN);
+        $fields = $this->validateCategory($request);
+        $this->write(function (SyncLog $log) use ($fields) {
+            $this->save($log, new Category([...$fields, 'position' => Category::max('position') + 1]));
+        }, self::CATEGORY_NAME_TAKEN);
 
         return $this->show();
     }
@@ -52,7 +55,9 @@ class PriceListController extends Controller
     public function updateCategory(Request $request, Category $category): JsonResponse
     {
         $fields = $this->validateCategory($request, $category);
-        $this->write(fn () => $category->update($fields), self::CATEGORY_NAME_TAKEN);
+        $this->write(function (SyncLog $log) use ($category, $fields) {
+            $this->save($log, $category->refresh()->fill($fields));
+        }, self::CATEGORY_NAME_TAKEN);
 
         return $this->show();
     }
@@ -67,19 +72,23 @@ class PriceListController extends Controller
     public function storeProduct(Request $request): JsonResponse
     {
         $fields = $this->validateProduct($request);
-        $fields['position'] = $this->endOf($fields['category_id']);
-        $this->write(fn () => Product::create($fields), self::PRODUCT_NAME_TAKEN);
+        $this->write(function (SyncLog $log) use ($fields) {
+            $this->save($log, new Product([...$fields, 'position' => $this->endOf($fields['category_id'])]));
+        }, self::PRODUCT_NAME_TAKEN);
 
         return $this->show();
     }
 
     public function updateProduct(Request $request, Product $product): JsonResponse
     {
-        $product->fill($this->validateProduct($request, $product));
-        if ($product->isDirty('category_id')) {
-            $product->position = $this->endOf($product->category_id);
-        }
-        $this->write(fn () => $product->save(), self::PRODUCT_NAME_TAKEN);
+        $fields = $this->validateProduct($request, $product);
+        $this->write(function (SyncLog $log) use ($product, $fields) {
+            $product->refresh()->fill($fields);
+            if ($product->isDirty('category_id')) {
+                $product->position = $this->endOf($product->category_id);
+            }
+            $this->save($log, $product);
+        }, self::PRODUCT_NAME_TAKEN);
 
         return $this->show();
     }
@@ -95,9 +104,26 @@ class PriceListController extends Controller
     private function write(Closure $write, string $nameTaken): void
     {
         try {
-            $write();
+            SyncLog::write($write);
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages(['name' => $nameTaken]);
+        }
+    }
+
+    /** The entry holds the whole item, not the change: a device needs only the latest one. */
+    private function save(SyncLog $log, Category|Product $item): void
+    {
+        // The database has the same default, but the entry needs it too.
+        $item->active ??= true;
+        if (! $item->isDirty()) {
+            return;
+        }
+        $item->save();
+
+        if ($item instanceof Category) {
+            $log->append('category', $item->only('id', 'name', 'position', 'active'));
+        } else {
+            $log->append('product', $item->only('id', 'category_id', 'name', 'price_cents', 'position', 'active'));
         }
     }
 
@@ -118,8 +144,8 @@ class PriceListController extends Controller
             'ids.*' => ['integer:strict', 'distinct'],
         ])['ids'];
 
-        DB::transaction(function () use ($items, $ids) {
-            $current = $items->lockForUpdate()->get()->keyBy('id');
+        SyncLog::write(function (SyncLog $log) use ($items, $ids) {
+            $current = $items->get()->keyBy('id');
 
             abort_unless(
                 count($ids) === $current->count() && $current->has($ids),
@@ -128,7 +154,7 @@ class PriceListController extends Controller
             );
 
             foreach ($ids as $index => $id) {
-                $current[$id]->update(['position' => $index + 1]);
+                $this->save($log, $current[$id]->fill(['position' => $index + 1]));
             }
         });
     }

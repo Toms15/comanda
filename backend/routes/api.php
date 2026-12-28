@@ -3,6 +3,7 @@
 use App\Enums\Role;
 use App\Http\Controllers\PriceListController;
 use App\Http\Controllers\SessionController;
+use App\Http\Controllers\SyncController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/login', [SessionController::class, 'store'])->middleware('throttle:login');
@@ -17,6 +18,8 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/', fn () => response()->noContent());
         });
     }
+
+    Route::post('/sync', SyncController::class)->middleware('role:cashier,operator');
 
     Route::prefix('admin')->middleware('role:admin')->controller(PriceListController::class)->group(function () {
         Route::get('/price-list', 'show');

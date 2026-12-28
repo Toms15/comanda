@@ -1,0 +1,66 @@
+<?php
+
+namespace App\Sync;
+
+use Closure;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Everything the devices have to know, in order. The position of an entry is the cursor.
+ *
+ * MySQL assigns positions when a row is inserted, not when it is committed: with two writers at once a device could
+ * read position 8, move its cursor there and never see 7, committed later. So every writer first takes the same row
+ * lock and holds it until the commit: whoever sees a position also sees all the previous ones.
+ */
+final class SyncLog
+{
+    private const PAGE_SIZE = 200;
+
+    private function __construct() {}
+
+    /**
+     * The only way to add entries, in the same transaction as the change they describe.
+     *
+     * The lock comes first also because the transaction then reads what the previous writer has left.
+     *
+     * @template T
+     *
+     * @param  Closure(self): T  $write
+     * @return T
+     */
+    public static function write(Closure $write): mixed
+    {
+        return DB::transaction(function () use ($write) {
+            DB::table('sync_state')->where('id', 1)->lockForUpdate()->soleValue('id');
+
+            return $write(new self);
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function append(string $type, array $data): void
+    {
+        DB::table('sync_log')->insert(['type' => $type, 'data' => json_encode($data, JSON_THROW_ON_ERROR)]);
+    }
+
+    /**
+     * @return array{entries: list<array{type: string, data: mixed}>, cursor: int, more: bool}
+     */
+    public static function after(int $cursor): array
+    {
+        $rows = DB::table('sync_log')->where('id', '>', $cursor)->orderBy('id')
+            ->limit(self::PAGE_SIZE + 1)->get(['id', 'type', 'data']);
+        $page = $rows->take(self::PAGE_SIZE);
+
+        return [
+            'entries' => $page->map(fn (object $row) => [
+                'type' => $row->type,
+                'data' => json_decode($row->data, flags: JSON_THROW_ON_ERROR),
+            ])->all(),
+            'cursor' => $page->last()->id ?? $cursor,
+            'more' => $rows->count() > self::PAGE_SIZE,
+        ];
+    }
+}
