@@ -1,6 +1,12 @@
 export type ApiResult = { status: number; data: unknown; retryAfter: number | null }
 
-export type Api = (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown) => Promise<ApiResult>
+/** With a signal, the caller decides when to give up; otherwise there is a time limit. */
+export type Api = (
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH',
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+) => Promise<ApiResult>
 
 const CSRF_EXPIRED = 419
 
@@ -15,25 +21,25 @@ export function createApi(
     return match?.[1] ? decodeURIComponent(match[1]) : null
   }
   // Without a limit, a hotspot that has lost its signal would leave a request pending for minutes.
-  const request = (path: string, init?: RequestInit) =>
-    fetchFn(path, { ...init, signal: AbortSignal.timeout(timeoutMs) })
-  const refreshCsrfToken = () => request('/sanctum/csrf-cookie')
+  const request = (path: string, signal?: AbortSignal, init?: RequestInit) =>
+    fetchFn(path, { ...init, signal: signal ?? AbortSignal.timeout(timeoutMs) })
+  const refreshCsrfToken = (signal?: AbortSignal) => request('/sanctum/csrf-cookie', signal)
 
-  const send = (method: string, path: string, body: unknown) => {
+  const send = (method: string, path: string, body: unknown, signal?: AbortSignal) => {
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const token = csrfToken()
     if (method !== 'GET' && token) headers['X-XSRF-TOKEN'] = token
-    return request(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    return request(path, signal, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
   }
 
-  return async (method, path, body) => {
-    if (method !== 'GET' && !csrfToken()) await refreshCsrfToken()
+  return async (method, path, body, signal) => {
+    if (method !== 'GET' && !csrfToken()) await refreshCsrfToken(signal)
 
-    let response = await send(method, path, body)
+    let response = await send(method, path, body, signal)
     if (response.status === CSRF_EXPIRED) {
-      await refreshCsrfToken()
-      response = await send(method, path, body)
+      await refreshCsrfToken(signal)
+      response = await send(method, path, body, signal)
     }
 
     return {

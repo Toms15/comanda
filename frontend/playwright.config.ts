@@ -19,6 +19,11 @@ export default defineConfig({
     timezoneId: 'Europe/Rome',
     trace: 'retain-on-failure',
   },
+  projects: [
+    { name: 'app', testIgnore: 'sync.spec.ts' },
+    // Afterwards: it changes the price list, which the admin's tests expect to find empty and to change alone.
+    { name: 'sync', testMatch: 'sync.spec.ts', dependencies: ['app'], fullyParallel: true },
+  ],
   webServer: {
     // Not `artisan serve`: it leaves orphan PHP processes behind and Playwright never exits.
     command: [

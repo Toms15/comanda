@@ -25,6 +25,7 @@ async function logout() {
     <span class="ml-auto">{{ session.user.value?.username }}</span>
     <Button type="button" variant="outline" :disabled="busy" @click="logout">Esci</Button>
   </header>
+  <slot name="status" />
   <div v-if="problem" class="px-6 pt-6">
     <Alert variant="destructive">
       <CircleAlert aria-hidden="true" />

@@ -33,6 +33,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -60,6 +61,7 @@
   --accent: oklch(0.97 0.001 106.424);
   --accent-foreground: oklch(0.216 0.006 56.043);
   --destructive: oklch(0.505 0.213 27.518);
+  --success: oklch(0.448 0.119 151.328);
   --border: oklch(0.923 0.003 48.717);
   --input: oklch(0.553 0.013 58.071);
   --ring: oklch(0.444 0.011 73.639);
