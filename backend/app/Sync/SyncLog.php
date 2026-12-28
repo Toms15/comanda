@@ -42,7 +42,31 @@ final class SyncLog
      */
     public function append(string $type, array $data): void
     {
-        DB::table('sync_log')->insert(['type' => $type, 'data' => json_encode($data, JSON_THROW_ON_ERROR)]);
+        $this->insert($type, $data);
+    }
+
+    public function appendOperation(Operation $operation): void
+    {
+        $this->insert('operation', $operation->toArray(), $operation->id);
+    }
+
+    public function findOperation(string $id): ?Operation
+    {
+        $data = DB::table('sync_log')->where('operation_id', $id)->value('data');
+
+        return $data === null ? null : Operation::fromLog(json_decode($data, true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function insert(string $type, array $data, ?string $operationId = null): void
+    {
+        DB::table('sync_log')->insert([
+            'type' => $type,
+            'data' => json_encode($data, JSON_THROW_ON_ERROR),
+            'operation_id' => $operationId,
+        ]);
     }
 
     /**

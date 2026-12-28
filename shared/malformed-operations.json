@@ -1,0 +1,1318 @@
+[
+  {
+    "name": "unknown type",
+    "operation": {
+      "id": "e0000000-0000-4000-8000-000000000001",
+      "type": "order.discount",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730400000,
+      "data": {
+        "first_number": 41
+      }
+    }
+  },
+  {
+    "name": "id that is not a UUID",
+    "operation": {
+      "id": "1",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "uppercase id",
+    "operation": {
+      "id": "A0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "no device",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "author who cannot do it",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "operator",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "time as text",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": "2026-08-14",
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "time after the end of time",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 8640000000000001,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "negative time",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": -1,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "no data",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000
+    }
+  },
+  {
+    "name": "first number zero",
+    "operation": {
+      "id": "e0000000-0000-4000-8000-000000000001",
+      "type": "evening.open",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730400000,
+      "data": {
+        "first_number": 0
+      }
+    }
+  },
+  {
+    "name": "first number too high",
+    "operation": {
+      "id": "e0000000-0000-4000-8000-000000000001",
+      "type": "evening.open",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730400000,
+      "data": {
+        "first_number": 1000000
+      }
+    }
+  },
+  {
+    "name": "order without its evening",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "order number as text",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": "41",
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "order number not whole",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41.5,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "no customer",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "blank customer",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "   ",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "customer too long",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "èèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèè",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "no lines",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": []
+      }
+    }
+  },
+  {
+    "name": "too many lines",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "lines that are not a list",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": {
+          "first": {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "line that is not an object",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          1
+        ]
+      }
+    }
+  },
+  {
+    "name": "line without its product",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "line with a blank name",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": " ",
+            "price_cents": 100,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "price not in whole cents",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 1.5,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "negative price",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": -1,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "price too high",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100000,
+            "quantity": 2
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "quantity zero",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 0
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "quantity too high",
+    "operation": {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "type": "order.create",
+      "author": "cashier",
+      "device": "d0000000-0000-4000-8000-000000000001",
+      "at": 1786730460000,
+      "data": {
+        "evening_id": "e0000000-0000-4000-8000-000000000001",
+        "number": 41,
+        "customer": "Zoë 🍺",
+        "lines": [
+          {
+            "product_id": 1,
+            "name": "Acqua",
+            "price_cents": 100,
+            "quantity": 1000
+          },
+          {
+            "product_id": 2,
+            "name": "Salamella",
+            "price_cents": 550,
+            "quantity": 1
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "received without its order",
+    "operation": {
+      "id": "c0000000-0000-4000-8000-000000000001",
+      "type": "order.received",
+      "author": "operator",
+      "device": "d0000000-0000-4000-8000-000000000002",
+      "at": 1786730400000,
+      "data": {}
+    }
+  }
+]

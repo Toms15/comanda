@@ -77,3 +77,53 @@ test('a client never skips a change that is still being saved when a later one a
 
     expect($prices)->toBe([111, 222]);
 });
+
+test('the same order sent at the same time by two tabs is stored once, and both are told', function () {
+    $cashier = User::factory()->create();
+    $order = [
+        'id' => 'a0000000-0000-4000-8000-000000000001',
+        'type' => 'order.create',
+        'author' => 'cashier',
+        'device' => 'd0000000-0000-4000-8000-000000000001',
+        'at' => 1786730400000,
+        'data' => [
+            'evening_id' => 'e0000000-0000-4000-8000-000000000001',
+            'number' => 1,
+            'customer' => 'Mario',
+            'lines' => [['product_id' => 1, 'name' => 'Acqua', 'price_cents' => 100, 'quantity' => 1]],
+        ],
+    ];
+    $send = fn () => $this->actingAs($cashier)
+        ->postJson('/api/sync', ['cursor' => 0, 'role' => 'cashier', 'operations' => [$order]])
+        ->assertOk()->assertJson(['accepted' => [$order['id']], 'refused' => []]);
+    [$test, $first] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    stream_set_timeout($test, 10);
+    stream_set_timeout($first, 10);
+
+    // The first one stops with the order written but not committed, until the second one is on its way.
+    $firstTab = inAnotherProcess(function () use ($send, $first) {
+        DB::listen(function ($query) use ($first) {
+            if (str_starts_with($query->sql, 'insert into `sync_log`')) {
+                fwrite($first, "written\n");
+                fgets($first);
+            }
+        });
+        $send();
+    });
+    expect(fgets($test))->toBe("written\n");
+    $secondTab = inAnotherProcess(function () use ($send, $first) {
+        $send();
+        fwrite($first, "told\n");
+    });
+    usleep(300_000);
+    fwrite($test, "commit\n");
+
+    pcntl_waitpid($firstTab, $status);
+    expect(fgets($test))->toBe("told\n");
+    pcntl_waitpid($secondTab, $status);
+
+    expect(DB::table('sync_log')->count())->toBe(1);
+    expect(DB::table('orders')->count())->toBe(1);
+    expect(DB::table('order_lines')->count())->toBe(1);
+    expect(DB::table('anomalies')->where('type', 'content-mismatch')->count())->toBe(0);
+});

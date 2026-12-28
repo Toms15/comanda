@@ -1,0 +1,45 @@
+<?php
+
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+function schemaOf(string ...$tables): array
+{
+    return array_map(fn ($table) => DB::selectOne("show create table `$table`")->{'Create Table'}, $tables);
+}
+
+test('the migration can run again after stopping at any step, and keeps what is already stored', function () {
+    $migration = require database_path('migrations/2026_12_28_200000_create_orders.php');
+    $tables = ['sync_log', 'evenings', 'orders', 'order_lines', 'anomalies'];
+    $expected = schemaOf(...$tables);
+
+    $left = PHP_INT_MAX;
+    DB::listen(function ($query) use (&$left) {
+        if (preg_match('/^(create|alter)/', $query->sql) && --$left === 0) {
+            throw new RuntimeException('Interrupted');
+        }
+    });
+
+    $stops = 0;
+    do {
+        $migration->down();
+        $left = ++$stops;
+        try {
+            $migration->up();
+            $interrupted = false;
+        } catch (RuntimeException) {
+            $interrupted = true;
+        }
+        $left = PHP_INT_MAX;
+        $stored = Schema::hasTable('evenings');
+        if ($stored) {
+            DB::table('evenings')->insert(['id' => 'e0000000-0000-4000-8000-000000000001']);
+        }
+
+        $migration->up();
+
+        expect(schemaOf(...$tables))->toBe($expected);
+        expect(DB::table('evenings')->count())->toBe($stored ? 1 : 0);
+    } while ($interrupted && $stops < 20);
+    expect($stops)->toBeGreaterThan(6)->toBeLessThan(20);
+});

@@ -1,0 +1,127 @@
+<?php
+
+namespace App\Sync;
+
+use App\Enums\OperationType;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Validator;
+
+/**
+ * Something the cashier or the operator has done, as their device wrote it. The rules are the same as in
+ * frontend/src/operations.ts: the device checks before saving, so a paid order is never refused here.
+ */
+final readonly class Operation
+{
+    private const UUID = 'regex:/\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/';
+
+    /** The last moment JavaScript can show: no clock goes further. */
+    private const MAX_TIME = 8_640_000_000_000_000;
+
+    private const MAX_NUMBER = 999999;
+
+    /** @param array<string, mixed> $data */
+    private function __construct(
+        public string $id,
+        public OperationType $type,
+        public string $device,
+        public int $at,
+        public array $data,
+    ) {}
+
+    /** Null when it is malformed. */
+    public static function read(mixed $input): ?self
+    {
+        $type = is_array($input) && is_string($input['type'] ?? null) ? OperationType::tryFrom($input['type']) : null;
+        if (! $type) {
+            return null;
+        }
+        $validator = Validator::make($input, [
+            'id' => ['bail', 'required', 'string', self::UUID],
+            'type' => ['required'],
+            'author' => ['required', 'string', 'in:'.$type->author()->value],
+            'device' => ['bail', 'required', 'string', self::UUID],
+            'at' => ['required', 'integer:strict', 'min:0', 'max:'.self::MAX_TIME],
+            'data' => ['required', 'array'],
+            ...Arr::prependKeysWith(self::dataRules($type), 'data.'),
+        ]);
+
+        return $validator->passes() ? self::fromLog($validator->validated()) : null;
+    }
+
+    /** @param array<string, mixed> $operation */
+    public static function fromLog(array $operation): self
+    {
+        return new self(
+            $operation['id'],
+            OperationType::from($operation['type']),
+            $operation['device'],
+            $operation['at'],
+            $operation['data'],
+        );
+    }
+
+    /** @return array<string, mixed> */
+    public function toArray(): array
+    {
+        return [
+            'id' => $this->id,
+            'type' => $this->type->value,
+            'author' => $this->type->author()->value,
+            'device' => $this->device,
+            'at' => $this->at,
+            'data' => $this->data,
+        ];
+    }
+
+    /**
+     * What makes two operations with the same id the same operation. Without the customer, whose name can be removed after
+     * the event, and without the device, which is not what was sold.
+     *
+     * @return array<string, mixed>
+     */
+    public function content(): array
+    {
+        return self::sortFields([
+            'type' => $this->type->value,
+            'at' => $this->at,
+            'data' => Arr::except($this->data, 'customer'),
+        ]);
+    }
+
+    /**
+     * The order of the fields means nothing, and MySQL changes it. The order of the lines stays.
+     *
+     * @param  array<mixed>  $value
+     * @return array<mixed>
+     */
+    private static function sortFields(array $value): array
+    {
+        if (! array_is_list($value)) {
+            ksort($value);
+        }
+
+        return array_map(fn (mixed $item) => is_array($item) ? self::sortFields($item) : $item, $value);
+    }
+
+    /** @return array<string, list<string>> */
+    private static function dataRules(OperationType $type): array
+    {
+        $number = ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_NUMBER];
+
+        return match ($type) {
+            OperationType::EveningOpen => ['first_number' => $number],
+            OperationType::OrderCreate => [
+                'evening_id' => ['bail', 'required', 'string', self::UUID],
+                'number' => $number,
+                'customer' => ['required', 'string', 'max:40'],
+                'lines' => ['bail', 'required', 'list', 'max:100'],
+                'lines.*' => ['array'],
+                'lines.*.product_id' => ['required', 'integer:strict', 'min:1'],
+                'lines.*.name' => ['required', 'string', 'max:40'],
+                'lines.*.price_cents' => ['required', 'integer:strict', 'min:0', 'max:99999'],
+                'lines.*.quantity' => ['required', 'integer:strict', 'min:1', 'max:999'],
+            ],
+            OperationType::OrderReceived => ['order_id' => ['bail', 'required', 'string', self::UUID]],
+        };
+    }
+}

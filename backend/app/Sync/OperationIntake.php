@@ -1,0 +1,163 @@
+<?php
+
+namespace App\Sync;
+
+use App\Enums\OperationType;
+use App\Enums\Role;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Takes in what the devices have done. The result does not depend on the order of arrival, exactly as in
+ * frontend/src/merge.ts: both are tested on shared/merge-cases.json.
+ *
+ * A valid operation is never refused for what it says: it is stored, and what looks wrong is recorded as an anomaly.
+ */
+final class OperationIntake
+{
+    private function __construct(private readonly SyncLog $log) {}
+
+    /**
+     * Each operation stands on its own. One that is neither accepted nor refused could not be saved because of a problem
+     * of the server: the device keeps it and sends it again.
+     *
+     * @param  list<mixed>  $inputs
+     * @return array{accepted: list<string>, refused: list<array{id: ?string, reason: string}>}
+     */
+    public static function receive(array $inputs, Role $sender): array
+    {
+        return SyncLog::write(function (SyncLog $log) use ($inputs, $sender) {
+            $intake = new self($log);
+            $accepted = [];
+            $refused = [];
+            foreach ($inputs as $input) {
+                $operation = Operation::read($input);
+                if (! $operation) {
+                    $id = is_array($input) && is_string($input['id'] ?? null) ? $input['id'] : null;
+                    $refused[] = ['id' => $id, 'reason' => 'malformed'];
+                } elseif ($operation->type->author() !== $sender) {
+                    $refused[] = ['id' => $operation->id, 'reason' => 'role'];
+                } elseif ($intake->save($operation)) {
+                    $accepted[] = $operation->id;
+                }
+            }
+
+            return ['accepted' => $accepted, 'refused' => $refused];
+        });
+    }
+
+    private function save(Operation $operation): bool
+    {
+        try {
+            DB::transaction(fn () => $this->accept($operation));
+
+            return true;
+        } catch (DeadlockException $error) {
+            // MySQL has undone the whole request, not only this operation.
+            throw $error;
+        } catch (Throwable $error) {
+            // Never the original error: a database error quotes the values, so also the customer's name.
+            report(new RuntimeException("Operation {$operation->id} not saved: ".$error::class." {$error->getCode()}"));
+
+            return false;
+        }
+    }
+
+    private function accept(Operation $operation): void
+    {
+        $known = $this->log->findOperation($operation->id);
+        if ($known) {
+            if ($known->content() !== $operation->content()) {
+                $this->flag('content-mismatch', ['id' => $operation->id, 'refused' => $operation->content()]);
+            }
+
+            return;
+        }
+
+        $this->log->appendOperation($operation);
+        match ($operation->type) {
+            OperationType::EveningOpen => $this->openEvening($operation),
+            OperationType::OrderCreate => $this->createOrder($operation),
+            OperationType::OrderReceived => $this->markReceived($operation),
+        };
+    }
+
+    private function openEvening(Operation $operation): void
+    {
+        DB::table('evenings')->updateOrInsert(['id' => $operation->id], [
+            'first_number' => $operation->data['first_number'],
+            'opened_at' => $operation->at,
+        ]);
+    }
+
+    private function createOrder(Operation $operation): void
+    {
+        ['evening_id' => $eveningId, 'number' => $number, 'lines' => $lines] = $operation->data;
+
+        if (DB::table('evenings')->where('id', $eveningId)->doesntExist()) {
+            DB::table('evenings')->insert(['id' => $eveningId]);
+            $this->flag('unknown-evening', ['evening_id' => $eveningId, 'order_id' => $operation->id]);
+        }
+        foreach (DB::table('orders')->where('number', $number)->pluck('id') as $other) {
+            $pair = [$operation->id, $other];
+            sort($pair);
+            $this->flag('duplicate-number', ['number' => $number, 'order_ids' => $pair]);
+        }
+        $this->flagNotOnSale($operation->id, array_column($lines, 'product_id'));
+
+        // Something about this order may have arrived before it.
+        DB::table('orders')->updateOrInsert(['id' => $operation->id], [
+            'evening_id' => $eveningId,
+            'number' => $number,
+            'customer' => $operation->data['customer'],
+            'confirmed_at' => $operation->at,
+        ]);
+        DB::table('order_lines')->insert(array_map(fn (array $line, int $index) => [
+            'order_id' => $operation->id,
+            'position' => $index + 1,
+            'product_id' => $line['product_id'],
+            'name' => $line['name'],
+            'price_cents' => $line['price_cents'],
+            'quantity' => $line['quantity'],
+        ], $lines, array_keys($lines)));
+    }
+
+    /** The operator may say it more than once: the first time counts. */
+    private function markReceived(Operation $operation): void
+    {
+        $order = DB::table('orders')->where('id', $operation->data['order_id']);
+        $known = $order->value('received_at');
+        DB::table('orders')->updateOrInsert(['id' => $operation->data['order_id']], [
+            'received_at' => min($known ?? $operation->at, $operation->at),
+        ]);
+    }
+
+    /** @param list<int> $productIds */
+    private function flagNotOnSale(string $orderId, array $productIds): void
+    {
+        $onSale = DB::table('products')->join('categories', 'categories.id', '=', 'products.category_id')
+            ->whereIn('products.id', $productIds)->where('products.active', true)->where('categories.active', true)
+            ->pluck('products.id')->all();
+        $missing = array_values(array_unique(array_diff($productIds, $onSale)));
+        if ($missing) {
+            $this->flag('not-on-sale', ['order_id' => $orderId, 'product_ids' => $missing]);
+        }
+    }
+
+    /**
+     * Never with the customer's name.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function flag(string $type, array $data): void
+    {
+        $json = json_encode($data, JSON_THROW_ON_ERROR);
+        DB::table('anomalies')->insertOrIgnore([
+            'type' => $type,
+            'data' => $json,
+            'fingerprint' => hash('sha256', $type.$json),
+        ]);
+    }
+}

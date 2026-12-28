@@ -1,0 +1,318 @@
+<?php
+
+use App\Enums\Role;
+use App\Models\Category;
+use App\Models\Product;
+use App\Models\User;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+
+/** Examples that the client's tests read too: see frontend/src/orders.test.ts. */
+function shared(string $file): array
+{
+    return json_decode(file_get_contents(__DIR__."/../../../shared/$file.json"), true, flags: JSON_THROW_ON_ERROR);
+}
+
+function operation(string $type, array $data, array $more = []): array
+{
+    return [
+        'id' => (string) Str::uuid(),
+        'type' => $type,
+        'author' => $type === 'order.received' ? 'operator' : 'cashier',
+        'device' => 'd0000000-0000-4000-8000-000000000001',
+        'at' => 1786730400000,
+        'data' => $data,
+        ...$more,
+    ];
+}
+
+function opening(int $first = 1): array
+{
+    return operation('evening.open', ['first_number' => $first]);
+}
+
+function order(string $evening, array $data = [], array $more = []): array
+{
+    $product = Product::value('id') ?? Product::factory()->create()->id;
+
+    return operation('order.create', [
+        'evening_id' => $evening,
+        'number' => 1,
+        'customer' => 'Mario',
+        'lines' => [['product_id' => $product, 'name' => 'Acqua', 'price_cents' => 100, 'quantity' => 2]],
+        ...$data,
+    ], $more);
+}
+
+function send(array $operations, Role $role = Role::Cashier, int $cursor = 0): TestResponse
+{
+    return test()->actingAs(User::factory()->create(['role' => $role]))
+        ->postJson('/api/sync', ['cursor' => $cursor, 'role' => $role->value, 'operations' => $operations]);
+}
+
+/** Sends one operation at a time, each from its author's device. */
+function sendEach(array $operations): void
+{
+    foreach ($operations as $operation) {
+        send([$operation], Role::from($operation['author']))->assertOk()->assertJson(['accepted' => [$operation['id']], 'refused' => []]);
+    }
+}
+
+/** What the server has understood, in the shape of the shared examples. */
+function serverState(): array
+{
+    $lines = DB::table('order_lines')->orderBy('position')->get()->groupBy('order_id');
+
+    return [
+        'evenings' => DB::table('evenings')->orderBy('id')->get(['id', 'first_number', 'opened_at'])->map(fn ($row) => (array) $row)->all(),
+        'orders' => DB::table('orders')->whereNotNull('number')->orderBy('id')->get()->map(fn ($order) => [
+            'id' => $order->id,
+            'evening_id' => $order->evening_id,
+            'number' => $order->number,
+            'customer' => $order->customer,
+            'confirmed_at' => $order->confirmed_at,
+            'lines' => $lines[$order->id]->map(fn ($line) => [
+                'product_id' => $line->product_id,
+                'name' => $line->name,
+                'price_cents' => $line->price_cents,
+                'quantity' => $line->quantity,
+            ])->all(),
+            'received_at' => $order->received_at,
+        ])->all(),
+    ];
+}
+
+function anomalies(): array
+{
+    return DB::table('anomalies')->orderBy('id')->get()
+        ->map(fn ($row) => [$row->type, json_decode($row->data, true)])->all();
+}
+
+function loggedOperations(): array
+{
+    return DB::table('sync_log')->where('type', 'operation')->orderBy('id')->pluck('data')
+        ->map(fn ($data) => json_decode($data, true))->all();
+}
+
+function permutations(array $items): array
+{
+    if (count($items) < 2) {
+        return [$items];
+    }
+    $all = [];
+    foreach ($items as $index => $item) {
+        $others = $items;
+        unset($others[$index]);
+        foreach (permutations(array_values($others)) as $rest) {
+            $all[] = [$item, ...$rest];
+        }
+    }
+
+    return $all;
+}
+
+test('the result is the same in every order of arrival', function (array $operations, array $expected) {
+    sendEach($operations);
+
+    expect(serverState())->toEqual($expected);
+})->with(function () {
+    foreach (shared('merge-cases') as $case) {
+        foreach (permutations($case['operations']) as $index => $operations) {
+            yield "{$case['name']} #$index" => [$operations, $case['expected']];
+        }
+    }
+});
+
+test('a malformed operation is refused with its reason, and the others go through', function (array $operation) {
+    $evening = opening();
+    $order = order($evening['id']);
+
+    send([$evening, $operation, $order])->assertOk()->assertJson([
+        'accepted' => [$evening['id'], $order['id']],
+        'refused' => [['id' => $operation['id'], 'reason' => 'malformed']],
+    ]);
+
+    expect(loggedOperations())->toEqual([$evening, $order]);
+})->with(fn () => array_column(array_map(fn ($case) => [$case['name'], [$case['operation']]], shared('malformed-operations')), 1, 0));
+
+test('something that is not even an operation is refused', function (mixed $operation) {
+    send([$operation])->assertOk()->assertJson(['accepted' => [], 'refused' => [['id' => null, 'reason' => 'malformed']]]);
+})->with([null, 1, 'text', [[]], [['id' => 5]]]);
+
+test('each role can only send its own types of operation', function (array $operation, Role $author) {
+    $other = $author === Role::Cashier ? Role::Operator : Role::Cashier;
+
+    send([$operation], $other)->assertOk()->assertJson(['accepted' => [], 'refused' => [['id' => $operation['id'], 'reason' => 'role']]]);
+    expect(loggedOperations())->toBe([]);
+
+    send([$operation], $author)->assertOk()->assertJson(['accepted' => [$operation['id']], 'refused' => []]);
+})->with([
+    'evening.open' => fn () => [opening(), Role::Cashier],
+    'order.create' => fn () => [order((string) Str::uuid()), Role::Cashier],
+    'order.received' => fn () => [operation('order.received', ['order_id' => (string) Str::uuid()]), Role::Operator],
+]);
+
+test('operations of a device that has not noticed a change of user are not even looked at', function () {
+    $this->actingAs(User::factory()->create(['role' => Role::Operator]))
+        ->postJson('/api/sync', ['cursor' => 0, 'role' => 'cashier', 'operations' => [opening()]])->assertForbidden();
+
+    expect(loggedOperations())->toBe([]);
+});
+
+test('the same order sent again is confirmed and counts once', function () {
+    $evening = opening();
+    $order = order($evening['id']);
+    send([$evening, $order])->assertOk();
+
+    // As after a lost answer, with the fields in another order.
+    $again = [...$order, 'data' => array_reverse($order['data'], true)];
+    send([$evening, $again, $again])->assertOk()->assertJson(['accepted' => [$evening['id'], $order['id'], $order['id']], 'refused' => []]);
+
+    expect(loggedOperations())->toEqual([$evening, $order]);
+    expect(serverState()['orders'])->toHaveCount(1);
+    expect(DB::table('order_lines')->count())->toBe(1);
+    expect(anomalies())->toBe([]);
+});
+
+test('the same id with different content is confirmed, but the original stays and an anomaly is recorded once', function (array $data, array $more) {
+    $evening = opening();
+    $order = order($evening['id']);
+    send([$evening, $order])->assertOk();
+    $before = serverState();
+
+    $changed = [...$order, 'data' => array_replace_recursive($order['data'], $data), ...$more];
+    foreach ([1, 2] as $_) {
+        send([$changed])->assertOk()->assertJson(['accepted' => [$order['id']], 'refused' => []]);
+    }
+
+    expect(serverState())->toEqual($before);
+    expect(loggedOperations())->toEqual([$evening, $order]);
+    expect(array_column(anomalies(), 0))->toBe(['content-mismatch']);
+    expect(anomalies()[0][1]['id'])->toBe($order['id']);
+    expect(DB::table('anomalies')->value('data'))->not->toContain('Mario');
+})->with([
+    'number' => [['number' => 2], []],
+    'price' => [['lines' => [['price_cents' => 101]]], []],
+    'time' => [[], ['at' => 1786730400001]],
+]);
+
+test('an id already used by another type of operation is an anomaly', function () {
+    $evening = opening();
+    send([$evening])->assertOk();
+    send([[...order((string) Str::uuid()), 'id' => $evening['id']]])->assertOk()->assertJson(['accepted' => [$evening['id']]]);
+
+    expect(serverState()['orders'])->toBe([]);
+    expect(array_column(anomalies(), 0))->toBe(['content-mismatch']);
+});
+
+test('the customer name does not count as content, because it can be removed later', function () {
+    $order = order((string) Str::uuid());
+    send([$order])->assertOk();
+    send([[...$order, 'data' => [...$order['data'], 'customer' => 'Luigi']]])->assertOk();
+
+    expect(serverState()['orders'][0]['customer'])->toBe('Mario');
+    expect(array_column(anomalies(), 0))->toBe(['unknown-evening']);
+});
+
+test('an order of an unknown evening is stored, and the evening is completed later', function () {
+    $evening = opening(41);
+    $order = order($evening['id'], ['number' => 41]);
+
+    send([$order])->assertOk()->assertJson(['accepted' => [$order['id']]]);
+    expect(serverState()['evenings'])->toBe([['id' => $evening['id'], 'first_number' => null, 'opened_at' => null]]);
+    expect(anomalies())->toEqual([['unknown-evening', ['evening_id' => $evening['id'], 'order_id' => $order['id']]]]);
+
+    send([$evening])->assertOk();
+    expect(serverState()['evenings'])->toBe([['id' => $evening['id'], 'first_number' => 41, 'opened_at' => $evening['at']]]);
+});
+
+test('an order is never refused for its number, its products or its prices, only reported', function () {
+    $active = Product::factory()->create(['price_cents' => 100]);
+    $inactive = Product::factory()->create(['active' => false]);
+    $hidden = Product::factory()->for(Category::factory()->create(['active' => false]))->create();
+    $evening = opening();
+    $line = fn (int $id) => ['product_id' => $id, 'name' => 'Vecchio nome', 'price_cents' => 1, 'quantity' => 1];
+    $first = order($evening['id'], ['lines' => [$line($active->id)]]);
+    $second = order($evening['id'], ['lines' => [$line($active->id), $line($inactive->id), $line($hidden->id), $line(999_999)]]);
+
+    send([$evening, $first, $second])->assertOk()->assertJson(['accepted' => [$evening['id'], $first['id'], $second['id']], 'refused' => []]);
+
+    expect(serverState()['orders'])->toHaveCount(2);
+    $pair = [$first['id'], $second['id']];
+    sort($pair);
+    expect(anomalies())->toEqual([
+        ['duplicate-number', ['number' => 1, 'order_ids' => $pair]],
+        ['not-on-sale', ['order_id' => $second['id'], 'product_ids' => [$inactive->id, $hidden->id, 999_999]]],
+    ]);
+});
+
+test('operations reach the other device exactly as they were sent', function () {
+    $evening = opening();
+    $order = order($evening['id'], ['customer' => "  \u{200B}Zoë 🍺 "]);
+    send([$evening, $order])->assertOk();
+
+    $page = send([], Role::Operator)->assertOk()->json();
+    expect($page['entries'])->toEqual([
+        ['type' => 'operation', 'data' => $evening],
+        ['type' => 'operation', 'data' => $order],
+    ]);
+});
+
+test('an answer includes what was just sent, so the cursor moves past it', function () {
+    $evening = opening();
+    $page = send([$evening])->assertOk()->json();
+
+    expect($page['entries'])->toHaveCount(1);
+    expect(send([], cursor: $page['cursor'])->json('entries'))->toBe([]);
+});
+
+test('with an unknown cursor nothing is saved: the device sends it again after the rebuild', function () {
+    send([opening()], cursor: 999)->assertConflict();
+
+    expect(loggedOperations())->toBe([]);
+});
+
+test('requests the server cannot make sense of are refused whole', function (array $body) {
+    $this->actingAs(User::factory()->create())->postJson('/api/sync', ['cursor' => 0, ...$body])->assertUnprocessable();
+    expect(loggedOperations())->toBe([]);
+})->with([
+    'operations that are not a list' => fn () => ['role' => 'cashier', 'operations' => ['a' => opening()]],
+    'too many operations' => fn () => ['role' => 'cashier', 'operations' => array_fill(0, 101, opening())],
+    'no role' => fn () => ['operations' => [opening()]],
+]);
+
+test('an operation the server cannot save does not stop the others, and its error never quotes the customer', function () {
+    $evening = opening();
+    $broken = order($evening['id'], ['customer' => 'Segretissimo']);
+    $order = order($evening['id'], ['number' => 2]);
+    // Its place in the log is taken just after looking for it: the query that fails is the one that holds the name.
+    $failing = true;
+    DB::listen(function ($query) use ($broken, &$failing) {
+        if ($failing && str_starts_with($query->sql, 'select `data` from `sync_log`') && $query->bindings === [$broken['id']]) {
+            $failing = false;
+            DB::table('sync_log')->insert(['type' => 'operation', 'data' => '{}', 'operation_id' => $broken['id']]);
+        }
+    });
+    $errors = [];
+    Log::listen(function (MessageLogged $message) use (&$errors) {
+        $errors[] = $message->message.print_r(array_map(strval(...), $message->context), true);
+    });
+
+    // Neither accepted nor refused: the device keeps it.
+    send([$evening, $broken, $order])->assertOk()->assertJson(['accepted' => [$evening['id'], $order['id']], 'refused' => []]);
+    expect(loggedOperations())->toEqual([$evening, $order]);
+    expect($errors)->toHaveCount(1);
+    expect($errors[0])->toContain($broken['id'])->not->toContain('Segretissimo');
+
+    send([$broken])->assertOk()->assertJson(['accepted' => [$broken['id']]]);
+    expect(serverState()['orders'])->toHaveCount(2);
+});
+
+test('any device time is accepted, even with a wrong clock', function (int $at) {
+    $order = order((string) Str::uuid(), more: ['at' => $at]);
+    send([$order])->assertOk()->assertJson(['accepted' => [$order['id']]]);
+    expect(serverState()['orders'][0]['confirmed_at'])->toBe($at);
+})->with([0, 4102444800000, 8_640_000_000_000_000]);

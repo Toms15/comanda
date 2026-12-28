@@ -17,6 +17,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias(['role' => EnsureRole::class]);
         // The SPA owns the login page: guests get a 401, never a redirect.
         $middleware->redirectGuestsTo(fn () => null);
+        // Operations are stored exactly as the device wrote them.
+        $isSync = fn (Request $request) => $request->is('api/sync');
+        $middleware->trimStrings(except: [$isSync]);
+        $middleware->convertEmptyStringsToNull(except: [$isSync]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
