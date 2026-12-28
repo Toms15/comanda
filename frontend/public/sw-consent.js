@@ -5,10 +5,12 @@
 self.addEventListener('install', (event) => {
   // The first installation needs no consent.
   if (!self.registration.active) return
+  // Async, so that a browser without Web Locks refuses the version too: an error thrown outside waitUntil would let it install.
   event.waitUntil(
-    self.navigator.locks.query().then(({ held }) => {
+    (async () => {
+      const { held } = await self.navigator.locks.query()
       if (!held.some((lock) => lock.name === 'comanda.update')) throw new Error('Update not approved by the user')
-      return self.skipWaiting()
-    }),
+      await self.skipWaiting()
+    })(),
   )
 })

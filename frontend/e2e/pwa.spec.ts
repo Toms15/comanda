@@ -74,6 +74,9 @@ async function serveApp(upstream: string) {
   let version = ''
   let broken: string[] = []
   let delay = 0
+  let workerPrelude = ''
+  let consentScript = ''
+  let startupBroken = false
   const server = createServer(async (request, response) => {
     if (broken.includes(new URL(request.url!, upstream).pathname)) return response.destroy()
     if (request.url?.startsWith('/index.html')) await new Promise((resolve) => setTimeout(resolve, delay))
@@ -84,8 +87,11 @@ async function serveApp(upstream: string) {
       body = current.replace(/(url:"index\.html",revision:")[^"]+/, `$1${version}`)
       if (body === current) throw new Error('index.html is not in the precache')
     }
+    if (request.url === '/sw.js') body = workerPrelude + body.toString()
+    if (consentScript && request.url === '/sw-consent.js') body = consentScript
     if (version && request.url?.startsWith('/index.html')) {
       body = body.toString().replace('<title>Comanda', `<title>Comanda ${version}`)
+      if (startupBroken) body = body.replace(/<script type="module"[^>]*>/, '<script type="broken">')
     }
     response.writeHead(answer.status, { 'Content-Type': answer.headers.get('Content-Type') ?? '' }).end(body)
   })
@@ -97,6 +103,12 @@ async function serveApp(upstream: string) {
     breakPaths: (...paths: string[]) => void (broken = paths),
     /** Makes every download of a new version last this long. */
     slowDown: (milliseconds: number) => void (delay = milliseconds),
+    /** Runs this code first in every service worker, as if the browser were different. */
+    alterWorker: (code: string) => void (workerPrelude = code),
+    /** Publishes this in place of public/sw-consent.js. */
+    replaceConsent: (code: string) => void (consentScript = code),
+    /** The versions published from now on never start. */
+    breakStartup: (broken: boolean) => void (startupBroken = broken),
     close: () => {
       server.closeAllConnections()
       server.close()
@@ -248,6 +260,50 @@ updateTest('an update asked in one tab never reloads the other', async ({ page, 
   await expect(other).toHaveTitle('Comanda nuova')
   await expect(proposal(other)).toBeHidden()
   expect(loads).toBe(1)
+})
+
+updateTest('without Web Locks the app installs, but no version is ever applied without consent', async ({ context, app }) => {
+  app.alterWorker("Object.defineProperty(self.navigator, 'locks', { value: undefined });")
+  let page = await context.newPage()
+  await page.goto(app.url)
+  await readyOffline(page)
+
+  app.publish('nuova')
+  await returnToForeground(page)
+  await expect(proposal(page)).toBeVisible()
+
+  await page.close()
+  // With no page left, a waiting version would become active now.
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  page = await context.newPage()
+  await page.goto(app.url)
+  await expect(page).toHaveTitle('Comanda')
+  await expect(proposal(page)).toBeVisible()
+})
+
+updateTest('a version broken at startup is replaced by one published without the consent check', async ({ page, app }) => {
+  const login = page.getByRole('heading', { name: 'Accedi a Comanda' })
+  await page.goto(app.url)
+  await readyOffline(page)
+  await page.evaluate(() => localStorage.setItem('dati', 'intatti'))
+
+  app.breakStartup(true)
+  app.publish('rotta')
+  await returnToForeground(page)
+  await updateNow(page).click()
+  await expect(page).toHaveTitle('Comanda rotta')
+  await expect(login).toBeHidden()
+
+  // The recovery written in CLAUDE.md: opening the app is enough, since nobody can approve anything.
+  app.breakStartup(false)
+  app.replaceConsent("self.addEventListener('install', () => self.skipWaiting())")
+  app.publish('riparata')
+  await expect(async () => {
+    await page.goto(app.url)
+    await expect(page).toHaveTitle('Comanda riparata', { timeout: 500 })
+  }).toPass()
+  await expect(login).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('dati'))).toBe('intatti')
 })
 
 test.describe('on an iPad', () => {
