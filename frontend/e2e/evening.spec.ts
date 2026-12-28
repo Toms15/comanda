@@ -1,0 +1,23 @@
+import { expect, test } from '@playwright/test'
+import { login } from './login'
+
+test('the cashier opens the evening offline, and it is still open after reloading', async ({ page, context }) => {
+  await login(page, 'cashier')
+  await expect(page.getByRole('heading', { name: 'Apri la serata' })).toBeVisible()
+  await expect(page.getByRole('paragraph').filter({ hasText: 'Online' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
+  await context.setOffline(true)
+
+  await page.getByRole('button', { name: 'Apri serata' }).click()
+  await expect(page.getByRole('alert')).toContainText('Scrivi il numero stampato sul primo foglietto')
+  await page.getByLabel('Numero del primo foglietto').fill('41')
+  await page.getByRole('button', { name: 'Apri serata' }).click()
+  await expect(page.getByRole('heading', { name: 'Foglietto n. 41' })).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Foglietto n. 41' })).toBeVisible()
+  await expect(page.getByText('Operazioni in coda: 1')).toBeVisible()
+
+  await context.setOffline(false)
+  await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
+})

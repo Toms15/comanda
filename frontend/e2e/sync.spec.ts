@@ -1,55 +1,25 @@
-import { expect, test, type Browser, type Page, type Route } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
+import { openAdmin } from './admin'
 import { login } from './login'
 
 const bar = (page: Page) => page.getByRole('region', { name: 'Sincronizzazione' })
 /** The visible state, not the text for screen readers. */
 const state = (page: Page) => bar(page).getByRole('paragraph').first()
-const priceOf = (page: Page, product: string) => page.getByRole('listitem').filter({ hasText: product }).getByRole('strong')
+const priceOf = (page: Page, product: string) => page.getByRole('button', { name: product }).getByRole('strong')
 const syncRequests = '**/api/sync'
 
-/** Changes the price list as the admin's device does, from a session of its own. */
-async function openAdmin(browser: Browser) {
-  const context = await browser.newContext()
-  const page = await context.newPage()
-  await login(page, 'admin')
-  await expect(page.getByRole('heading', { name: 'Listino' })).toBeVisible()
+test('a price changed by the admin reaches the cashier within 5 seconds', async ({ page, browser }) => {
+  const admin = await openAdmin(browser)
+  const change = await admin.addProduct('Tramezzino', 250)
+  await login(page, 'cashier')
+  await expect(priceOf(page, 'Tramezzino')).toHaveText('2,50 €')
 
-  const send = async (method: string, path: string, data: unknown) => {
-    const token = (await context.cookies()).find(({ name }) => name === 'XSRF-TOKEN')!.value
-    const response = await page.request.fetch(`/api/admin/${path}`, {
-      method,
-      data,
-      headers: { Accept: 'application/json', Referer: page.url(), 'X-XSRF-TOKEN': decodeURIComponent(token) },
-    })
-    expect(response.status()).toBe(200)
-    return (await response.json()).categories as { id: number; name: string; products: { id: number; name: string }[] }[]
-  }
-  return {
-    /** Adds a category with one product, and returns how to change that product. */
-    async addProduct(name: string, price_cents: number) {
-      const group = `Categoria ${name}`
-      const find = (list: Awaited<ReturnType<typeof send>>) => list.find((category) => category.name === group)!
-      const category_id = find(await send('POST', 'categories', { name: group })).id
-      const { id } = find(await send('POST', 'products', { category_id, name, price_cents })).products[0]!
-      return (fields: Record<string, unknown>) => send('PATCH', `products/${id}`, fields)
-    },
-  }
-}
+  await change({ price_cents: 320 })
+  await expect(priceOf(page, 'Tramezzino')).toHaveText('3,20 €', { timeout: 5000 })
 
-for (const role of ['cashier', 'operator']) {
-  test(`a price changed by the admin reaches the ${role} within 5 seconds`, async ({ page, browser }) => {
-    const admin = await openAdmin(browser)
-    const change = await admin.addProduct(`Tramezzino ${role}`, 250)
-    await login(page, role)
-    await expect(priceOf(page, `Tramezzino ${role}`)).toHaveText('2,50 €')
-
-    await change({ price_cents: 320 })
-    await expect(priceOf(page, `Tramezzino ${role}`)).toHaveText('3,20 €', { timeout: 5000 })
-
-    await change({ active: false })
-    await expect(page.getByText(`Tramezzino ${role}`, { exact: true })).toBeHidden({ timeout: 5000 })
-  })
-}
+  await change({ active: false })
+  await expect(page.getByRole('button', { name: 'Tramezzino' })).toBeHidden({ timeout: 5000 })
+})
 
 test('the price list is still there after reloading offline', async ({ page, context, browser }) => {
   await (await openAdmin(browser)).addProduct('Piadina', 600)

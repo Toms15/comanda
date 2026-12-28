@@ -20,9 +20,11 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'app', testIgnore: 'sync.spec.ts' },
-    // Afterwards: it changes the price list, which the admin's tests expect to find empty and to change alone.
-    { name: 'sync', testMatch: 'sync.spec.ts', dependencies: ['app'], fullyParallel: true },
+    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts'] },
+    // Opens the evening in which the next ones work.
+    { name: 'evening', testMatch: 'evening.spec.ts' },
+    // After the admin's tests, which expect to find the price list empty and to change it alone.
+    { name: 'sync', testMatch: ['sync.spec.ts', 'orders.spec.ts'], dependencies: ['app', 'evening'], fullyParallel: true },
   ],
   webServer: {
     // Not `artisan serve`: it leaves orphan PHP processes behind and Playwright never exits.

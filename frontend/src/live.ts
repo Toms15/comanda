@@ -6,8 +6,11 @@ export function useLive<T>(read: () => Promise<T>, retryMs = 3000): Readonly<Ref
   const value = shallowRef<T>()
   let subscription: Subscription
   let retry: ReturnType<typeof setTimeout> | undefined
+  let closed = false
 
   const retryLater = (error: unknown) => {
+    // The screen is gone: nobody would stop a new read.
+    if (closed) return
     // The query was only replaced by a newer one.
     if (error instanceof Error && error.name === 'AbortError') return
     console.error('Local data not available', error)
@@ -29,6 +32,7 @@ export function useLive<T>(read: () => Promise<T>, retryMs = 3000): Readonly<Ref
   }
   subscribe()
   onScopeDispose(() => {
+    closed = true
     clearTimeout(retry)
     subscription.unsubscribe()
   })

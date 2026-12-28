@@ -13,6 +13,7 @@ const store = useLocalStore()
 
 const state = useLive(store.syncState)
 const queued = useLive(store.queued)
+const refused = useLive(store.refused)
 const text = computed(() => SYNC_TEXT[sync.status.value])
 const syncedAt = computed(() => {
   if (!state.value) return '…'
@@ -56,6 +57,9 @@ async function signIn() {
         Accedi di nuovo
       </Button>
     </div>
+    <p v-if="refused" class="mt-2 font-bold text-destructive">
+      Operazioni rifiutate dal server: {{ refused }}. Restano salvate qui: non eliminare l'app e avvisa chi la gestisce.
+    </p>
     <p role="status" class="sr-only">{{ announcement }}</p>
   </section>
 </template>

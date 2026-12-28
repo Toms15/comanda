@@ -1,0 +1,453 @@
+import { Dexie } from 'dexie'
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
+import { describe, expect, test, vi } from 'vitest'
+import malformed from '../../shared/malformed-operations.json'
+import mergeCases from '../../shared/merge-cases.json'
+import { addProduct, countOf, removeOne, totalCents, type Line } from './cart'
+import { openDatabase, type LocalStore } from './local-store'
+import type { Operation } from './operations'
+import { category, createDatabase, createDevice, createServer, createTabs, drinks, news, openApp, product } from './sync-fakes'
+
+const acqua = { productId: 1, name: 'Acqua', priceCents: 100, quantity: 2 }
+const birra = { productId: 2, name: 'Birra', priceCents: 450, quantity: 1 }
+const uuid = () => crypto.randomUUID() as string
+
+/** Confirms as the screen does: with the number it shows. */
+async function confirm(store: LocalStore, customer = 'Mario', lines: Line[] = [acqua], id = uuid()) {
+  await store.confirmOrder({ id, number: (await store.evening())!.nextNumber, customer, lines })
+  return id
+}
+const entry = (data: unknown) => ({ type: 'operation', data })
+const summary = async (store: LocalStore) => (await store.orders()).map(({ number, customer }) => `${number} ${customer}`)
+
+/** A cashier's device with an evening open, and what is in its queue. */
+async function openStand(firstNumber = 1) {
+  const db = createDatabase()
+  const store = createDevice('cashier', db)
+  await store.openEvening(firstNumber)
+  const queue = () => db.queue.toArray()
+  return { db, store, queue }
+}
+
+function permutations<T>(items: T[]): T[][] {
+  if (items.length < 2) return [items]
+  return items.flatMap((item, index) => permutations(items.toSpliced(index, 1)).map((rest) => [item, ...rest]))
+}
+
+describe('evening', () => {
+  test('is opened on the device alone, with the first slip', async () => {
+    const { store, queue } = await openStand(41)
+
+    expect(await store.evening()).toMatchObject({ nextNumber: 41 })
+    expect(await queue()).toMatchObject([{ type: 'evening.open', author: 'cashier', data: { first_number: 41 } }])
+  })
+
+  test('a second tap, or another tab, does not open a second one', async () => {
+    const { store, queue } = await openStand(41)
+    await Promise.all([store.openEvening(41), store.openEvening(7)])
+
+    expect(await store.evening()).toMatchObject({ nextNumber: 41 })
+    expect(await queue()).toHaveLength(1)
+  })
+
+  test.each([0, 1.5, -1, NaN, 1_000_000])('the first slip cannot be %d', async (number) => {
+    const store = createDevice()
+    await expect(store.openEvening(number)).rejects.toThrow()
+    expect(await store.evening()).toBeNull()
+    expect(await store.queued()).toBe(0)
+  })
+})
+
+describe('confirming an order', () => {
+  test('saves what was on the screen, the next number and the operation to send', async () => {
+    const { store, queue } = await openStand(41)
+    const id = await confirm(store, '  Zoë   🍺 ', [acqua, birra])
+
+    expect(await store.orders()).toMatchObject([
+      { id, number: 41, customer: 'Zoë 🍺', lines: [acqua, birra], receivedAt: null },
+    ])
+    expect((await store.evening())!.nextNumber).toBe(42)
+    expect((await queue())[1]).toMatchObject({
+      id,
+      type: 'order.create',
+      author: 'cashier',
+      data: {
+        number: 41,
+        customer: 'Zoë 🍺',
+        lines: [
+          { product_id: 1, name: 'Acqua', price_cents: 100, quantity: 2 },
+          { product_id: 2, name: 'Birra', price_cents: 450, quantity: 1 },
+        ],
+      },
+    })
+  })
+
+  test('a double tap creates one order', async () => {
+    const { store } = await openStand()
+    const order = { id: uuid(), number: 1, customer: 'Mario', lines: [acqua] }
+    await Promise.all([store.confirmOrder(order), store.confirmOrder(order)])
+    await store.confirmOrder(order)
+
+    expect(await store.orders()).toHaveLength(1)
+    expect(await store.queued()).toBe(2)
+    expect((await store.evening())!.nextNumber).toBe(2)
+  })
+
+  test('if one part cannot be saved, nothing is', async () => {
+    const { db, store } = await openStand()
+    db.queue.hook('creating', () => {
+      throw new Error('QuotaExceeded')
+    })
+    await expect(confirm(store)).rejects.toThrow()
+
+    expect(await store.orders()).toEqual([])
+    expect(await store.queued()).toBe(1)
+    expect((await store.evening())!.nextNumber).toBe(1)
+  })
+
+  test.each<[string, string, Line[]]>([
+    ['without a customer', '   ', [acqua]],
+    ['without products', 'Mario', []],
+    ['with an amount that is not in whole cents', 'Mario', [{ ...acqua, priceCents: 0.5 }]],
+  ])('%s is not possible', async (_case, customer, lines) => {
+    const { store } = await openStand()
+    await expect(confirm(store, customer, lines)).rejects.toThrow()
+    expect(await store.orders()).toEqual([])
+    expect(await store.queued()).toBe(1)
+  })
+
+  test('without an evening is not possible', async () => {
+    const store = createDevice()
+    await expect(store.confirmOrder({ id: uuid(), number: 1, customer: 'Mario', lines: [acqua] })).rejects.toThrow()
+    expect(await store.queued()).toBe(0)
+  })
+
+  test('a name the server would refuse is made acceptable', async () => {
+    const { store } = await openStand()
+    await confirm(store, `Ann\uD83Da\u0000\n${'è'.repeat(60)}`)
+    const [order] = await store.orders()
+    expect(order!.customer).toBe(`Anna ${'è'.repeat(35)}`)
+  })
+
+  test('the number goes on even if the clock goes back', async () => {
+    let now = 2_000_000
+    const store = createDevice('cashier', createDatabase(), () => now)
+    await store.openEvening(10)
+    await confirm(store)
+    now = 1_000_000
+    await confirm(store)
+    expect((await store.evening())!.nextNumber).toBe(12)
+  })
+
+  test('a device that has received the evening goes on from the highest number', async () => {
+    const { store, queue } = await openStand(41)
+    await confirm(store)
+    await confirm(store)
+    const other = createDevice()
+    await openApp(createServer(news(9, (await queue()).map(entry))), other).idleFor(3000)
+
+    expect((await other.evening())!.nextNumber).toBe(43)
+  })
+})
+
+describe('cart', () => {
+  const sold = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, position: 1, active: true }
+
+  test('adds up products and total', () => {
+    const lines = addProduct(addProduct(addProduct([], sold), { ...sold, id: 2, priceCents: 450 }), sold)
+    expect(lines.map(({ quantity }) => quantity)).toEqual([2, 1])
+    expect(totalCents(lines)).toBe(650)
+    expect(countOf(lines, 1)).toBe(2)
+    expect(totalCents(removeOne(lines, 0))).toBe(550)
+    expect(removeOne(lines, 1)).toHaveLength(1)
+  })
+
+  test('a price changed in the meantime never changes what is already in the cart', () => {
+    const lines = addProduct(addProduct([], sold), { ...sold, priceCents: 150 })
+    expect(lines.map(({ priceCents, quantity }) => [priceCents, quantity])).toEqual([[100, 1], [150, 1]])
+    expect(totalCents(lines)).toBe(250)
+    expect(countOf(lines, 1)).toBe(2)
+  })
+})
+
+describe('merging', () => {
+  test.each(mergeCases)('$name: the result is the same in every order of arrival', async ({ operations, expected }) => {
+    for (const arrival of permutations(operations)) {
+      const db = createDatabase()
+      const store = createDevice('cashier', db)
+      const server = createServer(...arrival.map((operation, index) => news(index + 1, [entry(operation)], index + 1 < arrival.length)))
+      await openApp(server, store).idleFor(3000)
+
+      const orders = (await store.orders()).map((order) => ({
+        id: order.id,
+        evening_id: order.eveningId,
+        number: order.number,
+        customer: order.customer,
+        confirmed_at: order.confirmedAt,
+        lines: order.lines.map((line) => ({ product_id: line.productId, name: line.name, price_cents: line.priceCents, quantity: line.quantity })),
+        received_at: order.receivedAt,
+      }))
+      const evenings = (await db.evenings.toArray()).map(({ id, open }) => ({
+        id,
+        first_number: open?.data.first_number ?? null,
+        opened_at: open?.at ?? null,
+      }))
+      expect({ evenings, orders }).toEqual(expected)
+    }
+  })
+
+  test.each(malformed)('an operation the server would refuse is not understood either: $name', async ({ operation }) => {
+    const { sync, store } = openApp(createServer(news(1, [entry(operation)])), createDevice())
+    await vi.waitFor(() => expect(sync.status.value).toBe('invalid'))
+    expect((await store.syncState()).cursor).toBe(0)
+  })
+
+  test('orders come oldest first', async () => {
+    const [evening, first] = mergeCases[0]!.operations
+    const later = { ...first!, id: uuid(), at: first!.at + 1, data: { ...first!.data, number: 2 } }
+    const store = createDevice()
+    await openApp(createServer(news(3, [later, first, evening].map(entry))), store).idleFor(3000)
+    expect(await summary(store)).toEqual(['41 Zoë 🍺', '2 Zoë 🍺'])
+  })
+
+  test('if the server holds another version of an order, its version counts', async () => {
+    const { store, queue } = await openStand()
+    await confirm(store)
+    const [, mine] = await queue()
+    const original = { ...mine!, data: { ...mine!.data, number: 99 } }
+    await openApp(createServer(news(1, [entry(original)])), store).idleFor(3000)
+    expect(await summary(store)).toEqual(['99 Mario'])
+  })
+})
+
+describe('the queue', () => {
+  test('is sent in order, and emptied only by the confirmation', async () => {
+    const { store, queue } = await openStand()
+    await confirm(store, 'Anna')
+    const before = await queue()
+    const server = createServer('offline', { status: 500 }, { status: 401 }, { data: '<h1>Wi-Fi</h1>' })
+    const { sync, clock, idleFor } = openApp(server, store)
+    for (const wait of [3000, 6000, 12_000, 15_000]) {
+      await idleFor(wait)
+      expect(await queue()).toEqual(before)
+      clock.pass(wait)
+    }
+    await vi.waitFor(() => expect(sync.status.value).toBe('online'))
+
+    expect(await queue()).toEqual([])
+    expect(server.sent).toHaveLength(5)
+    expect(server.sent.every((sent) => JSON.stringify(sent) === JSON.stringify(before))).toBe(true)
+    expect(await summary(store)).toEqual(['1 Anna'])
+  })
+
+  test('after a lost answer the same operations are sent again', async () => {
+    const { store, queue } = await openStand()
+    await confirm(store)
+    const server = createServer('silent')
+    const { clock, idleFor } = openApp(server, store)
+    await vi.waitFor(() => expect(server.open()).toBe(1))
+    clock.pass(10_000)
+    await idleFor(3000)
+    clock.pass(3000)
+    await idleFor(3000)
+
+    expect(server.sent).toHaveLength(2)
+    expect(server.sent[1]).toEqual(server.sent[0])
+    expect(await queue()).toEqual([])
+  })
+
+  test('is sent in blocks, one after the other', async () => {
+    const { store } = await openStand()
+    for (let i = 0; i < 60; i++) await confirm(store)
+    const server = createServer()
+    await openApp(server, store).idleFor(3000)
+
+    expect(server.sent.map(({ length }) => length)).toEqual([50, 11])
+    expect(new Set(server.sent.flat().map(({ id }) => id)).size).toBe(61)
+    expect(await store.queued()).toBe(0)
+  })
+
+  test('a refused operation is set aside with its reason, and the others go on', async () => {
+    const { db, store, queue } = await openStand()
+    const id = await confirm(store)
+    const [opening, order] = await queue()
+    const server = createServer(({ cursor }) => ({
+      data: { ...news(cursor).data, accepted: [opening!.id], refused: [{ id, reason: 'malformed' }] },
+    }))
+    const { sync, idleFor } = openApp(server, store)
+    await idleFor(3000)
+
+    expect(sync.status.value).toBe('online')
+    expect(await queue()).toEqual([])
+    expect(await db.refused.toArray()).toEqual([{ id, reason: 'malformed', operation: order }])
+    expect(await store.refused()).toBe(1)
+    expect(await store.orders()).toHaveLength(1)
+  })
+
+  test('what the server could not save stays in the queue, and nobody reads «Online»', async () => {
+    const { store, queue } = await openStand()
+    const id = await confirm(store)
+    const [opening] = await queue()
+    const server = createServer(({ cursor }) => ({ data: { ...news(cursor).data, accepted: [opening!.id] } }))
+    const { sync, clock, idleFor } = openApp(server, store)
+    await idleFor(3000)
+    expect(sync.status.value).toBe('failing')
+    expect((await queue()).map((operation) => operation.id)).toEqual([id])
+
+    clock.pass(3000)
+    await idleFor(3000)
+    expect(sync.status.value).toBe('online')
+    expect(await queue()).toEqual([])
+  })
+
+  test('confirmations count even if this app does not understand the news that come with them', async () => {
+    const { store } = await openStand()
+    const { sync, idleFor } = openApp(createServer(news(1, [{ type: 'discount', data: {} }])), store)
+    await idleFor(3000)
+
+    expect(sync.status.value).toBe('invalid')
+    expect(await store.queued()).toBe(0)
+  })
+
+  test('the operations of another role wait for their author', async () => {
+    const { db, store } = await openStand()
+    await confirm(store)
+    const operator = createDevice('operator', db)
+    const server = createServer()
+    await openApp(server, operator).idleFor(3000)
+
+    // Only the operator's own confirmation of the order found on the device.
+    expect(server.sent.flat().map(({ type }) => type)).toEqual(['order.received'])
+    expect(await store.queued()).toBe(2)
+  })
+
+  test('a local operation is sent at once, even while another request is in progress', async () => {
+    const { store } = await openStand()
+    let answer = (_reply: object) => {}
+    const server = createServer(news(0), () => new Promise((resolve) => (answer = resolve)))
+    const { sync, clock, idleFor } = openApp(server, store)
+    await idleFor(3000)
+
+    await confirm(store, 'Anna')
+    sync.now()
+    await vi.waitFor(() => expect(server.open()).toBe(1))
+    await confirm(store, 'Bruno')
+    sync.now()
+    answer(news(0))
+    await idleFor(3000)
+
+    expect(server.sent.map((sent) => sent.map(({ type }) => type))).toEqual([['evening.open'], ['order.create'], ['order.create']])
+    expect(server.mostOpen()).toBe(1)
+    expect(clock.now()).toBe(Date.UTC(2026, 7, 14, 18))
+  })
+
+  test('with two tabs each operation is sent once', async () => {
+    const { store } = await openStand()
+    await confirm(store)
+    const tabs = createTabs()
+    const server = createServer()
+    const first = openApp(server, store, tabs)
+    const second = openApp(server, store, tabs)
+    await first.idleFor(3000)
+    await second.idleFor(3000)
+
+    expect(server.sent.flat()).toHaveLength(2)
+    expect(server.mostOpen()).toBe(1)
+  })
+})
+
+describe('the operator', () => {
+  const [evening, order] = mergeCases[0]!.operations
+
+  test('confirms each order received, once, and tells the server at once', async () => {
+    const db = createDatabase()
+    const store = createDevice('operator', db)
+    const server = createServer(news(1, [entry(evening)], true), news(2, [entry(order)]))
+    const { clock, idleFor } = openApp(server, store)
+    await idleFor(3000)
+
+    expect(server.sent).toMatchObject([[{ type: 'order.received', author: 'operator', data: { order_id: order!.id } }]])
+    expect((await store.orders())[0]!.receivedAt).not.toBeNull()
+    clock.pass(3000)
+    await idleFor(3000)
+    expect(server.sent).toHaveLength(1)
+  })
+
+  test('does not confirm again what the log already says it has received', async () => {
+    const store = createDevice('operator')
+    const [, , received] = mergeCases[0]!.operations
+    const server = createServer(news(2, [entry(evening), entry(order)], true), news(3, [entry(received)]))
+    await openApp(server, store).idleFor(3000)
+    expect(server.sent).toEqual([])
+  })
+
+  test('the cashier confirms nothing', async () => {
+    const server = createServer(news(2, [entry(evening), entry(order)]))
+    await openApp(server, createDevice()).idleFor(3000)
+    expect(server.sent).toEqual([])
+  })
+})
+
+describe('when the server has gone back in time', () => {
+  const conflict = { status: 409 }
+
+  /** A cashier whose two orders were confirmed by the server. */
+  async function synced() {
+    const { db, store, queue } = await openStand()
+    await confirm(store, 'Anna')
+    await confirm(store, 'Bruno')
+    const operations = await queue()
+    const server = createServer(news(9, [category(1, 'Bibite'), product(1, 'Acqua'), ...operations.map(entry)]))
+    await openApp(server, store).idleFor(3000)
+    expect(await store.queued()).toBe(0)
+    return { db, store, queue, operations }
+  }
+
+  test('what it has lost is sent again, and nothing disappears from the device', async () => {
+    const { store, queue, operations } = await synced()
+    await confirm(store, 'Carla')
+    const waiting = await queue()
+    const kept = [category(1, 'Bibite'), product(3, 'Cola'), entry(operations[0])]
+    const server = createServer(conflict, ({ operations: sent = [] }) => news(2, [...kept, ...sent.map(entry)]))
+    const { sync, idleFor } = openApp(server, store)
+    await idleFor(3000)
+
+    expect(sync.status.value).toBe('online')
+    expect(server.sent).toEqual([waiting, waiting, operations.slice(1)])
+    expect(await queue()).toEqual([])
+    expect(await summary(store)).toEqual(['1 Anna', '2 Bruno', '3 Carla'])
+    expect((await store.priceList())[0]!.products.map(({ name }) => name)).toEqual(['Cola'])
+  })
+
+  test('orders are sent again even if it has lost the price list', async () => {
+    const { store, queue, operations } = await synced()
+    const server = createServer(conflict, news(0), conflict, ({ operations: sent = [] }) => news(3, sent.map(entry)))
+    const { sync, clock, idleFor } = openApp(server, store)
+    await idleFor(3000)
+    expect(sync.status.value).toBe('failing')
+    clock.pass(3000)
+    await vi.waitFor(async () => expect(await queue()).toEqual([]))
+
+    expect(server.sent.at(-1)!.map(({ id }) => id)).toEqual(operations.map(({ id }) => id))
+    expect(await store.priceList()).toHaveLength(1)
+  })
+})
+
+test('a database made by the first version keeps its data and its queue', async () => {
+  const options = { indexedDB: new IDBFactory(), IDBKeyRange }
+  const old = new Dexie('comanda', options)
+  old.version(1).stores({ categories: 'id', products: 'id', queue: '++', meta: '' })
+  const waiting = mergeCases[0]!.operations[0] as Operation
+  await old.table('queue').add(waiting)
+  await old.table('categories').add({ id: 1, name: 'Bibite', position: 1, active: true })
+  await old.table('meta').put({ cursor: 3, syncedAt: 5 }, 'sync')
+  old.close()
+
+  const store = createDevice('cashier', openDatabase(options))
+  expect(await store.syncState()).toEqual({ cursor: 3, syncedAt: 5 })
+  expect(await store.pending(10)).toEqual([waiting])
+  const server = createServer(drinks)
+  await openApp(server, store).idleFor(3000)
+  expect(server.sent).toEqual([[waiting]])
+  expect(await store.queued()).toBe(0)
+})

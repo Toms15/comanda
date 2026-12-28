@@ -1,0 +1,62 @@
+import * as z from 'zod/mini'
+
+// The same rules as backend/app/Sync/Operation.php, both tested on shared/malformed-operations.json.
+export const MAX_NUMBER = 999_999
+export const MAX_CUSTOMER_LENGTH = 40
+
+const uuid = z.string().check(z.regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/))
+const integer = (min: number, max: number) => z.int().check(z.minimum(min), z.maximum(max))
+const slip = integer(1, MAX_NUMBER)
+/** Counted in characters, as the server does, and not in UTF-16 units. */
+const text = (max: number) => z.string().check(z.refine((value) => /[^ \t\n\r\0\x0B]/.test(value) && [...value].length <= max))
+
+/** The last moment `Date` can show: no clock goes further. */
+const time = integer(0, 8_640_000_000_000_000)
+const base = { id: uuid, device: uuid, at: time }
+const cashier = z.literal('cashier')
+const operator = z.literal('operator')
+
+/** Its id is the id of the evening. */
+const eveningOpen = z.object({
+  ...base,
+  type: z.literal('evening.open'),
+  author: cashier,
+  data: z.object({ first_number: slip }),
+})
+
+/** Its id is the id of the order. */
+const orderCreate = z.object({
+  ...base,
+  type: z.literal('order.create'),
+  author: cashier,
+  data: z.object({
+    evening_id: uuid,
+    number: slip,
+    customer: text(MAX_CUSTOMER_LENGTH),
+    lines: z
+      .array(
+        z.object({
+          product_id: integer(1, Number.MAX_SAFE_INTEGER),
+          name: text(40),
+          price_cents: integer(0, 99_999),
+          quantity: integer(1, 999),
+        }),
+      )
+      .check(z.minLength(1), z.maxLength(100)),
+  }),
+})
+
+const orderReceived = z.object({
+  ...base,
+  type: z.literal('order.received'),
+  author: operator,
+  data: z.object({ order_id: uuid }),
+})
+
+/** Something the cashier or the operator has done, exactly as it is saved, queued and sent. It never changes. */
+export const operation = z.discriminatedUnion('type', [eveningOpen, orderCreate, orderReceived])
+
+export type EveningOpen = z.infer<typeof eveningOpen>
+export type OrderCreate = z.infer<typeof orderCreate>
+export type OrderReceived = z.infer<typeof orderReceived>
+export type Operation = z.infer<typeof operation>

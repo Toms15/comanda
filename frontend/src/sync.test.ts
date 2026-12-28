@@ -1,106 +1,23 @@
-// Dexie's live queries run only where `indexedDB` is global, as in a browser. Each test still has a database of its own.
+// First of all: Dexie looks for a global `indexedDB` when it is loaded.
 import 'fake-indexeddb/auto'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { describe, expect, test, vi } from 'vitest'
 import { effectScope } from 'vue'
 import type { ApiResult } from './api'
-import type { Clock } from './clock'
 import { useLive } from './live'
-import { createLocalStore, openDatabase, type LocalStore } from './local-store'
-import { createSync, type Exclusive } from './sync'
-
-type Reply = Partial<ApiResult> | 'offline' | 'silent' | Promise<Partial<ApiResult>>
-
-/** Time moves only when the test says so. */
-function createClock() {
-  let now = Date.UTC(2026, 7, 14, 18)
-  let sleeping: { until: number; wake: () => void }[] = []
-  const clock: Clock = {
-    now: () => now,
-    sleep: (ms, signal) =>
-      new Promise((resolve) => {
-        const sleeper = { until: now + ms, wake: resolve }
-        if (signal.aborted) return resolve()
-        sleeping.push(sleeper)
-        signal.addEventListener('abort', () => {
-          sleeping = sleeping.filter((other) => other !== sleeper)
-          resolve()
-        })
-      }),
-  }
-  return {
-    ...clock,
-    waits: () => sleeping.map(({ until }) => until - now),
-    pass(ms: number) {
-      now += ms
-      const due = sleeping.filter(({ until }) => until <= now)
-      sleeping = sleeping.filter(({ until }) => until > now)
-      for (const { wake } of due) wake()
-    },
-  }
-}
-
-/** Answers with the replies in order, then with nothing new. */
-function createServer(...replies: Reply[]) {
-  const cursors: number[] = []
-  let open = 0
-  let mostOpen = 0
-  return {
-    replies,
-    cursors,
-    open: () => open,
-    mostOpen: () => mostOpen,
-    async send({ cursor }: { cursor: number }, signal: AbortSignal): Promise<ApiResult> {
-      cursors.push(cursor)
-      mostOpen = Math.max(mostOpen, ++open)
-      try {
-        const reply = await (replies.shift() ?? news(cursor))
-        if (reply === 'offline') throw new TypeError('Failed to fetch')
-        if (reply === 'silent') {
-          return await new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
-        }
-        return { status: 200, data: null, retryAfter: null, ...reply }
-      } finally {
-        open--
-      }
-    },
-  }
-}
-
-/** As Web Locks between the tabs of a browser. */
-function createTabs(): Exclusive {
-  let last: Promise<unknown> = Promise.resolve()
-  return (task) => {
-    const turn = last.then(task)
-    last = turn.catch(() => {})
-    return turn
-  }
-}
-
-const createDevice = () => createLocalStore(openDatabase({ indexedDB: new IDBFactory(), IDBKeyRange }))
-
-function openApp(server: ReturnType<typeof createServer>, store: LocalStore = createDevice(), exclusive = createTabs()) {
-  const clock = createClock()
-  const sync = createSync({ send: server.send, store, exclusive, clock })
-  sync.start()
-  /** Waits until the app has nothing to do for exactly this long. */
-  const idleFor = (ms: number) => vi.waitFor(() => expect(clock.waits()).toEqual([ms]), { interval: 1 })
-  return { sync, store, clock, idleFor }
-}
-
-const category = (id: number, name: string, position = id, active = true) => ({
-  type: 'category',
-  data: { id, name, position, active },
-})
-const product = (id: number, name: string, price_cents = 100, more: Record<string, unknown> = {}) => ({
-  type: 'product',
-  data: { id, category_id: 1, name, price_cents, position: id, active: true, ...more },
-})
-const news = (cursor: number, entries: unknown[] = [], more = false) => ({ data: { entries, cursor, more } })
-const drinks = news(3, [category(1, 'Bibite'), product(1, 'Acqua'), product(2, 'Birra', 450)])
-
-const listed = async (store: LocalStore) =>
-  (await store.priceList()).map(({ name, products }) => [name, ...products.map((item) => `${item.name} ${item.priceCents}`)])
+import { openDatabase, type LocalStore } from './local-store'
+import {
+  category,
+  createDevice,
+  createServer,
+  createTabs,
+  drinks,
+  listed,
+  news,
+  openApp,
+  product,
+  type Reply,
+} from './sync-fakes'
 
 describe('receiving the price list', () => {
   test('it is saved on the device, and is still there with no network', async () => {
@@ -298,18 +215,6 @@ describe('when the server no longer knows the cursor', () => {
     expect(server.cursors).toEqual([0, 3, 0, 3, 0])
     expect(await listed(store)).toEqual([['Bibite', 'Acqua 100', 'Birra 450']])
   })
-
-  test('what this device has queued is never touched', async () => {
-    const db = openDatabase({ indexedDB: new IDBFactory(), IDBKeyRange })
-    await db.queue.bulkAdd([{ uuid: 'a' }, { uuid: 'b' }])
-    const { store, clock, idleFor } = openApp(createServer(drinks, conflict, restored()), createLocalStore(db))
-    await idleFor(3000)
-    clock.pass(3000)
-    await idleFor(3000)
-
-    expect(await listed(store)).toEqual([['Bibite', 'Cola 300']])
-    expect(await db.queue.toArray()).toEqual([{ uuid: 'a' }, { uuid: 'b' }])
-  })
 })
 
 describe('when something is wrong', () => {
@@ -322,7 +227,7 @@ describe('when something is wrong', () => {
       if (broken) throw new DOMException('Internal error opening backing store', 'UnknownError')
       return open(...args)
     }
-    const store = createLocalStore(openDatabase({ indexedDB, IDBKeyRange }))
+    const store = createDevice('cashier', openDatabase({ indexedDB, IDBKeyRange }))
     const scope = effectScope()
     const shown = scope.run(() => useLive(store.priceList, 5))!
     const { sync, clock, idleFor } = openApp(createServer(drinks), store)
@@ -335,6 +240,21 @@ describe('when something is wrong', () => {
     expect(sync.status.value).toBe('online')
     await vi.waitFor(() => expect(shown.value).toHaveLength(1))
     scope.stop()
+  })
+
+  test('a read that fails after its screen was closed does not start again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let fail = (_error: Error) => {}
+    let reads = 0
+    const scope = effectScope()
+    scope.run(() => useLive(() => (reads++, new Promise<never>((_, reject) => (fail = reject))), 5))
+    await vi.waitFor(() => expect(reads).toBe(1))
+
+    scope.stop()
+    fail(new Error('Database closed'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(reads).toBe(1)
   })
 
   test.each<[string, Reply]>([

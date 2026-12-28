@@ -14,7 +14,7 @@ import './style.css'
 
 const api = createApi()
 const session = createSession(api, localStorage)
-const store = createLocalStore(openDatabase())
+const store = createLocalStore(openDatabase(), { role: () => session.user.value?.role, now: systemClock.now })
 const sync = createSync({
   send: (body, signal) => api('POST', '/api/sync', body, signal),
   store,

@@ -1,5 +1,6 @@
 // The mini version: the same checks for about a third of the size.
 import * as z from 'zod/mini'
+import { operation, type Operation } from './operations'
 
 const id = z.int().check(z.positive())
 const count = z.int().check(z.nonnegative())
@@ -16,6 +17,7 @@ const syncPage = z.object({
     z.discriminatedUnion('type', [
       z.object({ type: z.literal('category'), data: category }),
       z.object({ type: z.literal('product'), data: product }),
+      z.object({ type: z.literal('operation'), data: operation }),
     ]),
   ),
   cursor: count,
@@ -33,4 +35,24 @@ export function readSyncPage(data: unknown, after: number): SyncPage | null {
   // News that do not move the cursor would be requested again forever.
   const hasNews = page.more || page.entries.length > 0
   return hasNews ? (page.cursor > after ? page : null) : page.cursor === after ? page : null
+}
+
+const answers = z.object({
+  accepted: z.array(z.string()),
+  refused: z.array(z.object({ id: z.nullable(z.string()), reason: z.string() })),
+})
+
+/** What the server says about the operations it was sent. Those in neither list are still to be sent. */
+export type Answers = { accepted: string[]; refused: { id: string; reason: string }[] }
+
+/** Apart from the page: they count even when this version of the app does not understand the news. */
+export function readAnswers(data: unknown, sent: Operation[]): Answers {
+  const { accepted = [], refused = [] } = answers.safeParse(data).data ?? {}
+  return {
+    accepted: sent.filter(({ id }) => accepted.includes(id)).map(({ id }) => id),
+    refused: sent.flatMap(({ id }) => {
+      const reason = refused.find((answer) => answer.id === id)?.reason
+      return reason === undefined ? [] : [{ id, reason }]
+    }),
+  }
 }
