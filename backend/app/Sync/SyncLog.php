@@ -46,12 +46,18 @@ final class SyncLog
     }
 
     /**
-     * @return array{entries: list<array{type: string, data: mixed}>, cursor: int, more: bool}
+     * Null when the log does not hold the entry at the cursor. Entries are never deleted, so the device received it from
+     * a log that is no longer this one, for example before a backup was restored.
+     *
+     * @return array{entries: list<array{type: string, data: mixed}>, cursor: int, more: bool}|null
      */
-    public static function after(int $cursor): array
+    public static function after(int $cursor): ?array
     {
-        $rows = DB::table('sync_log')->where('id', '>', $cursor)->orderBy('id')
-            ->limit(self::PAGE_SIZE + 1)->get(['id', 'type', 'data']);
+        $rows = DB::table('sync_log')->where('id', '>=', $cursor)->orderBy('id')
+            ->limit(self::PAGE_SIZE + 2)->get(['id', 'type', 'data']);
+        if ($cursor > 0 && $rows->shift()?->id !== $cursor) {
+            return null;
+        }
         $page = $rows->take(self::PAGE_SIZE);
 
         return [

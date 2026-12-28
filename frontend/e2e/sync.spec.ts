@@ -99,6 +99,48 @@ test('an expired session keeps the price list and asks to sign in only when the 
   await expect(state(page)).toHaveText('Online')
 })
 
+test('with a server restored from a backup the price list is received again', async ({ page, browser }) => {
+  await (await openAdmin(browser)).addProduct('Crescione', 500)
+  await login(page, 'cashier')
+  await expect(priceOf(page, 'Crescione')).toHaveText('5,00 €')
+
+  // The device is ahead of the log, as if the server had gone back in time.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const opening = indexedDB.open('comanda')
+        opening.onerror = () => reject(opening.error)
+        opening.onsuccess = () => {
+          const saving = opening.result.transaction(['meta', 'products'], 'readwrite')
+          saving.objectStore('meta').put({ cursor: 1_000_000, syncedAt: 0 }, 'sync')
+          saving.objectStore('products').clear()
+          saving.oncomplete = () => (opening.result.close(), resolve())
+        }
+      }),
+  )
+  await page.reload()
+
+  await expect(priceOf(page, 'Crescione')).toHaveText('5,00 €')
+  await expect(state(page)).toHaveText('Online')
+  await expect(bar(page)).toContainText(/Ultima sincronizzazione: \d\d:\d\d/)
+})
+
+test('when another tab signs in as admin, this one follows and stops syncing', async ({ page, context }) => {
+  await login(page, 'cashier')
+  await expect(state(page)).toHaveText('Online')
+  const other = await context.newPage()
+  await other.goto('/')
+  await other.getByRole('button', { name: 'Esci' }).click()
+  await expect(page.getByRole('heading', { name: 'Accedi a Comanda' })).toBeVisible()
+  await login(other, 'admin')
+  await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible()
+
+  const requests: string[] = []
+  page.on('request', (request) => requests.push(new URL(request.url()).pathname))
+  await page.waitForTimeout(3500)
+  expect(requests).not.toContain('/api/sync')
+})
+
 test('two tabs never sync at the same time, and both stay up to date', async ({ page, context, browser }) => {
   const change = await (await openAdmin(browser)).addProduct('Arancino', 300)
   await login(page, 'cashier')

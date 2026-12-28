@@ -23,6 +23,8 @@ const sync = createSync({
 })
 void session.check()
 syncInForeground(sync, session)
+// Sent only to the other tabs.
+window.addEventListener('storage', () => session.follow())
 
 createApp(App)
   .provide(apiKey, api)

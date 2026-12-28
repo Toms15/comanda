@@ -17,6 +17,8 @@ export type Session = {
   user: Readonly<Ref<User | null>>
   /** Asks the server who is signed in. The app never waits for it. */
   check: () => Promise<void>
+  /** Another tab has signed in or out: this one follows it, because they share the session. */
+  follow: () => void
   login: (username: string, password: string) => Promise<Problem>
   logout: () => Promise<Problem>
 }
@@ -45,6 +47,11 @@ export function createSession(api: Api, storage: UserStorage): Session {
       if (result?.status === 200 && isUser(result.data)) setUser(result.data)
       // Any other failure says nothing about the session. Only the user is forgotten, never other local data.
       if (result?.status === 401) setUser(null)
+    },
+
+    follow() {
+      changes++
+      user.value = recall(storage)
     },
 
     async login(username, password) {

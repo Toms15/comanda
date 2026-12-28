@@ -3,6 +3,7 @@
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 test('the price list written before the log exists reaches the devices', function () {
     $migration = require database_path('migrations/2026_12_28_100000_create_sync_log.php');
@@ -29,3 +30,31 @@ test('the price list written before the log exists reaches the devices', functio
         ]],
     ]);
 });
+
+test('the migration can run again after stopping halfway', function (string $failing, int $time) {
+    $migration = require database_path('migrations/2026_12_28_100000_create_sync_log.php');
+    $migration->down();
+    Product::factory()->count(3)->for(Category::factory())->create();
+
+    // MySQL does not undo the tables already created.
+    $seen = 0;
+    $interrupted = true;
+    DB::listen(function ($query) use ($failing, $time, &$seen, &$interrupted) {
+        if ($interrupted && str_starts_with($query->sql, $failing) && ++$seen === $time) {
+            throw new RuntimeException('Interrupted');
+        }
+    });
+    expect(fn () => $migration->up())->toThrow('Interrupted');
+    $interrupted = false;
+
+    $migration->up();
+
+    $entries = $this->actingAs(User::factory()->create())
+        ->postJson('/api/sync', ['cursor' => 0])->assertOk()->json('entries');
+    expect(array_column($entries, 'type'))->toBe(['category', 'product', 'product', 'product']);
+    expect(DB::table('sync_state')->count())->toBe(1);
+})->with([
+    'after the first table' => ['create table `sync_state`', 1],
+    'after both tables' => ['create table `sync_log`', 1],
+    'while copying the price list' => ['insert into `sync_log`', 3],
+]);

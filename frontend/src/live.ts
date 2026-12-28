@@ -1,13 +1,36 @@
-import { liveQuery } from 'dexie'
+import { liveQuery, type Subscription } from 'dexie'
 import { onScopeDispose, shallowRef, type Ref } from 'vue'
 
 /** The result of a read of the local database, kept up to date with every change, from other tabs too. Undefined until read. */
-export function useLive<T>(read: () => Promise<T>): Readonly<Ref<T | undefined>> {
+export function useLive<T>(read: () => Promise<T>, retryMs = 3000): Readonly<Ref<T | undefined>> {
   const value = shallowRef<T>()
-  const subscription = liveQuery(read).subscribe({
-    next: (result) => (value.value = result),
-    error: (error: unknown) => console.error('Local data not available', error),
+  let subscription: Subscription
+  let retry: ReturnType<typeof setTimeout> | undefined
+
+  const retryLater = (error: unknown) => {
+    // The query was only replaced by a newer one.
+    if (error instanceof Error && error.name === 'AbortError') return
+    console.error('Local data not available', error)
+    // After a failure nothing says when to read again: the database may be opened later.
+    clearTimeout(retry)
+    retry = setTimeout(() => {
+      subscription.unsubscribe()
+      subscribe()
+    }, retryMs)
+  }
+
+  const subscribe = () => {
+    subscription = liveQuery(() => {
+      const reading = read()
+      // Here and not in the subscriber, which Dexie does not tell when the database is closed or did not open.
+      reading.catch(retryLater)
+      return reading
+    }).subscribe({ next: (result) => (value.value = result), error: () => {} })
+  }
+  subscribe()
+  onScopeDispose(() => {
+    clearTimeout(retry)
+    subscription.unsubscribe()
   })
-  onScopeDispose(() => subscription.unsubscribe())
   return value
 }

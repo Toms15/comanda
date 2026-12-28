@@ -78,7 +78,9 @@ async function serveApp(upstream: string) {
   let consentScript = ''
   let startupBroken = false
   let missingOnce = ''
+  let onWorkerRequest = () => {}
   const server = createServer(async (request, response) => {
+    if (request.url === '/sw.js') onWorkerRequest()
     if (broken.includes(new URL(request.url!, upstream).pathname)) return response.destroy()
     if (request.url === missingOnce) {
       missingOnce = ''
@@ -112,6 +114,7 @@ async function serveApp(upstream: string) {
     alterWorker: (code: string) => void (workerPrelude = code),
     /** Publishes this in place of public/sw-consent.js. */
     replaceConsent: (code: string) => void (consentScript = code),
+    onWorkerRequest: (listener: () => void) => void (onWorkerRequest = listener),
     /** The next request for this path finds nothing. */
     missOnce: (path: string) => void (missingOnce = path),
     /** The versions published from now on never start. */
@@ -157,6 +160,42 @@ updateTest('a new version is proposed and applied only when the user asks', asyn
   await expect(page).toHaveTitle('Comanda nuova')
   await expect(page.getByRole('heading', { name: 'Accedi a Comanda' })).toBeVisible()
   await expect(proposal(page)).toBeHidden()
+})
+
+updateTest('news this version does not understand lead to the update, even if it had been postponed', async ({ context, app }) => {
+  const page = await context.newPage()
+  let entries: unknown[] = []
+  let requests = 0
+  await context.route('**/sanctum/csrf-cookie', (route) => route.fulfill({ status: 204 }))
+  await context.route('**/api/user', (route) => route.fulfill({ json: { username: 'cassa', role: 'cashier' } }))
+  await context.route('**/api/sync', (route) => {
+    requests++
+    return route.fulfill({ json: { entries, cursor: entries.length, more: false } })
+  })
+  await context.addInitScript(() =>
+    localStorage.setItem('comanda.user', JSON.stringify({ username: 'cassa', role: 'cashier' })),
+  )
+  await page.goto(app.url)
+  await readyOffline(page)
+  app.publish('nuova')
+  await returnToForeground(page)
+  await proposal(page).getByRole('button', { name: 'Più tardi' }).click()
+  await expect(proposal(page)).toBeHidden()
+
+  entries = [{ type: 'novità', data: {} }]
+  await expect(page.getByText('Se compare «Aggiorna ora», toccalo', { exact: false }).first()).toBeVisible()
+  await expect(proposal(page)).toBeVisible()
+
+  // One check only, not one at every attempt.
+  let checks = 0
+  app.onWorkerRequest(() => checks++)
+  const before = requests
+  await expect.poll(() => requests, { timeout: 15_000 }).toBeGreaterThan(before)
+  expect(checks).toBe(0)
+
+  await expect(page).toHaveTitle('Comanda')
+  await updateNow(page).click()
+  await expect(page).toHaveTitle('Comanda nuova')
 })
 
 updateTest('closing the app never applies a new version, and each one needs its own approval', async ({ context, app }) => {

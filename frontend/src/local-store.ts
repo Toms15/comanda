@@ -22,9 +22,15 @@ type Database = Dexie & {
 export type LocalStore = {
   priceList: () => Promise<CategoryOnSale[]>
   queued: () => Promise<number>
+  /** Also opens the database again if it had failed: Dexie never does it by itself. */
   syncState: () => Promise<SyncState>
   /** Saves a page received after the given cursor together with the new cursor, or nothing at all. */
   applyPage: (after: number, page: SyncPage, at: number) => Promise<void>
+  /**
+   * Same, but the page holds the whole log and takes the place of everything that came from the server.
+   * Never of what was made on this device: the server may not have it.
+   */
+  rebuild: (after: number, page: SyncPage, at: number) => Promise<void>
 }
 
 /** Once a version is on the devices it never changes: new tables and indexes go in a new `version()`, which keeps the data. */
@@ -35,7 +41,24 @@ export function openDatabase(options?: DexieOptions): Database {
 }
 
 export function createLocalStore(db: Database): LocalStore {
-  const syncState = async () => (await db.meta.get('sync')) ?? { cursor: 0, syncedAt: null }
+  const readSyncState = async () => (await db.meta.get('sync')) ?? { cursor: 0, syncedAt: null }
+
+  const save = (after: number, page: SyncPage, at: number, replace: boolean) =>
+    db.transaction('rw', db.categories, db.products, db.meta, async () => {
+      const { cursor, syncedAt } = await readSyncState()
+      // Another tab has moved on in the meantime: this page would bring old data back.
+      if (cursor !== after) return
+      if (replace) {
+        await db.categories.clear()
+        await db.products.clear()
+      }
+      // In order: the latest entry about the same item wins.
+      for (const { type, data } of page.entries) {
+        if (type === 'category') await db.categories.put(data)
+        else await db.products.put(data)
+      }
+      await db.meta.put({ cursor: page.cursor, syncedAt: page.more ? syncedAt : at }, 'sync')
+    })
 
   return {
     priceList: () =>
@@ -43,19 +66,11 @@ export function createLocalStore(db: Database): LocalStore {
         onSale(await db.categories.toArray(), await db.products.toArray()),
       ),
     queued: () => db.queue.count(),
-    syncState,
-
-    applyPage: (after, page, at) =>
-      db.transaction('rw', db.categories, db.products, db.meta, async () => {
-        const { cursor, syncedAt } = await syncState()
-        // Another tab has moved on in the meantime: this page would bring old data back.
-        if (cursor !== after) return
-        // In order: the latest entry about the same item wins.
-        for (const { type, data } of page.entries) {
-          if (type === 'category') await db.categories.put(data)
-          else await db.products.put(data)
-        }
-        await db.meta.put({ cursor: page.cursor, syncedAt: page.more ? syncedAt : at }, 'sync')
-      }),
+    async syncState() {
+      if (!db.isOpen()) await db.open()
+      return readSyncState()
+    },
+    applyPage: (after, page, at) => save(after, page, at, false),
+    rebuild: (after, page, at) => save(after, page, at, true),
   }
 }

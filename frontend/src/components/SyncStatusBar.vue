@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { CircleCheck, CloudOff, RefreshCw, TriangleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
+import { worksOffline } from '../foreground'
 import { useLocalStore, useSession, useSync } from '../injection'
 import { useLive } from '../live'
 import { formatSyncTime, SYNC_TEXT } from '../sync-text'
@@ -35,7 +36,7 @@ async function signIn() {
   checking.value = true
   await session.check()
   checking.value = false
-  if (session.user.value) sync.start()
+  if (worksOffline(session.user.value)) sync.start()
 }
 </script>
 

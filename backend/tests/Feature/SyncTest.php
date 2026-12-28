@@ -4,6 +4,7 @@ use App\Enums\Role;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 function changePriceList(string $method, string $path, array $body): void
 {
@@ -88,6 +89,21 @@ test('a change that is refused or changes nothing produces no news', function ()
     changePriceList('PATCH', "products/{$product->id}", ['price_cents' => 100]);
 
     expect(received())->toBe([[], 0]);
+});
+
+test('a cursor the log does not know is refused, even once the log has grown past it', function () {
+    $product = Product::factory()->create();
+    changePriceList('PATCH', "products/{$product->id}", ['price_cents' => 111]);
+    [, $cursor] = received();
+    $this->postJson('/api/sync', ['cursor' => $cursor + 100])->assertConflict();
+
+    // As after restoring a backup taken before that entry.
+    DB::table('sync_log')->delete();
+    $this->postJson('/api/sync', ['cursor' => $cursor])->assertConflict();
+
+    changePriceList('PATCH', "products/{$product->id}", ['price_cents' => 222]);
+    $this->actingAs(User::factory()->create())->postJson('/api/sync', ['cursor' => $cursor])->assertConflict();
+    expect(received()[0])->toHaveCount(1);
 });
 
 test('an invalid cursor is refused', function (array $body) {

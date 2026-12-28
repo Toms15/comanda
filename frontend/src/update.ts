@@ -8,6 +8,8 @@ export type AppUpdate = {
   problem: Readonly<Ref<string | null>>
   /** Installs the new version and reloads the app. If it fails the current version keeps working. */
   apply: () => Promise<void>
+  /** Looks for a new version now, and proposes it even if it had been postponed. */
+  look: () => void
   /** Hides the proposal until the app is opened again. */
   postpone: () => void
 }
@@ -71,6 +73,10 @@ export function watchForUpdates(): AppUpdate {
         applying.value = false
         problem.value = FAILED
       }
+    },
+    look() {
+      postponed = false
+      void check()
     },
     postpone() {
       postponed = true

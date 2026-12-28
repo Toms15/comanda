@@ -9,6 +9,9 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // MySQL does not undo created tables: what an interrupted attempt has left is rebuilt from scratch.
+        $this->down();
+
         // Its only row is the lock taken by every write to the log: see App\Sync\SyncLog.
         Schema::create('sync_state', function (Blueprint $table) {
             $table->unsignedTinyInteger('id')->primary();

@@ -15,7 +15,7 @@ export const SYNC_TEXT: Record<SyncStatus, { label: string; advice: string | nul
   invalid: {
     label: 'Non sincronizzato',
     advice:
-      "È arrivata una risposta non valida e non è stato salvato nulla. Controlla di essere sulla rete giusta e, se l'app propone un aggiornamento, installalo.",
+      'Questo dispositivo non capisce i dati che arrivano. Se compare «Aggiorna ora», toccalo appena puoi. Altrimenti controlla di essere sulla rete giusta. I dati salvati restano qui.',
   },
   'signed-out': {
     label: 'Accesso scaduto',

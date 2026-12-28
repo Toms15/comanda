@@ -1,7 +1,11 @@
+// Dexie's live queries run only where `indexedDB` is global, as in a browser. Each test still has a database of its own.
+import 'fake-indexeddb/auto'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { describe, expect, test, vi } from 'vitest'
+import { effectScope } from 'vue'
 import type { ApiResult } from './api'
 import type { Clock } from './clock'
+import { useLive } from './live'
 import { createLocalStore, openDatabase, type LocalStore } from './local-store'
 import { createSync, type Exclusive } from './sync'
 
@@ -208,6 +212,8 @@ describe('rhythm', () => {
 
     sync.stop()
     expect(sync.status.value).toBe('waiting')
+    // Aborted by the stop itself: no time has passed.
+    await vi.waitFor(() => expect(server.open()).toBe(0))
     clock.pass(60_000)
     expect(server.cursors).toHaveLength(2)
 
@@ -236,7 +242,101 @@ describe('rhythm', () => {
   })
 })
 
+describe('when the server no longer knows the cursor', () => {
+  const restored = (more = false) => news(2, [category(1, 'Bibite'), product(3, 'Cola', 300)], more)
+  const conflict = { status: 409 }
+
+  test('the price list is rebuilt from the beginning, at once', async () => {
+    const server = createServer(drinks, conflict, restored(true), news(4, [product(4, 'Tè', 200)]))
+    const { sync, store, clock, idleFor } = openApp(server)
+    await idleFor(3000)
+    clock.pass(3000)
+    await idleFor(3000)
+
+    expect(sync.status.value).toBe('online')
+    expect(server.cursors).toEqual([0, 3, 0, 2])
+    // What the server no longer has is gone.
+    expect(await listed(store)).toEqual([['Bibite', 'Cola 300', 'Tè 200']])
+    expect(await store.syncState()).toEqual({ cursor: 4, syncedAt: clock.now() })
+  })
+
+  test('until the new one has arrived whole, the old one stays and nobody reads «Online»', async () => {
+    let answer = (_reply: Partial<ApiResult>) => {}
+    const server = createServer(drinks, conflict, restored(true), new Promise((resolve) => (answer = resolve)))
+    const { sync, store, clock, idleFor } = openApp(server)
+    await idleFor(3000)
+    clock.pass(3000)
+    await vi.waitFor(() => expect(server.cursors).toEqual([0, 3, 0, 2]))
+
+    expect(sync.status.value).toBe('waiting')
+    expect(await listed(store)).toEqual([['Bibite', 'Acqua 100', 'Birra 450']])
+    sync.stop()
+    answer(news(4))
+
+    // Interrupted there, it starts over.
+    const reopened = createServer(conflict, restored())
+    await openApp(reopened, store).idleFor(3000)
+    expect(reopened.cursors).toEqual([3, 0])
+    expect(await listed(store)).toEqual([['Bibite', 'Cola 300']])
+  })
+
+  test.each<[string, Reply]>([
+    ['refuses every cursor', conflict],
+    ['has lost the price list too', news(0)],
+  ])('a server that %s is reported, without insisting nor losing the price list', async (_case, reply) => {
+    const server = createServer(drinks, conflict, reply, conflict, reply)
+    const { sync, store, clock, idleFor } = openApp(server)
+    await idleFor(3000)
+
+    clock.pass(3000)
+    await vi.waitFor(() => expect(sync.status.value).toBe('failing'))
+    await idleFor(3000)
+    clock.pass(3000)
+    await idleFor(6000)
+
+    expect(sync.status.value).toBe('failing')
+    expect(server.cursors).toEqual([0, 3, 0, 3, 0])
+    expect(await listed(store)).toEqual([['Bibite', 'Acqua 100', 'Birra 450']])
+  })
+
+  test('what this device has queued is never touched', async () => {
+    const db = openDatabase({ indexedDB: new IDBFactory(), IDBKeyRange })
+    await db.queue.bulkAdd([{ uuid: 'a' }, { uuid: 'b' }])
+    const { store, clock, idleFor } = openApp(createServer(drinks, conflict, restored()), createLocalStore(db))
+    await idleFor(3000)
+    clock.pass(3000)
+    await idleFor(3000)
+
+    expect(await listed(store)).toEqual([['Bibite', 'Cola 300']])
+    expect(await db.queue.toArray()).toEqual([{ uuid: 'a' }, { uuid: 'b' }])
+  })
+})
+
 describe('when something is wrong', () => {
+  test('a local database that did not open is opened again, and the screens recover too', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const indexedDB = new IDBFactory()
+    const open = indexedDB.open.bind(indexedDB)
+    let broken = true
+    indexedDB.open = (...args) => {
+      if (broken) throw new DOMException('Internal error opening backing store', 'UnknownError')
+      return open(...args)
+    }
+    const store = createLocalStore(openDatabase({ indexedDB, IDBKeyRange }))
+    const scope = effectScope()
+    const shown = scope.run(() => useLive(store.priceList, 5))!
+    const { sync, clock, idleFor } = openApp(createServer(drinks), store)
+    await idleFor(3000)
+    expect(sync.status.value).toBe('storage')
+
+    broken = false
+    clock.pass(3000)
+    await idleFor(3000)
+    expect(sync.status.value).toBe('online')
+    await vi.waitFor(() => expect(shown.value).toHaveLength(1))
+    scope.stop()
+  })
+
   test.each<[string, Reply]>([
     ['a hotspot page', {}],
     ['another shape', { data: { hello: 'world' } }],

@@ -1,10 +1,18 @@
 <script setup lang="ts">
+import { watch } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useSync } from '../injection'
 import { watchForUpdates } from '../update'
 
-const { available, applying, problem, apply, postpone } = watchForUpdates()
+const { available, applying, problem, apply, look, postpone } = watchForUpdates()
+
+// The server may be sending news that only a newer version understands. Once, not at every attempt.
+const sync = useSync()
+watch(sync.status, (status) => {
+  if (status === 'invalid') look()
+})
 </script>
 
 <template>

@@ -2,7 +2,7 @@ import { readonly, shallowRef, type Ref } from 'vue'
 import type { ApiResult } from './api'
 import type { Clock } from './clock'
 import type { LocalStore } from './local-store'
-import { readSyncPage } from './sync-page'
+import { readSyncPage, type SyncPage } from './sync-page'
 
 /** The outcome of the last attempt, never a guess: `waiting` until there is one. */
 export type SyncStatus =
@@ -37,6 +37,9 @@ type Options = {
   clock: Clock
 }
 
+/** Everything received so far from cursor zero, to take the place of the data received up to `replaces`. */
+type Rebuild = { replaces: number; page: SyncPage }
+
 const INTERVAL = 3000
 const MAX_INTERVAL = 15_000
 const TIMEOUT = 10_000
@@ -46,8 +49,8 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
   const status = shallowRef<SyncStatus>('waiting')
   let running: AbortController | null = null
 
-  /** Receives one page. `more` means that there is another one. */
-  const receivePage = async (stopped: AbortSignal): Promise<SyncStatus | 'more'> => {
+  /** Receives one page. With `more`, or a rebuild to go on with, there is another one to request at once. */
+  const receivePage = async (stopped: AbortSignal, rebuild: Rebuild | null): Promise<SyncStatus | 'more' | Rebuild> => {
     // Stopped while another tab had its turn.
     if (stopped.aborted) return 'waiting'
     const attempt = new AbortController()
@@ -57,14 +60,26 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
     let blame: SyncStatus = 'storage'
 
     const receive = async () => {
-      const { cursor } = await store.syncState()
+      const { cursor: saved } = await store.syncState()
+      const cursor = rebuild ? rebuild.page.cursor : saved
       blame = 'offline'
       const { status, data } = await send({ cursor }, attempt.signal)
       if (status === 401 || status === 403) return 'signed-out'
+      // The server's log is not the one this cursor comes from. What is on the device stays until the new data is here.
+      if (status === 409 && !rebuild) return { replaces: saved, page: { entries: [], cursor: 0, more: true } }
       if (status !== 200) return 'failing'
       const page = readSyncPage(data, cursor)
       if (!page) return 'invalid'
       if (attempt.signal.aborted) return blame
+      if (rebuild) {
+        const whole = { ...page, entries: [...rebuild.page.entries, ...page.entries] }
+        if (page.more) return { ...rebuild, page: whole }
+        // The server has lost the price list too: better the old one than none.
+        if (whole.entries.length === 0) return 'failing'
+        blame = 'storage'
+        await store.rebuild(rebuild.replaces, whole, clock.now())
+        return 'online'
+      }
       blame = 'storage'
       await store.applyPage(cursor, page, clock.now())
       return page.more ? 'more' : 'online'
@@ -84,13 +99,22 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
 
   const run = async (stopped: AbortSignal) => {
     let failures = 0
+    let rebuild: Rebuild | null = null
     while (!stopped.aborted) {
-      const outcome = await exclusive(() => receivePage(stopped)).catch((error: unknown): SyncStatus => {
+      const current: Rebuild | null = rebuild
+      const outcome = await exclusive(() => receivePage(stopped, current)).catch((error: unknown): SyncStatus => {
         console.error('Turn between tabs not available', error)
         return 'failing'
       })
       if (stopped.aborted) return
       if (outcome === 'more') continue
+      if (typeof outcome === 'object') {
+        rebuild = outcome
+        if (status.value === 'online') status.value = 'waiting'
+        continue
+      }
+      // Interrupted, it starts over at the next attempt.
+      rebuild = null
 
       status.value = outcome
       failures = outcome === 'online' ? 0 : failures + 1
