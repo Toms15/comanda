@@ -18,7 +18,7 @@ Salva una copia della configurazione, da ripristinare alla fine:
 cp -n backend/.env backend/.env.backup
 ```
 
-Se `backend/.env.backup` esiste già, `-n` non lo sovrascrive: una prova precedente non è stata chiusa. Esegui prima il ripristino del passo 5.
+Se `backend/.env.backup` esiste già, `-n` non lo sovrascrive: una prova precedente non è stata chiusa. Esegui prima il ripristino del passo 4.
 
 Poi, in `backend/.env`, imposta queste righe, modificando quelle già presenti:
 
@@ -45,28 +45,83 @@ cloudflared tunnel --url https://comanda.test --http-host-header comanda.test --
 
 `--http-host-header` fa trovare a Herd il sito giusto. `--no-tls-verify` riguarda solo il tratto interno al Mac, dove il certificato è quello locale. Il comando stampa un indirizzo `https://….trycloudflare.com`: lascialo in esecuzione.
 
-## 3. Installare l'app
+## 3. Checklist
 
-1. Apri l'indirizzo in **Safari** su iPhone. Deve comparire la guida all'installazione.
-2. Segui la guida: **Condividi**, poi **Aggiungi alla schermata Home**.
-3. Apri **Comanda** dalla nuova icona e accedi **da lì**: l'app installata non vede l'accesso fatto in Safari.
-4. Resta con la rete attiva per una decina di secondi, così l'app si salva sul dispositivo.
+Un'unica sessione copre l'app offline (#3) e la lettura dei QR (#4). Servono l'iPhone e il Mac come secondo schermo. Segui l'ordine e scrivi l'esito: «sì», oppure che cosa è successo.
 
-## 4. Provare
+Data: ________ iPhone: ________ iOS: ________
 
-| Prova | Risultato atteso |
-| --- | --- |
-| Chiudi l'app dal selettore, attiva la modalità aereo (Wi-Fi spento) e riaprila | Si apre subito nell'area dell'utente, senza login |
-| Tocca «Esci» in modalità aereo | Un messaggio dice che il server non risponde; l'utente resta dentro |
-| Togli la modalità aereo, cambia un testo, esegui `npm run build`, poi metti l'app in secondo piano e riaprila | Compare «È disponibile una nuova versione»; nulla cambia finché non tocchi «Aggiorna ora» |
-| Prima di toccare «Aggiorna ora», chiudi l'app dal selettore e riaprila | Si apre la versione vecchia e la proposta ricompare |
-| Ruota l'iPhone in orizzontale | Notch e barra in basso non coprono testi o pulsanti |
+### Installazione e avvio offline
 
-La versione non cambia mai da sola, neanche se chiudi del tutto l'app e la riapri: resta quella vecchia e la proposta ricompare, se c'è rete. Per aggiornare serve la connessione. Se manca, un messaggio lo dice e la versione vecchia continua a funzionare.
+| | Prova | Risultato atteso | Esito |
+| --- | --- | --- | --- |
+| 1 | Apri l'indirizzo in **Safari** su iPhone | Compare la guida all'installazione | |
+| 2 | Segui la guida: **Condividi**, poi **Aggiungi alla schermata Home** | Compare l'icona di Comanda | |
+| 3 | Apri **Comanda** dall'icona e accedi **da lì**: l'app installata non vede l'accesso fatto in Safari. Aspetta una decina di secondi | Si apre l'area dell'utente | |
+| 4 | Chiudi l'app dal selettore, attiva la modalità aereo (Wi-Fi spento) e riaprila | Si apre subito nell'area dell'utente, senza login | |
+| 5 | Tocca «Esci» in modalità aereo | Un messaggio dice che il server non risponde; l'utente resta dentro | |
+| 6 | Ruota l'iPhone in orizzontale | Notch e barra in basso non coprono testi o pulsanti | |
 
 iOS può ignorare l'orientamento orizzontale del manifest: in quel caso si gira il dispositivo a mano.
 
-## 5. Chiudere
+### Lettura QR in modalità aereo
+
+Sul Mac apri `https://comanda.test/prova-qr` e scegli **Mostra**. Se compare «È disponibile una nuova versione», tocca prima «Aggiorna ora». La misura proposta è un ordine grande ma realistico.
+
+| | Prova | Risultato atteso | Esito |
+| --- | --- | --- | --- |
+| 7 | iPhone ancora in modalità aereo, app chiusa e riaperta: tocca **Prova lettura QR**, poi **Avvia fotocamera** e **Consenti** | Si vede l'immagine della fotocamera posteriore | |
+| 8 | Inquadra il QR sul Mac | «Misura 4 letta: contenuto identico» | |
+| 9 | Tocca **Leggi un altro QR**, copri l'obiettivo e porta l'app in secondo piano, poi torna | Fuori dall'app la spia della fotocamera è spenta; al ritorno l'immagine riparte | |
+| 10 | Con la fotocamera accesa tocca **Torna all'app** | La spia della fotocamera si spegne | |
+
+**Prove 7 e 8 riuscite in modalità aereo: sì / no.** Senza questo esito la issue #4 resta aperta.
+
+### Misura massima leggibile
+
+Per ogni misura, dalla 4 in su, leggi il QR 5 volte con **Leggi un altro QR**, allontanando ogni volta l'iPhone. Una misura è affidabile se riesce 5 volte su 5, ciascuna entro 3 secondi. Se la 4 non lo è, scendi. Per i tempi vale quello mostrato dall'app.
+
+Schermo usato: ________ Lato del QR in cm: ________ Luce: ________
+
+| Misura | Prodotti | Byte | Versione QR | Letture riuscite su 5 | Tempo peggiore |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 552 | 18 | | |
+| 2 | 3 | 747 | 22 | | |
+| 3 | 5 | 951 | 25 | | |
+| 4 (ordine realistico) | 8 | 1250 | 29 | | |
+| 5 | 10 | 1447 | 31 | | |
+| 6 | 12 | 1647 | 34 | | |
+| 7 | 15 | 1952 | 37 | | |
+| 8 | 18 | 2247 | 40 | | |
+
+**Dimensione massima leggibile in modo affidabile su iPhone reale: ________ byte (misura ____).** Serve alla issue #20 per decidere quando dividere un ordine in più QR.
+
+Il valore misurato dal software **non** è quello dell'iPhone. In Chromium, con una fotocamera simulata a 1280×720 e un'immagine perfetta, si legge anche la misura 8 (2247 byte) con 2 pixel per modulo. Mancano messa a fuoco, riflessi, mano che si muove e trama dello schermo, che sull'iPhone abbassano il limite. L'iPad mostra il QR più piccolo del Mac: la prova va ripetuta sugli iPad definitivi.
+
+### Permesso negato
+
+| | Prova | Risultato atteso | Esito |
+| --- | --- | --- | --- |
+| 11 | Nell'app installata: chiudila e riaprila, avvia la fotocamera e scegli **Non consentire**. Se iOS non lo chiede più, imposta «Nega» in Impostazioni → App → Safari → Fotocamera | Compaiono le istruzioni per l'app installata | |
+| 12 | Segui le istruzioni alla lettera | La fotocamera riparte. Se un passaggio non corrisponde, scrivi qui quello giusto | |
+| 13 | Togli la modalità aereo. In Safari apri `/prova-qr` sull'indirizzo del tunnel (nella guida tocca «Continua nel browser») e nega il permesso | Compaiono le istruzioni per Safari | |
+| 14 | Segui le istruzioni alla lettera | La fotocamera riparte. Se un passaggio non corrisponde, scrivi qui quello giusto | |
+
+I percorsi delle impostazioni non sono stati verificati su un dispositivo e possono cambiare con la versione di iOS: le prove 12 e 14 servono a questo.
+
+### Aggiornamento con consenso
+
+| | Prova | Risultato atteso | Esito |
+| --- | --- | --- | --- |
+| 15 | Con la rete attiva cambia un testo, esegui `npm run build`, poi metti l'app in secondo piano e riaprila | Compare «È disponibile una nuova versione» e nulla cambia | |
+| 16 | Senza toccare «Aggiorna ora», chiudi l'app dal selettore e riaprila | Si apre la versione vecchia e la proposta ricompare | |
+| 17 | Tocca «Aggiorna ora» in modalità aereo | Un messaggio dice di controllare la connessione; la versione vecchia continua a funzionare | |
+| 18 | Con la rete attiva tocca «Aggiorna ora» | L'app si ricarica con il testo nuovo | |
+| 19 | Chiudi l'app, attiva la modalità aereo, riaprila e leggi un QR | L'app aggiornata funziona offline, lettore compreso | |
+
+La versione non cambia mai da sola, neanche se chiudi del tutto l'app e la riapri. Dopo la prova annulla la modifica al testo ed esegui di nuovo `npm run build`.
+
+## 4. Chiudere
 
 1. Ferma `cloudflared` con `Ctrl+C`: l'indirizzo smette di funzionare.
 2. Ripristina la configurazione, dalla cartella principale del progetto:
@@ -76,7 +131,7 @@ iOS può ignorare l'orientamento orizzontale del manifest: in quel caso si gira 
    cd backend && php artisan config:clear
    ```
 
-3. Elimina l'app dall'iPhone: è legata a quell'indirizzo. A ogni nuovo tunnel va reinstallata.
+3. Elimina l'app dall'iPhone: è legata a quell'indirizzo. A ogni nuovo tunnel va reinstallata. Qui non ci sono ordini da perdere: sui dispositivi in uso, invece, l'app non va mai eliminata.
 
 ## Se qualcosa non va
 
