@@ -75,3 +75,24 @@ test('spelling variants that MySQL considers equal share the same limit', functi
 
     $this->postJson('/api/login', ['username' => 'cássa', 'password' => 'errata'])->assertTooManyRequests();
 });
+
+test('an address that is not enabled for login is explained', function () {
+    User::factory()->create(['username' => 'mario', 'password' => 'segreta']);
+
+    $this->withHeader('Origin', 'https://sconosciuto.example')
+        ->postJson('/api/login', ['username' => 'mario', 'password' => 'segreta'])
+        ->assertForbidden()
+        ->assertJsonPath('message', 'Indirizzo non abilitato all\'accesso: aggiungilo a SANCTUM_STATEFUL_DOMAINS.');
+});
+
+test('a user logs in through any temporary tunnel once its domain is enabled', function () {
+    // The value documented in docs/prova-iphone.md.
+    config(['sanctum.stateful' => explode(',', 'comanda.test,*.trycloudflare.com')]);
+    User::factory()->create(['username' => 'mario', 'password' => 'segreta']);
+
+    foreach (['https://parole-a-caso.trycloudflare.com', 'https://comanda.test'] as $origin) {
+        $this->withHeader('Origin', $origin)
+            ->postJson('/api/login', ['username' => 'mario', 'password' => 'segreta'])
+            ->assertOk();
+    }
+});

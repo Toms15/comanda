@@ -13,6 +13,9 @@ class SessionController extends Controller
 {
     public function store(Request $request): JsonResponse
     {
+        // Sanctum opens a session only for the addresses it knows.
+        abort_unless($request->hasSession(), 403, 'Indirizzo non abilitato all\'accesso: aggiungilo a SANCTUM_STATEFUL_DOMAINS.');
+
         $credentials = $request->validate([
             'username' => ['required', 'string', 'max:255'],
             'password' => ['required', 'string', 'max:255'],
