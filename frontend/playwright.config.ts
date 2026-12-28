@@ -1,0 +1,41 @@
+import { randomUUID } from 'node:crypto'
+import { defineConfig, devices } from '@playwright/test'
+
+// Generated on every run so no credentials live in the repo; workers inherit it from the environment.
+process.env.E2E_PASSWORD ??= randomUUID()
+
+const baseURL = 'http://127.0.0.1:8123'
+
+export default defineConfig({
+  testDir: 'e2e',
+  forbidOnly: !!process.env.CI,
+  globalTimeout: 5 * 60_000,
+  use: {
+    ...devices['iPad (gen 11) landscape'],
+    // Chromium with the iPad viewport: WebKit in Playwright does not support service workers.
+    defaultBrowserType: 'chromium',
+    baseURL,
+    locale: 'it-IT',
+    timezoneId: 'Europe/Rome',
+    trace: 'retain-on-failure',
+  },
+  webServer: {
+    // Not `artisan serve`: it leaves orphan PHP processes behind and Playwright never exits.
+    command: [
+      'php artisan migrate:fresh --force --seeder=E2eSeeder',
+      'cd public',
+      'exec php -S 127.0.0.1:8123 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php 2>/dev/null',
+    ].join(' && '),
+    cwd: '../backend',
+    url: `${baseURL}/up`,
+    reuseExistingServer: false,
+    env: {
+      APP_ENV: 'e2e',
+      APP_URL: baseURL,
+      // Ignore any cached config, which would point migrate:fresh at the development database.
+      APP_CONFIG_CACHE: 'bootstrap/cache/config.e2e.php',
+      DB_DATABASE: 'comanda_e2e',
+      SESSION_SECURE_COOKIE: 'false',
+    },
+  },
+})
