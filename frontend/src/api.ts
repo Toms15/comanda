@@ -1,6 +1,6 @@
 export type ApiResult = { status: number; data: unknown; retryAfter: number | null }
 
-export type Api = (method: 'GET' | 'POST', path: string, body?: unknown) => Promise<ApiResult>
+export type Api = (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown) => Promise<ApiResult>
 
 const CSRF_EXPIRED = 419
 

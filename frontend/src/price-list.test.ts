@@ -1,0 +1,188 @@
+import { describe, expect, test } from 'vitest'
+import type { ApiResult } from './api'
+import { createPriceList } from './price-list'
+
+type Request = { method: string; path: string; body: unknown }
+type Reply = Partial<ApiResult> | 'offline'
+
+const product = (id: number, name: string, price_cents = 100, active = true) => ({ id, name, price_cents, active })
+const category = (id: number, name: string, products: unknown[] = []) => ({ id, name, active: true, products })
+const list = (...categories: unknown[]): Reply => ({ status: 200, data: { categories } })
+
+const drinks = list(category(1, 'Bibite', [product(1, 'Acqua'), product(2, 'Birra', 450), product(3, 'Cola', 300)]))
+
+/** Opens the price list against a scripted server, which gives its replies in order. The first one loads the list. */
+async function openPriceList(...replies: Reply[]) {
+  const requests: Request[] = []
+  let denials = 0
+  const priceList = createPriceList(
+    async (method, path, body) => {
+      requests.push({ method, path, body })
+      const reply = replies.shift()
+      if (!reply) throw new Error(`Unexpected request to ${path}`)
+      if (reply === 'offline') throw new TypeError('Failed to fetch')
+      return { status: 200, data: null, retryAfter: null, ...reply }
+    },
+    async () => void denials++,
+  )
+  const problem = await priceList.load()
+  requests.length = 0
+  return {
+    ...priceList,
+    problem,
+    requests,
+    denials: () => denials,
+    products: () => priceList.categories.value?.[0]?.products.map(({ name }) => name),
+  }
+}
+
+const water = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true }
+const waterForm = { categoryId: 1, name: 'Acqua', price: '1,00', active: true }
+
+describe('opening', () => {
+  test('shows categories and products in the order of the server', async () => {
+    const priceList = await openPriceList(drinks)
+
+    expect(priceList.problem).toBeNull()
+    expect(priceList.categories.value).toMatchObject([
+      { id: 1, name: 'Bibite', active: true, products: [{ id: 1, name: 'Acqua', priceCents: 100, active: true }, {}, {}] },
+    ])
+  })
+
+  test.each<[string, Reply, string]>([
+    ['no network', 'offline', 'Il server non risponde. Il listino si può vedere e modificare solo con la rete: controlla la connessione e riprova.'],
+    ['a server error', { status: 500 }, 'Il server ha avuto un problema. Riprova tra poco.'],
+    ['a hotspot page', { status: 200, data: null }, 'Il server ha avuto un problema. Riprova tra poco.'],
+    ['a price that is not in whole cents', list(category(1, 'Bibite', [product(1, 'Acqua', 1.5)])), 'Il server ha avuto un problema. Riprova tra poco.'],
+  ])('with %s says what to do', async (_case, reply, message) => {
+    const priceList = await openPriceList(reply)
+
+    expect(priceList.problem).toBe(message)
+    expect(priceList.categories.value).toBeNull()
+  })
+})
+
+describe('saving', () => {
+  test('a new product is sent with its price in cents, and the new list is shown', async () => {
+    const priceList = await openPriceList(drinks, list(category(1, 'Bibite', [product(4, 'Tè')])))
+
+    expect(await priceList.saveProduct({ categoryId: 1, name: ' Tè ', price: '2,50', active: true }, null)).toBeNull()
+
+    expect(priceList.requests).toEqual([
+      { method: 'POST', path: '/api/admin/products', body: { category_id: 1, name: 'Tè', price_cents: 250, active: true } },
+    ])
+    expect(priceList.products()).toEqual(['Tè'])
+  })
+
+  test('an edit sends only what the admin has changed', async () => {
+    const priceList = await openPriceList(drinks, drinks, drinks)
+
+    await priceList.saveProduct({ ...waterForm, price: '1,50' }, water)
+    await priceList.saveCategory({ name: 'Bibite', active: false }, { id: 1, name: 'Bibite', active: true })
+
+    expect(priceList.requests).toEqual([
+      { method: 'PATCH', path: '/api/admin/products/1', body: { price_cents: 150 } },
+      { method: 'PATCH', path: '/api/admin/categories/1', body: { active: false } },
+    ])
+  })
+
+  test('without changes nothing is sent', async () => {
+    const priceList = await openPriceList(drinks)
+
+    expect(await priceList.saveProduct({ ...waterForm, price: '1' }, water)).toBeNull()
+    expect(priceList.requests).toEqual([])
+  })
+
+  test('unclear fields are explained together, without asking the server', async () => {
+    const priceList = await openPriceList(drinks)
+
+    expect(await priceList.saveProduct({ ...waterForm, name: '  ', price: '3,505' }, null)).toEqual({
+      fields: { name: 'Scrivi il nome.', price: 'Scrivi al massimo due cifre dopo la virgola, per esempio 3,50.' },
+      message: null,
+    })
+    expect(await priceList.saveCategory({ name: '', active: true }, null)).toEqual({
+      fields: { name: 'Scrivi il nome.' },
+      message: null,
+    })
+    expect(priceList.requests).toEqual([])
+  })
+
+  test('a refusal of the server goes next to its field, and the list is refreshed', async () => {
+    const refusal = { status: 422, data: { errors: { name: ['Esiste già.'], category_id: ['Scegli.'], price_cents: ['Troppo.'] } } }
+    const priceList = await openPriceList(drinks, refusal, list(category(1, 'Bibite', [product(9, 'Altro')])))
+
+    expect(await priceList.saveProduct(waterForm, null)).toEqual({
+      fields: { name: 'Esiste già.', category: 'Scegli.', price: 'Troppo.' },
+      message: null,
+    })
+    expect(priceList.products()).toEqual(['Altro'])
+  })
+
+  test.each<[string, Reply, string]>([
+    ['no network', 'offline', 'Il server non risponde. Quello che hai scritto resta qui: controlla la connessione e tocca di nuovo «Salva».'],
+    ['a server error', { status: 500 }, 'Il server ha avuto un problema. Quello che hai scritto resta qui: riprova tra poco.'],
+  ])('with %s says what to do and keeps the list', async (_case, reply, message) => {
+    const priceList = await openPriceList(drinks, reply)
+
+    expect(await priceList.saveProduct(waterForm, null)).toEqual({ fields: {}, message })
+    expect(priceList.products()).toEqual(['Acqua', 'Birra', 'Cola'])
+  })
+
+  test.each([401, 403])('after a %i the session is checked', async (status) => {
+    const priceList = await openPriceList(drinks, { status })
+
+    expect((await priceList.saveProduct(waterForm, null))?.message).toContain('Accedi di nuovo')
+    expect(priceList.denials()).toBe(1)
+  })
+})
+
+describe('ordering', () => {
+  test('a move is shown at once, and several quick ones are all kept', async () => {
+    const reordered = list(category(1, 'Bibite', [product(2, 'Birra'), product(3, 'Cola'), product(1, 'Acqua')]))
+    const priceList = await openPriceList(drinks, reordered, reordered)
+
+    const first = priceList.moveProduct(1, 1)
+    expect(priceList.products()).toEqual(['Birra', 'Acqua', 'Cola'])
+    const second = priceList.moveProduct(1, 1)
+    expect(priceList.products()).toEqual(['Birra', 'Cola', 'Acqua'])
+
+    expect(await Promise.all([first, second])).toEqual([null, null])
+    expect(priceList.requests.at(-1)).toEqual({
+      method: 'PUT', path: '/api/admin/categories/1/products/order', body: { ids: [2, 3, 1] },
+    })
+    expect(priceList.products()).toEqual(['Birra', 'Cola', 'Acqua'])
+  })
+
+  test('categories move too, and nothing goes past the ends', async () => {
+    const priceList = await openPriceList(
+      list(category(1, 'Bibite'), category(2, 'Panini')),
+      list(category(2, 'Panini'), category(1, 'Bibite')),
+    )
+
+    await priceList.moveCategory(1, -1)
+    await priceList.moveCategory(2, -1)
+
+    expect(priceList.requests).toEqual([
+      { method: 'PUT', path: '/api/admin/categories/order', body: { ids: [2, 1] } },
+    ])
+    expect(priceList.categories.value?.map(({ name }) => name)).toEqual(['Panini', 'Bibite'])
+  })
+
+  test('with no network goes back to the saved order and says so', async () => {
+    const priceList = await openPriceList(drinks, 'offline')
+
+    expect(await priceList.moveProduct(1, 1)).toBe(
+      "Il server non risponde: l'ordine non è cambiato. Controlla la connessione e riprova.",
+    )
+    expect(priceList.products()).toEqual(['Acqua', 'Birra', 'Cola'])
+  })
+
+  test('when another device has changed the list shows the new one', async () => {
+    const priceList = await openPriceList(drinks, { status: 409 }, list(category(1, 'Bibite', [product(5, 'Vino')])))
+
+    expect(await priceList.moveProduct(1, 1)).toBe(
+      'Il listino è cambiato da un altro dispositivo. Ora vedi quello aggiornato: riprova.',
+    )
+    expect(priceList.products()).toEqual(['Vino'])
+  })
+})

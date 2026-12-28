@@ -1,7 +1,21 @@
 @import 'tailwindcss';
+@import 'tw-animate-css';
 
 /* Light theme only: without this, `dark:` classes would follow the device setting. */
 @custom-variant dark (&:is(.dark *));
+
+/*
+ * Standard shadcn sizes for the admin area (`data-area="admin"`) on a device without touch. Everything else keeps 48px targets.
+ * `any-pointer`, not `pointer`: a laptop with a touch screen, or an iPad with a trackpad, can still be touched.
+ * It looks at the whole page because dialogs are rendered outside the area.
+ */
+@custom-variant compact {
+  @media not (any-pointer: coarse) {
+    &:is(:root:has([data-area='admin']) *) {
+      @slot;
+    }
+  }
+}
 
 @theme inline {
   --color-background: var(--background);

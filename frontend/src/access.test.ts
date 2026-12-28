@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
 import { createApi } from './api'
 import { createAppRouter } from './router'
@@ -49,7 +49,11 @@ async function openApp(path: string, server: Server, device?: UserStorage) {
   return app
 }
 
-const settled = () => new Promise((resolve) => setTimeout(resolve))
+/** Waits for the navigation in progress, including an area loaded on demand. */
+async function settled() {
+  await new Promise((resolve) => setTimeout(resolve))
+  await vi.dynamicImportSettled()
+}
 
 const signedIn = (role: Role): Reply[] => [{ status: 200, body: { username: 'mario', role } }]
 const guest: Reply[] = [{ status: 401, body: {} }]

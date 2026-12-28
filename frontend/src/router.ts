@@ -1,7 +1,6 @@
 import { watch } from 'vue'
 import { createRouter, START_LOCATION, type Router, type RouterHistory } from 'vue-router'
 import type { Role, Session } from './session'
-import AdminView from './views/AdminView.vue'
 import CashierView from './views/CashierView.vue'
 import LoginView from './views/LoginView.vue'
 import OperatorView from './views/OperatorView.vue'
@@ -38,7 +37,8 @@ export function createAppRouter(session: Session, history: RouterHistory): Route
       { path: LOGIN, component: LoginView },
       { path: HOME.cashier, component: CashierView, meta: { role: 'cashier' } },
       { path: HOME.operator, component: OperatorView, meta: { role: 'operator' } },
-      { path: HOME.admin, component: AdminView, meta: { role: 'admin' } },
+      // Loaded on demand: cashier and operator never use the price list.
+      { path: HOME.admin, component: () => import('./views/AdminView.vue').catch(() => recover(HOME.admin)), meta: { role: 'admin' } },
       // Loaded on demand: the QR reader is large.
       { path: QR_TRIAL, component: () => import('./views/QrTrialView.vue').catch(() => recover(QR_TRIAL)), meta: { public: true } },
       // Never rendered: the guard sends every other path to the login page or to the user's area.
