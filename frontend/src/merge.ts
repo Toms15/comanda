@@ -8,7 +8,13 @@ import type { EveningOpen, Operation, OrderCreate, OrderReceived } from './opera
 /** Without `open` it is provisional: known only from its orders. */
 export type EveningRecord = { id: string; open?: EveningOpen }
 /** Without `create` the order itself has not arrived yet. */
-export type OrderRecord = { id: string; create?: OrderCreate; received?: OrderReceived }
+export type OrderRecord = {
+  id: string
+  create?: OrderCreate
+  received?: OrderReceived
+  /** The operator has noticed it. Known only to this device, and kept whatever arrives later. */
+  seen?: true
+}
 export type Records = { evening?: EveningRecord; order?: OrderRecord }
 
 export type Order = {
@@ -21,6 +27,8 @@ export type Order = {
   confirmedAt: number
   /** By the clock of the operator's device, or null until the operator has it. */
   receivedAt: number | null
+  /** The operator has noticed it, on this device. */
+  seen: boolean
 }
 
 /** The ids of the records an operation is about. */
@@ -72,7 +80,7 @@ export const operationsOf = ({ evening, order }: Records): Operation[] =>
 /** Oldest first. */
 export function toOrders(records: OrderRecord[]): Order[] {
   return records
-    .flatMap(({ id, create, received }) => {
+    .flatMap(({ id, create, received, seen }) => {
       if (!create) return []
       const { evening_id: eveningId, number, customer, lines } = create.data
       return {
@@ -88,6 +96,7 @@ export function toOrders(records: OrderRecord[]): Order[] {
         })),
         confirmedAt: create.at,
         receivedAt: received?.at ?? null,
+        seen: seen === true,
       }
     })
     .sort((a, b) => a.confirmedAt - b.confirmedAt || a.number - b.number || (a.id < b.id ? -1 : 1))

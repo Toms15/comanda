@@ -55,6 +55,8 @@ export type LocalStore = {
   /** Does nothing if there is already one open. */
   openEvening: (firstNumber: number) => Promise<void>
   confirmOrder: (order: NewOrder) => Promise<void>
+  /** The operator has noticed these orders. It stays on this device. */
+  markSeen: (orderIds: string[]) => Promise<void>
 
   queued: () => Promise<number>
   refused: () => Promise<number>
@@ -81,6 +83,8 @@ export function openDatabase(options?: DexieOptions): Database {
   const db = new Dexie('comanda', options) as Database
   db.version(1).stores({ categories: 'id', products: 'id', queue: '++', meta: '' })
   db.version(2).stores({ evenings: 'id', orders: 'id, evening, unconfirmed', queue: '++, id', refused: 'id' })
+  // What was already on the device before the orders could be marked is not news.
+  db.version(3).upgrade((transaction) => transaction.table<OrderRow>('orders').toCollection().modify({ seen: true }))
   return db
 }
 
@@ -190,6 +194,10 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         await perform('order.create', 'cashier', data, id)
         await db.meta.put({ evening: evening.id, last: number } satisfies Numbering, 'numbering')
       }),
+
+    markSeen: async (orderIds) => {
+      await db.orders.where('id').anyOf(orderIds).modify({ seen: true })
+    },
 
     queued: () => db.queue.count(),
     refused: () => db.refused.count(),

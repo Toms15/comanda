@@ -5,28 +5,6 @@ use App\Models\Product;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
-/**
- * Runs the task in another process, so with its own MySQL connection. Returns its process id.
- * A connection cannot be shared across a fork: both sides open a new one.
- */
-function inAnotherProcess(Closure $task): int
-{
-    DB::disconnect();
-    $pid = pcntl_fork();
-    if ($pid !== 0) {
-        return $pid;
-    }
-
-    try {
-        $task();
-    } catch (Throwable $error) {
-        fwrite(STDERR, $error);
-    }
-    // Leaves without running the shutdown of the test suite, which belongs to the parent.
-    posix_kill(posix_getpid(), SIGKILL);
-    exit;
-}
-
 test('a client never skips a change that is still being saved when a later one arrives', function () {
     $slow = Product::factory()->create();
     $fast = Product::factory()->create();

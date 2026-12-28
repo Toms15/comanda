@@ -19,6 +19,9 @@ final readonly class Operation
 
     private const MAX_NUMBER = 999999;
 
+    /** The largest integer JavaScript can read exactly. */
+    private const MAX_PRODUCT_ID = 9_007_199_254_740_991;
+
     /** @param array<string, mixed> $data */
     private function __construct(
         public string $id,
@@ -116,7 +119,7 @@ final readonly class Operation
                 'customer' => ['required', 'string', 'max:40'],
                 'lines' => ['bail', 'required', 'list', 'max:100'],
                 'lines.*' => ['array'],
-                'lines.*.product_id' => ['required', 'integer:strict', 'min:1'],
+                'lines.*.product_id' => ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_PRODUCT_ID],
                 'lines.*.name' => ['required', 'string', 'max:40'],
                 'lines.*.price_cents' => ['required', 'integer:strict', 'min:0', 'max:99999'],
                 'lines.*.quantity' => ['required', 'integer:strict', 'min:1', 'max:999'],

@@ -14,6 +14,8 @@ export default defineConfig({
     ...devices['iPad (gen 11) landscape'],
     // Chromium with the iPad viewport: WebKit in Playwright does not support service workers.
     defaultBrowserType: 'chromium',
+    // A whole 10-inch iPad, as in the installed app: grid and cart are side by side.
+    viewport: { width: 1080, height: 810 },
     baseURL,
     locale: 'it-IT',
     timezoneId: 'Europe/Rome',

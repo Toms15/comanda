@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { BellRing } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,26 +12,20 @@ import { formatSyncTime } from '../sync-text'
 const store = useLocalStore()
 const orders = useLive(store.orders)
 
-/** Orders arrived while this screen is open: the operator has not said yet to have noticed them. */
-const unseen = ref(new Set<string>())
-/** Those just noticed: they stay marked until the next ones. */
+const unseen = computed(() => (orders.value ?? []).filter(({ seen }) => !seen))
+/** Those just noticed: they stay marked until the next ones, or until the screen is closed. */
 const justSeen = ref(new Set<string>())
-watch(orders, (now, before) => {
-  if (!now || !before) return
-  const known = new Set(before.map(({ id }) => id))
-  const arrived = now.filter(({ id }) => !known.has(id)).map(({ id }) => id)
-  if (arrived.length > 0) unseen.value = new Set([...unseen.value, ...arrived])
-})
 const news = computed(() => {
-  const numbers = (orders.value ?? []).filter(({ id }) => unseen.value.has(id)).map(({ number }) => `n. ${number}`)
+  const numbers = unseen.value.map(({ number }) => `n. ${number}`)
   if (numbers.length === 0) return null
   return numbers.length === 1 ? `Nuovo ordine: ${numbers[0]}` : `${numbers.length} nuovi ordini, dal ${numbers[0]}`
 })
 
 async function show() {
-  const first = orders.value?.find(({ id }) => unseen.value.has(id))
-  justSeen.value = unseen.value
-  unseen.value = new Set()
+  const ids = unseen.value.map(({ id }) => id)
+  const [first] = unseen.value
+  justSeen.value = new Set(ids)
+  await store.markSeen(ids).catch((error: unknown) => console.error('Orders not marked as seen', error))
   await nextTick()
   const card = first && document.getElementById(`order-${first.id}`)
   card?.scrollIntoView({ block: 'center' })
@@ -56,11 +50,11 @@ async function show() {
 
     <ol v-if="orders?.length" class="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
       <li v-for="order in orders" :id="`order-${order.id}`" :key="order.id" tabindex="-1" class="rounded-xl outline-none focus:ring-3 focus:ring-ring">
-        <Card :class="['gap-3 py-4', unseen.has(order.id) || justSeen.has(order.id) ? 'border-2 border-primary' : '']">
+        <Card :class="['gap-3 py-4', !order.seen || justSeen.has(order.id) ? 'border-2 border-primary' : '']">
           <CardHeader class="px-4">
             <CardTitle class="flex items-center gap-3">
               <span class="text-4xl tabular-nums"><span class="sr-only">Ordine </span>{{ order.number }}</span>
-              <Badge v-if="unseen.has(order.id) || justSeen.has(order.id)" class="bg-primary font-bold text-primary-foreground">
+              <Badge v-if="!order.seen || justSeen.has(order.id)" class="bg-primary font-bold text-primary-foreground">
                 Nuovo
               </Badge>
               <time :datetime="new Date(order.confirmedAt).toISOString()" class="ml-auto text-lg font-normal tabular-nums">

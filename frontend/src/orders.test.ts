@@ -1,7 +1,7 @@
 import { Dexie } from 'dexie'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { describe, expect, test, vi } from 'vitest'
-import malformed from '../../shared/malformed-operations.json'
+import malformedExamples from '../../shared/malformed-operations.json'
 import mergeCases from '../../shared/merge-cases.json'
 import { addProduct, countOf, removeOne, totalCents, type Line } from './cart'
 import { openDatabase, type LocalStore } from './local-store'
@@ -23,11 +23,30 @@ const summary = async (store: LocalStore) => (await store.orders()).map(({ numbe
 /** A cashier's device with an evening open, and what is in its queue. */
 async function openStand(firstNumber = 1) {
   const db = createDatabase()
-  const store = createDevice('cashier', db)
+  let time = Date.UTC(2026, 7, 14, 18)
+  const store = createDevice('cashier', db, () => ++time)
   await store.openEvening(firstNumber)
   const queue = () => db.queue.toArray()
   return { db, store, queue }
 }
+
+/** The malformed examples: a valid operation with something set to a wrong value or left out. */
+const malformed = (malformedExamples.cases as { name: string; base: string; set?: object; unset?: string[]; repeat_line?: number }[]).map(
+  ({ name, base, set = {}, unset = [], repeat_line }) => {
+    const operation = structuredClone(malformedExamples.bases[base as 'order'])
+    const change = (path: string, value?: unknown) => {
+      const keys = path.split('.')
+      const last = keys.pop()!
+      const owner = keys.reduce<any>((item, key) => item[key], operation)
+      if (value === undefined) delete owner[last]
+      else owner[last] = value
+    }
+    for (const [path, value] of Object.entries(set)) change(path, value)
+    for (const path of unset) change(path)
+    if (repeat_line) operation.data.lines = Array(repeat_line).fill(operation.data.lines[0])
+    return { name, operation }
+  },
+)
 
 function permutations<T>(items: T[]): T[][] {
   if (items.length < 2) return [items]
@@ -381,6 +400,22 @@ describe('the operator', () => {
     expect(server.sent).toEqual([])
   })
 
+  test('orders are new until the operator says to have seen them, even if they arrived with the screen closed', async () => {
+    const db = createDatabase()
+    const store = createDevice('operator', db)
+    await openApp(createServer(news(2, [entry(evening), entry(order)])), store).idleFor(3000)
+    const second = { ...order!, id: uuid(), at: order!.at + 1 }
+    const seen = async (from: LocalStore) => (await from.orders()).map((shown) => shown.seen)
+    expect(await seen(store)).toEqual([false])
+
+    await store.markSeen([order!.id])
+    // Whatever arrives later about an order does not make it new again.
+    await openApp(createServer(news(4, [entry(order), entry(second)])), store).idleFor(3000)
+
+    expect(await seen(createDevice('operator', db))).toEqual([true, false])
+    expect(await store.queued()).toBe(0)
+  })
+
   test('the cashier confirms nothing', async () => {
     const server = createServer(news(2, [entry(evening), entry(order)]))
     await openApp(server, createDevice()).idleFor(3000)
@@ -431,6 +466,21 @@ describe('when the server has gone back in time', () => {
     expect(server.sent.at(-1)!.map(({ id }) => id)).toEqual(operations.map(({ id }) => id))
     expect(await store.priceList()).toHaveLength(1)
   })
+})
+
+test('after an update the orders already on the device are not new again', async () => {
+  const options = { indexedDB: new IDBFactory(), IDBKeyRange }
+  const old = new Dexie('comanda', options)
+  old.version(1).stores({ categories: 'id', products: 'id', queue: '++', meta: '' })
+  old.version(2).stores({ evenings: 'id', orders: 'id, evening, unconfirmed', queue: '++, id', refused: 'id' })
+  const create = mergeCases[0]!.operations[1] as Operation
+  await old.table('orders').add({ id: create.id, create })
+  await old.table('queue').add(create)
+  old.close()
+
+  const store = createDevice('cashier', openDatabase(options))
+  expect((await store.orders()).map(({ id, seen }) => [id, seen])).toEqual([[create.id, true]])
+  expect(await store.pending(10)).toEqual([create])
 })
 
 test('a database made by the first version keeps its data and its queue', async () => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
-import { CircleAlert, CircleCheck, Minus } from '@lucide/vue'
+import { CircleAlert, CircleCheck, Hourglass, Minus } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -13,6 +13,8 @@ import { formatPrice } from '../money'
 import type { Product } from '../on-sale'
 import { MAX_CUSTOMER_LENGTH } from '../operations'
 import ProductGrid from './ProductGrid.vue'
+
+const SLOW_MS = 4000
 
 const props = defineProps<{ evening: Evening }>()
 const store = useLocalStore()
@@ -27,6 +29,8 @@ const total = computed(() => totalCents(lines.value))
 const confirmed = ref<NewOrder | null>(null)
 const nameMissing = ref(false)
 const failed = ref(false)
+/** The device is taking too long, and may never answer. Until it does, nobody knows whether the order is saved. */
+const slow = ref(false)
 const busy = ref(false)
 const cart = useTemplateRef<HTMLElement>('cart')
 
@@ -48,6 +52,7 @@ async function confirm() {
   busy.value = true
   failed.value = false
   const order = { id: id.value, number: props.evening.nextNumber, customer: customer.value.trim(), lines: lines.value }
+  const timer = setTimeout(() => (slow.value = true), SLOW_MS)
   try {
     await store.confirmOrder(order)
     confirmed.value = order
@@ -59,6 +64,8 @@ async function confirm() {
     console.error('Order not saved', error)
     failed.value = true
   } finally {
+    clearTimeout(timer)
+    slow.value = false
     busy.value = false
   }
 }
@@ -134,6 +141,13 @@ async function confirm() {
             />
             <FieldError v-if="nameMissing" id="customer-problem">Scrivi il nome del cliente.</FieldError>
           </Field>
+          <Alert v-if="slow">
+            <Hourglass aria-hidden="true" />
+            <AlertDescription>
+              Sto ancora salvando: aspetta. Se non cambia nulla, chiudi l'app e riaprila, senza eliminarla. Se propone ancora
+              il foglietto n. {{ evening.nextNumber }}, rifai l'ordine; altrimenti è già salvato.
+            </AlertDescription>
+          </Alert>
           <Alert v-if="failed" variant="destructive">
             <CircleAlert aria-hidden="true" />
             <AlertDescription>L'ordine non è stato salvato. Il carrello è ancora qui: tocca di nuovo «Conferma ordine».</AlertDescription>

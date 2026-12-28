@@ -4,9 +4,8 @@ use App\Enums\Role;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\User;
-use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 
@@ -58,6 +57,23 @@ function sendEach(array $operations): void
 {
     foreach ($operations as $operation) {
         send([$operation], Role::from($operation['author']))->assertOk()->assertJson(['accepted' => [$operation['id']], 'refused' => []]);
+    }
+}
+
+/** The malformed examples: a valid operation with something set to a wrong value or left out. */
+function malformedOperations(): iterable
+{
+    ['bases' => $bases, 'cases' => $cases] = shared('malformed-operations');
+    foreach ($cases as $case) {
+        $operation = $bases[$case['base']];
+        foreach ($case['set'] ?? [] as $path => $value) {
+            Arr::set($operation, $path, $value);
+        }
+        Arr::forget($operation, $case['unset'] ?? []);
+        if (isset($case['repeat_line'])) {
+            $operation['data']['lines'] = array_fill(0, $case['repeat_line'], $operation['data']['lines'][0]);
+        }
+        yield $case['name'] => [$operation];
     }
 }
 
@@ -136,7 +152,7 @@ test('a malformed operation is refused with its reason, and the others go throug
     ]);
 
     expect(loggedOperations())->toEqual([$evening, $order]);
-})->with(fn () => array_column(array_map(fn ($case) => [$case['name'], [$case['operation']]], shared('malformed-operations')), 1, 0));
+})->with(malformedOperations(...));
 
 test('something that is not even an operation is refused', function (mixed $operation) {
     send([$operation])->assertOk()->assertJson(['accepted' => [], 'refused' => [['id' => null, 'reason' => 'malformed']]]);
@@ -296,16 +312,10 @@ test('an operation the server cannot save does not stop the others, and its erro
             DB::table('sync_log')->insert(['type' => 'operation', 'data' => '{}', 'operation_id' => $broken['id']]);
         }
     });
-    $errors = [];
-    Log::listen(function (MessageLogged $message) use (&$errors) {
-        $errors[] = $message->message.print_r(array_map(strval(...), $message->context), true);
-    });
-
     // Neither accepted nor refused: the device keeps it.
-    send([$evening, $broken, $order])->assertOk()->assertJson(['accepted' => [$evening['id'], $order['id']], 'refused' => []]);
+    $log = logFileOf(fn () => send([$evening, $broken, $order])->assertOk()->assertJson(['accepted' => [$evening['id'], $order['id']], 'refused' => []]));
     expect(loggedOperations())->toEqual([$evening, $order]);
-    expect($errors)->toHaveCount(1);
-    expect($errors[0])->toContain($broken['id'])->not->toContain('Segretissimo');
+    expect($log)->toContain($broken['id'])->not->toContain('Segretissimo');
 
     send([$broken])->assertOk()->assertJson(['accepted' => [$broken['id']]]);
     expect(serverState()['orders'])->toHaveCount(2);

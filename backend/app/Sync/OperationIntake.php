@@ -4,7 +4,6 @@ namespace App\Sync;
 
 use App\Enums\OperationType;
 use App\Enums\Role;
-use Illuminate\Database\DeadlockException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
@@ -21,48 +20,68 @@ final class OperationIntake
 
     /**
      * Each operation stands on its own. One that is neither accepted nor refused could not be saved because of a problem
-     * of the server: the device keeps it and sends it again.
+     * of the server: the device keeps it and sends it again. If the transaction itself is lost the whole request fails:
+     * what is accepted here is always committed.
      *
      * @param  list<mixed>  $inputs
      * @return array{accepted: list<string>, refused: list<array{id: ?string, reason: string}>}
      */
     public static function receive(array $inputs, Role $sender): array
     {
-        return SyncLog::write(function (SyncLog $log) use ($inputs, $sender) {
-            $intake = new self($log);
-            $accepted = [];
-            $refused = [];
-            foreach ($inputs as $input) {
-                $operation = Operation::read($input);
-                if (! $operation) {
-                    $id = is_array($input) && is_string($input['id'] ?? null) ? $input['id'] : null;
-                    $refused[] = ['id' => $id, 'reason' => 'malformed'];
-                } elseif ($operation->type->author() !== $sender) {
-                    $refused[] = ['id' => $operation->id, 'reason' => 'role'];
-                } elseif ($intake->save($operation)) {
-                    $accepted[] = $operation->id;
-                }
-            }
-
-            return ['accepted' => $accepted, 'refused' => $refused];
-        });
+        try {
+            return SyncLog::write(fn (SyncLog $log) => (new self($log))->receiveAll($inputs, $sender));
+        } catch (Throwable $error) {
+            throw self::withoutValues('Operations not saved', $error);
+        }
     }
 
+    /**
+     * @param  list<mixed>  $inputs
+     * @return array{accepted: list<string>, refused: list<array{id: ?string, reason: string}>}
+     */
+    private function receiveAll(array $inputs, Role $sender): array
+    {
+        $accepted = [];
+        $refused = [];
+        foreach ($inputs as $input) {
+            $operation = Operation::read($input);
+            if (! $operation) {
+                $id = is_array($input) && is_string($input['id'] ?? null) ? $input['id'] : null;
+                $refused[] = ['id' => $id, 'reason' => 'malformed'];
+            } elseif ($operation->type->author() !== $sender) {
+                $refused[] = ['id' => $operation->id, 'reason' => 'role'];
+            } elseif ($this->save($operation)) {
+                $accepted[] = $operation->id;
+            }
+        }
+
+        return ['accepted' => $accepted, 'refused' => $refused];
+    }
+
+    /**
+     * MySQL can undo the whole transaction, and not only the failed query: a dropped connection, a deadlock, a full lock
+     * table, a lock timeout with innodb_rollback_on_timeout. Then the savepoint is gone too, whatever the error was, and
+     * going back to it fails. That error is not caught here, so nothing is written outside the lock and nothing is accepted.
+     */
     private function save(Operation $operation): bool
     {
+        DB::unprepared('savepoint operation');
         try {
-            DB::transaction(fn () => $this->accept($operation));
+            $this->accept($operation);
 
             return true;
-        } catch (DeadlockException $error) {
-            // MySQL has undone the whole request, not only this operation.
-            throw $error;
         } catch (Throwable $error) {
-            // Never the original error: a database error quotes the values, so also the customer's name.
-            report(new RuntimeException("Operation {$operation->id} not saved: ".$error::class." {$error->getCode()}"));
+            DB::unprepared('rollback to savepoint operation');
+            report(self::withoutValues("Operation {$operation->id} not saved", $error));
 
             return false;
         }
+    }
+
+    /** A database error quotes the values, so also the customer's name: neither its message nor the error itself go further. */
+    private static function withoutValues(string $message, Throwable $error): RuntimeException
+    {
+        return new RuntimeException("$message: ".$error::class." {$error->getCode()}");
     }
 
     private function accept(Operation $operation): void

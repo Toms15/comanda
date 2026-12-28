@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { openAdmin } from './admin'
 import { login } from './login'
 
@@ -32,6 +32,9 @@ test('an order reaches the operator within 5 seconds, and the cashier sees what 
   const operator = await openOperator(browser)
   await login(page, 'cashier')
 
+  // On an iPad the cart is always beside the products.
+  const products = (await tile(page, product).boundingBox())!
+  expect((await cart(page).boundingBox())!.x).toBeGreaterThan(products.x + products.width)
   await tile(page, product).click()
   await tile(page, product).click()
   await tile(page, product).click()
@@ -132,4 +135,86 @@ test('a price changed with the cart open never changes the amount on the screen 
   await expect(cart(page).getByRole('status')).toContainText('4,50 €')
   const [order] = (await sent).postDataJSON().operations
   expect(order.data.lines).toEqual([expect.objectContaining({ name: product, price_cents: 450, quantity: 1 })])
+})
+
+test('on an iPhone the cart is below the products, one tap away', async ({ page, browser }) => {
+  const product = unique('Gelato')
+  const customer = unique('Telefono')
+  await (await openAdmin(browser)).addProduct(product, 250)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await login(page, 'cashier')
+  await tile(page, product).click()
+  const products = (await tile(page, product).boundingBox())!
+  expect((await cart(page).boundingBox())!.y).toBeGreaterThan(products.y + products.height)
+
+  await page.getByRole('button', { name: /^Carrello \(1\)/ }).click()
+  await expect(confirmButton(page)).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.getByLabel('Nome del cliente').fill(customer)
+  await confirmButton(page).click()
+  await expect(cart(page).getByRole('status')).toContainText(customer)
+})
+
+test('when the device is slow to save, the cashier knows what to do and cannot create a second order', async ({ page, browser }) => {
+  const product = unique('Toast')
+  const customer = unique('Lento')
+  await (await openAdmin(browser)).addProduct(product, 350)
+  const operator = await openOperator(browser)
+  await login(page, 'cashier')
+  await tile(page, product).click()
+  await page.getByLabel('Nome del cliente').fill(customer)
+
+  // Another transaction keeps the orders busy until it is told to stop.
+  await page.evaluate(
+    () =>
+      new Promise<void>((started) => {
+        const opening = indexedDB.open('comanda')
+        opening.onsuccess = () => {
+          const orders = opening.result.transaction('orders', 'readwrite').objectStore('orders')
+          const keepBusy = () => {
+            if (document.title !== 'libero') orders.count().onsuccess = keepBusy
+            else opening.result.close()
+          }
+          keepBusy()
+          started()
+        }
+      }),
+  )
+  await confirmButton(page).click()
+  const warning = page.getByRole('alert')
+  await expect(warning).toContainText('Sto ancora salvando', { timeout: 6000 })
+  await expect(confirmButton(page)).toBeDisabled()
+  await expect(page.getByLabel('Nome del cliente')).toBeDisabled()
+  // The warning does not push the button out of the cart.
+  const bottom = async (item: Locator) => (await item.boundingBox())!.y + (await item.boundingBox())!.height
+  expect(await bottom(confirmButton(page))).toBeLessThan(await bottom(page.locator('[data-slot=card]')))
+  await tile(page, product).click()
+  await expect(cart(page)).toContainText('Totale3,50 €')
+
+  await page.evaluate(() => (document.title = 'libero'))
+  await expect(cart(page).getByRole('status')).toContainText(customer)
+  await expect(warning).toBeHidden()
+  await expect(cards(operator, customer)).toHaveCount(1)
+})
+
+test('orders arrived with the screen closed are new, until the operator has seen them', async ({ page, browser }) => {
+  const product = unique('Focaccina')
+  const customer = unique('Assente')
+  await (await openAdmin(browser)).addProduct(product, 300)
+  const operator = await openOperator(browser)
+  await login(page, 'cashier')
+  await order(page, product, customer)
+  const card = cards(operator, customer)
+  await expect(card).toContainText('Nuovo')
+
+  await operator.reload()
+  await expect(card).toContainText('Nuovo')
+  await operator.getByRole('button', { name: 'Mostra' }).click()
+  // Moved there once they are saved as seen.
+  await expect(operator.locator('li:focus')).toBeVisible()
+  await expect(card).toContainText('Nuovo')
+
+  await operator.reload()
+  await expect(card).toBeVisible()
+  await expect(card).not.toContainText('Nuovo')
 })
