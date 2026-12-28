@@ -1,3 +1,4 @@
+import { watch } from 'vue'
 import { createRouter, type Router, type RouterHistory } from 'vue-router'
 import type { Role, Session } from './session'
 import AdminView from './views/AdminView.vue'
@@ -27,12 +28,20 @@ export function createAppRouter(session: Session, history: RouterHistory): Route
     ],
   })
 
-  router.beforeEach(async (to) => {
-    await session.ready()
+  router.beforeEach((to) => {
     const user = session.user.value
     if (!user) return to.path === LOGIN || LOGIN
     return to.meta.role === user.role || HOME[user.role]
   })
+
+  // Login, logout or an expired session: run the guard again on the current page.
+  watch(
+    () => session.user.value?.role,
+    async () => {
+      await router.isReady()
+      await router.replace({ path: router.currentRoute.value.path, force: true })
+    },
+  )
 
   return router
 }

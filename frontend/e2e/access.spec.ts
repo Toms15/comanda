@@ -1,11 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
-
-async function login(page: Page, username: string, password = process.env.E2E_PASSWORD!) {
-  await page.goto('/')
-  await page.getByLabel('Nome utente').fill(username)
-  await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Accedi' }).click()
-}
+import { expect, test } from '@playwright/test'
+import { login } from './login'
 
 const areas = [
   { role: 'cashier', path: '/cassa', title: 'Cassa' },
@@ -48,4 +42,31 @@ test('the API never answers with the app shell', async ({ request }) => {
     expect(response.status()).toBe(404)
     expect(response.headers()['content-type']).toContain('application/json')
   }
+})
+
+test('an old problem disappears as soon as the user tries again', async ({ page }) => {
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  const problem = page.getByRole('alert')
+
+  await login(page, 'cashier', 'errata')
+  await expect(problem).toBeVisible()
+
+  await page.route('**/api/login', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.getByLabel('Password').fill(process.env.E2E_PASSWORD!)
+  await page.getByRole('button', { name: 'Accedi' }).click()
+  await expect(problem).toBeHidden()
+  answer()
+  await expect(page.getByRole('heading', { name: 'Cassa' })).toBeVisible()
+
+  await page.route('**/api/logout', (route) => route.abort())
+  await page.getByRole('button', { name: 'Esci' }).click()
+  await expect(problem).toBeVisible()
+
+  await page.route('**/api/logout', () => {})
+  await page.getByRole('button', { name: 'Esci' }).click()
+  await expect(problem).toBeHidden()
 })

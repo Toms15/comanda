@@ -23,3 +23,10 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+# Always revalidate the files that announce a new version of the app
+<IfModule mod_headers.c>
+    <FilesMatch "^(index\.html|manifest\.json|sw\.js)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>

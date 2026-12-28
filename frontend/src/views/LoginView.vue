@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { CircleAlert } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -10,7 +9,6 @@ import { Input } from '@/components/ui/input'
 import { useSession } from '../injection'
 
 const session = useSession()
-const router = useRouter()
 const username = ref('')
 const password = ref('')
 const problem = ref<string | null>(null)
@@ -19,14 +17,14 @@ const busy = ref(false)
 async function submit() {
   if (busy.value) return
   busy.value = true
+  problem.value = null
   problem.value = await session.login(username.value, password.value)
   busy.value = false
-  if (!problem.value) await router.push('/')
 }
 </script>
 
 <template>
-  <main class="flex min-h-dvh items-center justify-center p-6 md:p-10">
+  <main class="flex grow items-center justify-center p-6 md:p-10">
     <Card class="w-full max-w-md">
       <CardHeader>
         <CardTitle as="h1">Accedi a Comanda</CardTitle>

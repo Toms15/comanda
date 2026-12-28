@@ -7,6 +7,7 @@ import { createAppRouter } from './router'
 import { createSession } from './session'
 import './style.css'
 
-const session = createSession(createApi())
+const session = createSession(createApi(), localStorage)
+void session.check()
 
 createApp(App).provide(sessionKey, session).use(createAppRouter(session, createWebHistory())).mount('#app')

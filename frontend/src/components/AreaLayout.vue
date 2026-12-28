@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { CircleAlert } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -9,15 +8,14 @@ import { useSession } from '../injection'
 defineProps<{ title: string }>()
 
 const session = useSession()
-const router = useRouter()
 const problem = ref<string | null>(null)
 const busy = ref(false)
 
 async function logout() {
   busy.value = true
+  problem.value = null
   problem.value = await session.logout()
   busy.value = false
-  if (!problem.value) await router.push('/')
 }
 </script>
 
@@ -33,7 +31,7 @@ async function logout() {
       <AlertDescription>{{ problem }}</AlertDescription>
     </Alert>
   </div>
-  <main class="p-6">
+  <main class="grow p-6">
     <slot />
   </main>
 </template>

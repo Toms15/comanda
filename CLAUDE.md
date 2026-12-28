@@ -32,12 +32,17 @@ npm run build
 | Test API (Pest, database `comanda_test`) | `backend/` | `composer test` |
 | Formattazione PHP | `backend/` | `vendor/bin/pint` |
 
+Per provare l'app su iPhone con un tunnel HTTPS temporaneo: `docs/prova-iphone.md`.
+
+Il service worker è attivo anche su https://comanda.test: dopo una build la pagina mostra ancora la versione vecchia finché non si tocca «Aggiorna ora».
+
 ## Architettura
 
 - `backend/`: Laravel 13 con Sanctum in modalità SPA (cookie di sessione). Le route di ogni ruolo stanno nel suo gruppo in `routes/api.php`, protetto dal middleware `role`.
 - `frontend/`: Vue 3, TypeScript strict, Vite, Tailwind CSS v4. La build finisce in `backend/public`, quindi frontend e API hanno sempre la stessa origine: non c'è un dev server Vite separato.
-- `backend/routes/web.php` manda alla SPA ogni path tranne `api`, `sanctum` e `assets`, che rispondono 404.
-- `frontend/src/session.ts` contiene utente, login e logout; `router.ts` porta ogni ruolo alla propria area; `api.ts` è l'unico punto che parla con il server e recupera da solo un token CSRF scaduto.
+- `backend/routes/web.php` manda alla SPA ogni path tranne `api`, `sanctum`, `assets`, `icons` e i nomi di file mancanti, che rispondono 404. Il service worker ha le stesse esclusioni in `vite.config.ts`: vanno cambiate insieme.
+- PWA: `vite.config.ts` definisce manifest e precache (tutto ciò che la build produce); `src/update.ts` registra il service worker e propone le nuove versioni, senza mai applicarle da solo; `src/install.ts` decide quando guidare all'aggiunta alla schermata Home. Le icone stanno in `frontend/public/icons/`. Un nuovo file nella root della build va aggiunto a `npm run clean`, a `backend/.gitignore` e al precache.
+- `frontend/src/session.ts` contiene utente, login e logout. L'ultimo utente è ricordato in `localStorage` e l'app si apre senza attendere il server: solo un 401 chiude la sessione, mai un errore di rete o del server. `router.ts` porta ogni ruolo alla propria area; `api.ts` è l'unico punto che parla con il server e recupera da solo un token CSRF scaduto.
 - `frontend/src/components/ui/`: componenti shadcn-vue, copiati nel repo e modificabili. Tema e colori stanno in `src/style.css`, la configurazione della CLI in `components.json`.
 - I test stanno sui tre punti di prova della spec: API HTTP, logica client con trasporto finto, app completa.
 

@@ -16,7 +16,10 @@
 /node_modules
 # Frontend build output
 /public/assets
+/public/icons
 /public/index.html
+/public/manifest.json
+/public/sw.js
 /public/storage
 /storage/*.key
 /storage/pail

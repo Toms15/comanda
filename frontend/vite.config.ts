@@ -1,17 +1,57 @@
 import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import vue from '@vitejs/plugin-vue'
+import { VitePWA } from 'vite-plugin-pwa'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
-  plugins: [vue(), tailwindcss()],
+  plugins: [
+    vue(),
+    tailwindcss(),
+    VitePWA({
+      // A new version waits until the user asks for it: src/update.ts registers the worker and proposes it.
+      registerType: 'prompt',
+      injectRegister: false,
+      // Many servers, Herd included, do not know the .webmanifest type.
+      manifestFilename: 'manifest.json',
+      manifest: {
+        id: '/',
+        name: 'Comanda',
+        short_name: 'Comanda',
+        description: 'Cassa e preparazione degli ordini di uno stand',
+        lang: 'it',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        orientation: 'landscape',
+        background_color: '#ffffff',
+        theme_color: '#ffffff',
+        icons: [
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      includeManifestIcons: false,
+      workbox: {
+        // Only our output: the folder also holds Laravel's files. The plugin adds the manifest.
+        globPatterns: ['index.html', 'assets/**/*', 'icons/**/*'],
+        inlineWorkboxRuntime: true,
+        // Without it the page of the very first visit is not controlled, and an update would not wait for it.
+        clientsClaim: true,
+        navigateFallback: '/index.html',
+        // As in backend/routes/web.php: the API, Sanctum, Laravel's health check and files are never the app shell.
+        navigateFallbackDenylist: [/^\/(?:api|sanctum|up)(?:[/?]|$)/, /^[^?]*\.[^/?]+(?:\?|$)/],
+      },
+    }),
+  ],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
   build: {
     // Laravel serves the build from the root, on the same origin as the API.
     outDir: '../backend/public',
-    // The folder also holds Laravel's index.php: `npm run clean` removes old assets.
+    // The folder also holds Laravel's index.php: `npm run clean` removes the old files.
     emptyOutDir: false,
     // Oldest supported iPadOS.
     target: 'safari16.4',

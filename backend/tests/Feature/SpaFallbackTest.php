@@ -30,6 +30,10 @@ test('API, Sanctum and asset paths never fall back to the SPA', function (string
     $this->get($path)->assertNotFound();
 })->with(['/api', '/api/sconosciuta', '/sanctum', '/sanctum/sconosciuta', '/assets/vecchio.js']);
 
+test('a missing file is reported instead of returning the SPA', function (string $path) {
+    $this->get($path)->assertNotFound();
+})->with(['/sw.js', '/manifest.json', '/icons/icon-192.png', '/icons', '/apple-touch-icon.png']);
+
 test('the CSRF endpoint answers from Sanctum', function () {
     $this->get('/sanctum/csrf-cookie')->assertNoContent()->assertCookie('XSRF-TOKEN');
 });
