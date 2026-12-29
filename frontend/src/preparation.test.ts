@@ -3,7 +3,7 @@ import mergeCases from '../../shared/merge-cases.json'
 import type { LocalStore } from './local-store'
 import type { Order } from './merge'
 import type { Operation, OrderStatus } from './operations'
-import { toPrepare, waitingText } from './preparation'
+import { toPrepare, waitingTime } from './preparation'
 import { category, createDatabase, createDevice, createServer, news, openApp } from './sync-fakes'
 
 const [evening, first] = mergeCases[0]!.operations as Operation[]
@@ -145,18 +145,24 @@ const minutesAgo = (minutes: number) => now - minutes * 60_000
 
 describe('the waiting time', () => {
   test.each<[string, number, number | null, string]>([
-    ['just arrived', minutesAgo(0.5), minutesAgo(0.4), 'meno di 1 min'],
+    ['just arrived', minutesAgo(0.5), minutesAgo(0.4), '< 1 min'],
     ['some minutes', minutesAgo(12.9), minutesAgo(12.8), '12 min'],
     ['confirmed offline, and received later', minutesAgo(25), minutesAgo(2), '25 min'],
-    ['more than an hour', minutesAgo(65), minutesAgo(65), '1 h 05 min'],
+    ['confirmed offline, and received more than an hour later', minutesAgo(172), minutesAgo(2), '2 h 52'],
+    ['more than an hour', minutesAgo(65), minutesAgo(65), '1 h 05'],
     ['the clock of the cashier is ahead', now + 2 * HOUR, minutesAgo(5), '5 min'],
     ['the clock of the cashier is far behind', 0, minutesAgo(5), '5 min'],
-    ['the clock of this device has gone back', now + 3 * HOUR, now + 3 * HOUR, 'meno di 1 min'],
-    ['not confirmed as received yet', now + HOUR, null, 'meno di 1 min'],
-    ['left open since the evening before', now - 24 * HOUR, now - 24 * HOUR, 'oltre 10 ore'],
+    ['the clock of this device has gone back', now + 3 * HOUR, now + 3 * HOUR, '< 1 min'],
+    ['not confirmed as received yet', now + HOUR, null, '< 1 min'],
+    ['left open since the evening before', now - 24 * HOUR, now - 24 * HOUR, '> 10 h'],
   ])('%s', (_case, confirmedAt, receivedAt, expected) => {
-    expect(waitingText({ confirmedAt, receivedAt }, now)).toBe(expected)
+    expect(waitingTime({ confirmedAt, receivedAt }, now).text).toBe(expected)
   })
+})
+
+test('the waiting time reads well aloud', () => {
+  const spoken = (minutes: number) => waitingTime({ confirmedAt: minutesAgo(minutes), receivedAt: null }, now).spoken
+  expect([0, 1, 12, 61, 125, 900].map(spoken)).toEqual(['meno di 1 minuto', '1 minuto', '12 minuti', '1 ora e 1 minuto', '2 ore e 5 minuti', 'oltre 10 ore'])
 })
 
 test('what is still to prepare is what is new or being prepared, by product and with its latest name', () => {

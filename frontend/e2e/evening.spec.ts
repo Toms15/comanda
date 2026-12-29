@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { login } from './login'
+import { readyOffline } from './offline'
 
 test('the cashier opens the evening offline, and it is still open after reloading', async ({ page, context }) => {
   await login(page, 'cashier')
   await expect(page.getByRole('heading', { name: 'Apri la serata' })).toBeVisible()
   await expect(page.getByRole('paragraph').filter({ hasText: 'Online' })).toBeVisible()
-  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
+  await readyOffline(page)
   await context.setOffline(true)
 
   await page.getByRole('button', { name: 'Apri serata' }).click()

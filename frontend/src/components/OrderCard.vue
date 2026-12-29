@@ -5,12 +5,12 @@ import { Button } from '@/components/ui/button'
 import { Card, CardTitle } from '@/components/ui/card'
 import type { Order } from '../merge'
 import type { OrderStatus } from '../operations'
-import { nextStatus, previousStatus } from '../preparation'
+import { nextStatus, previousStatus, type Time } from '../preparation'
 import { STATUS_TEXT } from '../status-text'
 import OrderNote from './OrderNote.vue'
 
-/** `time` is how long the customer has been waiting or, once delivered, when that was. */
-const props = defineProps<{ order: Order; time: string }>()
+/** `time` is how long the customer has been waiting or, once delivered, when that was. `blocked`: a tap would not count now. */
+const props = defineProps<{ order: Order; time: Time; blocked: boolean }>()
 const emit = defineEmits<{ move: [event: MouseEvent, to: OrderStatus] }>()
 
 const next = computed(() => nextStatus(props.order.status))
@@ -23,8 +23,8 @@ const previous = computed(() => previousStatus(props.order.status))
       <CardTitle as="h4" class="text-4xl leading-none tabular-nums"><span class="sr-only">Ordine </span>{{ order.number }}</CardTitle>
       <p class="flex items-center gap-1 text-lg leading-tight font-semibold whitespace-nowrap tabular-nums">
         <component :is="next ? Hourglass : CircleCheck" aria-hidden="true" class="size-5 shrink-0" />
-        <span class="sr-only">{{ next ? 'In attesa da' : 'Consegnato:' }}</span>
-        {{ time }}
+        <span class="sr-only">{{ next ? 'In attesa da' : 'Consegnato:' }} {{ time.spoken }}</span>
+        <span aria-hidden="true">{{ time.text }}</span>
       </p>
     </div>
     <p class="text-2xl leading-tight font-semibold wrap-anywhere">{{ order.customer }}</p>
@@ -43,6 +43,7 @@ const previous = computed(() => previousStatus(props.order.status))
         variant="outline"
         :class="['min-h-14 touch-manipulation', next ? 'px-3' : 'grow']"
         :aria-label="`Riporta il n. ${order.number} in «${STATUS_TEXT[previous].list}»`"
+        :aria-disabled="blocked || undefined"
         @click="emit('move', $event, previous)"
       >
         <Undo2 aria-hidden="true" class="size-6" />
@@ -53,6 +54,7 @@ const previous = computed(() => previousStatus(props.order.status))
         type="button"
         size="lg"
         class="min-w-0 grow touch-manipulation px-2"
+        :aria-disabled="blocked || undefined"
         @click="emit('move', $event, next)"
       >
         <span>{{ STATUS_TEXT[order.status].action }}<span class="sr-only"> il n. {{ order.number }}</span></span>

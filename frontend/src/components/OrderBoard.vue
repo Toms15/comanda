@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { Undo2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
@@ -8,16 +8,19 @@ import { useLive } from '../live'
 import type { Order } from '../merge'
 import { useMinute } from '../minute'
 import type { OrderStatus } from '../operations'
-import { toPrepare, waitingText } from '../preparation'
+import { toPrepare, waitingTime, type Time } from '../preparation'
 import { STATUS_TEXT } from '../status-text'
-import { createSteady, hasMoved } from '../steady'
+import { createSteady, OWN_MOVE_MS, slidUnder, SURPRISE_MS, type Place } from '../steady'
 import { formatSyncTime } from '../sync-text'
+import { useUnseen } from '../unseen'
 import OrderColumn from './OrderColumn.vue'
 import StorageProblem from './StorageProblem.vue'
 import ToPrepare from './ToPrepare.vue'
+import UnseenCount from './UnseenCount.vue'
 
 /** Delivered orders on the screen at first, and added each time: there can be hundreds. */
 const DELIVERED = 30
+const SLOW_MS = 4000
 const OPEN = ['new', 'preparing', 'ready'] as const
 
 const store = useLocalStore()
@@ -38,18 +41,56 @@ const byStatus = computed(() => {
   return lists
 })
 const totals = computed(() => toPrepare(orders.value ?? []))
-const waiting = (order: Order) => waitingText(order, now.value)
-const deliveredAt = (order: Order) => formatSyncTime(order.statusAt!, now.value)
+const waiting = (order: Order) => waitingTime(order, now.value)
+const deliveredAt = (order: Order): Time => {
+  const text = formatSyncTime(order.statusAt!, now.value)
+  return { text, spoken: text }
+}
+const cardOf = (id: string) => document.getElementById(`order-${id}`)
+const unseen = useUnseen(orders, cardOf, () => view.value)
 
+const board = useTemplateRef<HTMLElement>('board')
 const steady = createSteady()
+/** They look blocked for as long as they are. */
+const blocked = shallowRef<ReadonlySet<string>>(new Set())
+let release: ReturnType<typeof setTimeout> | undefined
+function showBlocked() {
+  clearTimeout(release)
+  const { ids, next } = steady.blocked()
+  blocked.value = ids
+  if (ids.size > 0) release = setTimeout(showBlocked, Math.ceil(next))
+}
+onScopeDispose(() => clearTimeout(release))
+
+/** Where the orders on the screen are. */
+const places = () => {
+  const cards = [...(board.value?.querySelectorAll<HTMLElement>('li[id^="order-"]') ?? [])].filter((card) => card.offsetParent)
+  return new Map<string, Place>(cards.map((card) => [card.id.slice('order-'.length), card.getBoundingClientRect()]))
+}
+let before = new Map<string, Place>()
+/** The order this operator is moving, and the status it leaves. */
+let mine: { id: string; from: OrderStatus } | null = null
 // What moves under the finger may also come from another device, or from a cashier who was offline.
-watch([byStatus, view], ([lists, shown], [before, shownBefore]) => {
-  const ids = (list: Order[]) => list.map(({ id }) => id)
-  const statuses = Object.keys(lists) as OrderStatus[]
-  if (shown !== shownBefore || statuses.some((status) => hasMoved(ids(before[status]), ids(lists[status])))) steady.moved()
-})
+watch(byStatus, () => (before = places()))
+watch(
+  byStatus,
+  () => {
+    const own = mine !== null && !byStatus.value[mine.from].some(({ id }) => id === mine!.id)
+    if (own) mine = null
+    steady.slid(slidUnder(before, places()), own ? OWN_MOVE_MS : SURPRISE_MS)
+    showBlocked()
+  },
+  { flush: 'post' },
+)
+function touched(event: PointerEvent) {
+  steady.touched((event.target as Element).closest('li[id^="order-"]')?.id.slice('order-'.length), event.timeStamp)
+  showBlocked()
+}
 
 const problem = ref(false)
+type Moving = { id: string; number: number }
+/** Those the device is taking too long to save. Until it answers, nobody knows whether they are saved. */
+const slow = shallowRef<Moving[]>([])
 /** Read aloud, and shown in place of the last move once that has been undone. */
 const undone = ref('')
 const announcement = ref('')
@@ -69,8 +110,11 @@ watch(
   { flush: 'post' },
 )
 
-async function save(change: () => Promise<void>) {
+const unusable = computed(() => new Set([...blocked.value, ...slow.value.map(({ id }) => id)]))
+
+async function save(order: Moving, change: () => Promise<void>) {
   problem.value = false
+  const timer = setTimeout(() => (slow.value = [...slow.value, order]), SLOW_MS)
   try {
     await change()
     sync.now()
@@ -79,14 +123,20 @@ async function save(change: () => Promise<void>) {
     console.error('Order not moved', error)
     problem.value = true
     toFocus = null
+    mine = null
     return false
+  } finally {
+    clearTimeout(timer)
+    slow.value = slow.value.filter((other) => other !== order)
   }
 }
 
 async function move(event: MouseEvent, order: Order, to: OrderStatus) {
-  if (!steady.ready()) return
-  if (event.detail === 0) toFocus = { id: order.id, from: order.status }
-  if (await save(() => store.moveOrder(order.id, order.status, to))) {
+  const byTouch = event.detail !== 0
+  if (!steady.ready(order.id, byTouch)) return
+  mine = { id: order.id, from: order.status }
+  if (!byTouch) toFocus = { id: order.id, from: order.status }
+  if (await save({ id: order.id, number: order.number }, () => store.moveOrder(order.id, order.status, to))) {
     undone.value = ''
     announcement.value = `Ordine ${order.number}: ${STATUS_TEXT[to].name}`
   }
@@ -95,7 +145,8 @@ async function move(event: MouseEvent, order: Order, to: OrderStatus) {
 async function undo() {
   const last = lastMove.value
   if (!last) return
-  if (await save(() => store.undoMove(last.id))) {
+  mine = { id: last.orderId, from: last.to }
+  if (await save({ id: last.orderId, number: last.number }, () => store.undoMove(last.id))) {
     undone.value = `Annullato: il n. ${last.number} è di nuovo in «${STATUS_TEXT[last.from].list}».`
     announcement.value = undone.value
   }
@@ -119,9 +170,10 @@ async function show(next: typeof view.value) {
   </Empty>
   <section
     v-else
+    ref="board"
     aria-labelledby="orders-title"
     class="mb-4 flex flex-col gap-3 lg:mb-0 lg:grid lg:min-h-0 lg:grow lg:grid-cols-[auto_1fr] lg:grid-rows-[auto_minmax(0,1fr)]"
-    @pointerdown.capture="steady.touched"
+    @pointerdown.capture="touched"
   >
     <h2 id="orders-title" class="sr-only">Ordini</h2>
 
@@ -133,7 +185,7 @@ async function show(next: typeof view.value) {
         :aria-pressed="view !== 'delivered'"
         @click="show('new')"
       >
-        In corso
+        In corso <UnseenCount v-if="view === 'delivered'" :count="unseen.size" />
       </Button>
       <Button
         v-for="status in OPEN"
@@ -144,7 +196,9 @@ async function show(next: typeof view.value) {
         :aria-pressed="view === status"
         @click="show(status)"
       >
-        <span class="text-xl leading-none tabular-nums">{{ byStatus[status].length }}</span>
+        <span class="flex items-center gap-1.5 text-xl leading-none tabular-nums">
+          {{ byStatus[status].length }} <UnseenCount v-if="status === 'new'" :count="unseen.size" />
+        </span>
         {{ status === 'preparing' ? 'In prepar.' : STATUS_TEXT[status].list }}
       </Button>
       <Button
@@ -168,8 +222,12 @@ async function show(next: typeof view.value) {
     </div>
 
     <!-- Always as tall, whatever it says. On a small screen at the bottom, always at hand. -->
-    <div class="sticky bottom-0 z-10 order-last -mx-6 flex items-center gap-x-4 border-t bg-background px-6 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:order-none lg:m-0 lg:h-14 lg:justify-end lg:border-0 lg:p-0">
-      <p v-if="problem" role="alert" class="line-clamp-3 min-w-0 grow text-base leading-5 font-semibold text-destructive lg:text-right">
+    <div class="sticky bottom-0 z-10 order-last -mx-6 flex items-end gap-x-4 border-t bg-background px-6 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:order-none lg:m-0 lg:h-14 lg:items-center lg:justify-end lg:border-0 lg:p-0">
+      <!-- Taller than the rest on a phone: it grows upwards, over the orders, and moves none of them. -->
+      <p v-if="slow.length > 0" role="alert" class="min-h-15 min-w-0 grow text-base leading-5 font-semibold lg:min-h-0 lg:text-right">
+        Sto ancora salvando il n. {{ slow[0]!.number }}: aspetta. Se non cambia nulla, chiudi l'app e riaprila, senza mai eliminarla.
+      </p>
+      <p v-else-if="problem" role="alert" class="min-h-15 min-w-0 grow text-base leading-5 font-semibold text-destructive lg:min-h-0 lg:text-right">
         Non salvato: riprova. Se succede ancora, chiudi l'app e riaprila, senza mai eliminarla.
       </p>
       <p v-else class="h-15 min-w-0 grow text-base leading-5 lg:h-auto lg:text-right">
@@ -181,7 +239,7 @@ async function show(next: typeof view.value) {
         </template>
         <template v-else>{{ undone }}</template>
       </p>
-      <Button type="button" variant="outline" class="min-h-14 w-30 shrink-0 touch-manipulation border-2 whitespace-normal sm:w-auto" :disabled="!lastMove" @click="undo">
+      <Button type="button" variant="outline" class="min-h-14 w-30 shrink-0 touch-manipulation border-2 whitespace-normal sm:w-auto" :disabled="!lastMove || slow.length > 0" @click="undo">
         <Undo2 aria-hidden="true" class="size-6 max-sm:hidden" />
         <span class="max-sm:text-base max-sm:leading-tight">Annulla ultima azione</span>
       </Button>
@@ -194,6 +252,7 @@ async function show(next: typeof view.value) {
       :orders="byStatus.delivered.slice(0, shownDelivered)"
       :count="byStatus.delivered.length"
       :time-of="deliveredAt"
+      :blocked="unusable"
       wide
       class="lg:col-span-2"
       @move="move"
@@ -211,6 +270,8 @@ async function show(next: typeof view.value) {
         :orders="byStatus[status]"
         :count="byStatus[status].length"
         :time-of="waiting"
+        :blocked="unusable"
+        :unseen="unseen.size"
         :class="view !== status && 'max-lg:hidden'"
         @move="move"
       />

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
 import { unique } from './cashier'
 import { login } from './login'
+import { readyOffline } from './offline'
 
 test.afterEach(closeOtherDevices)
 
@@ -11,7 +12,7 @@ test('in the engine of the iPads, an order made offline survives a reload and is
   await login(page, 'cashier')
   const tile = page.getByRole('button', { name: product }).and(page.locator('ul button.text-left'))
   await expect(tile).toBeVisible()
-  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
+  await readyOffline(page)
 
   await context.setOffline(true)
   await tile.click()

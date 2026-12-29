@@ -18,6 +18,7 @@ import {
   unique,
 } from './cashier'
 import { login } from './login'
+import { freeDatabase, keepDatabaseBusy, readyOffline } from './offline'
 
 test.afterEach(closeOtherDevices)
 
@@ -80,7 +81,7 @@ test('five orders made offline survive a reload and all arrive once', async ({ p
   const operator = await openOperator(browser)
   await login(page, 'cashier')
   await expect(tile(page, product)).toBeVisible()
-  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
+  await readyOffline(page)
 
   await context.setOffline(true)
   for (let index = 1; index <= 5; index++) await order(page, product, `${customer} ${index}`)
@@ -355,22 +356,7 @@ test('when the device is slow to save, the cashier knows what to do and cannot c
   await tile(page, product).click()
   await nameField(page).fill(customer)
 
-  // Another transaction keeps the orders busy until it is told to stop.
-  await page.evaluate(
-    () =>
-      new Promise<void>((started) => {
-        const opening = indexedDB.open('comanda')
-        opening.onsuccess = () => {
-          const orders = opening.result.transaction('orders', 'readwrite').objectStore('orders')
-          const keepBusy = () => {
-            if (document.title !== 'libero') orders.count().onsuccess = keepBusy
-            else opening.result.close()
-          }
-          keepBusy()
-          started()
-        }
-      }),
-  )
+  await keepDatabaseBusy(page)
   await confirmButton(page).click()
   const warning = page.getByRole('alert')
   await expect(warning).toContainText('Sto ancora salvando', { timeout: 6000 })
@@ -383,7 +369,7 @@ test('when the device is slow to save, the cashier knows what to do and cannot c
   await tile(page, product).click()
   await expectTotal(page, '3,50', 1)
 
-  await page.evaluate(() => (document.title = 'libero'))
+  await freeDatabase(page)
   await expect(confirmation(page)).toContainText(customer)
   expect(await confirmedNumber(page)).toBe(number)
   await expect(warning).toBeHidden()

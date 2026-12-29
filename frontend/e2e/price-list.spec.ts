@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { login } from './login'
+import { readyOffline } from './offline'
 
 const dialog = (page: Page) => page.getByRole('dialog')
 const save = (page: Page) => dialog(page).getByRole('button', { name: 'Salva' }).click()
@@ -137,7 +138,7 @@ test('a move that fails with no network is undone and explained, even far down t
 })
 
 test('with no network the area opens, says so and tries again', async ({ page, context }) => {
-  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
+  await readyOffline(page)
   await context.setOffline(true)
   await page.reload()
   await expect(page.getByRole('alert')).toContainText('controlla la connessione e riprova')

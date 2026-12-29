@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
 import { login } from './login'
+import { readyOffline } from './offline'
 
 test.afterEach(closeOtherDevices)
 
@@ -27,7 +28,7 @@ test('the price list is still there after reloading offline', async ({ page, con
   await (await openAdmin(browser)).addProduct('Piadina', 600)
   await login(page, 'cashier')
   await expect(priceOf(page, 'Piadina')).toHaveText('6,00 €')
-  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
+  await readyOffline(page)
 
   await context.setOffline(true)
   await page.reload()

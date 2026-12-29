@@ -23,19 +23,25 @@ export function toPrepare(orders: Order[]): ToPrepare[] {
 }
 
 const MINUTE = 60_000
-/** An order can take a while to arrive, if the cashier is offline. Beyond this, it is rather a wrong clock. */
-const LONGEST_JOURNEY = 60 * MINUTE
+/** An order can take hours to arrive, if the cashier is offline. Beyond this, it is rather a wrong clock. */
+const LONGEST_JOURNEY = 180 * MINUTE
+
+/** `text` is short, so an order keeps its height as time goes by. `spoken` is for screen readers. */
+export type Time = { text: string; spoken: string }
 
 /**
  * How long the customer has been waiting. The time of the cashier's device counts only if it fits with when this order
  * was received: with a clock that is wrong, it is better to count from then.
  */
-export function waitingText({ confirmedAt, receivedAt }: Pick<Order, 'confirmedAt' | 'receivedAt'>, now: number): string {
+export function waitingTime({ confirmedAt, receivedAt }: Pick<Order, 'confirmedAt' | 'receivedAt'>, now: number): Time {
   const journey = receivedAt === null ? 0 : receivedAt - confirmedAt
   const since = receivedAt !== null && (journey < 0 || journey > LONGEST_JOURNEY) ? receivedAt : confirmedAt
-  const minutes = Math.floor((now - since) / MINUTE)
-  if (minutes < 1) return 'meno di 1 min'
-  if (minutes < 60) return `${minutes} min`
-  if (minutes < 600) return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`
-  return 'oltre 10 ore'
+  const total = Math.floor((now - since) / MINUTE)
+  if (total < 1) return { text: '< 1 min', spoken: 'meno di 1 minuto' }
+  if (total >= 600) return { text: '> 10 h', spoken: 'oltre 10 ore' }
+  const [hours, minutes] = [Math.floor(total / 60), total % 60]
+  const spokenMinutes = minutes === 1 ? '1 minuto' : `${minutes} minuti`
+  if (hours === 0) return { text: `${minutes} min`, spoken: spokenMinutes }
+  const spokenHours = hours === 1 ? '1 ora' : `${hours} ore`
+  return { text: `${hours} h ${String(minutes).padStart(2, '0')}`, spoken: minutes === 0 ? spokenHours : `${spokenHours} e ${spokenMinutes}` }
 }

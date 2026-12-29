@@ -1,0 +1,32 @@
+import type { Page } from '@playwright/test'
+
+/**
+ * The first visit has stored the app on the device, and the service worker answers for it. It waits for the events
+ * themselves: the server of these tests answers one request at a time, and with many devices the download can take long.
+ */
+export const readyOffline = (page: Page) =>
+  page.evaluate(async () => {
+    const { serviceWorker } = navigator
+    const controlled = new Promise((resolve) => serviceWorker.addEventListener('controllerchange', resolve, { once: true }))
+    await serviceWorker.ready
+    if (!serviceWorker.controller) await controlled
+  })
+
+/** Another transaction keeps the orders busy, so nothing can be saved, until the title of the page is «libero». */
+export const keepDatabaseBusy = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((started) => {
+        const opening = indexedDB.open('comanda')
+        opening.onsuccess = () => {
+          const orders = opening.result.transaction('orders', 'readwrite').objectStore('orders')
+          const keepBusy = () => {
+            if (document.title !== 'libero') orders.count().onsuccess = keepBusy
+            else opening.result.close()
+          }
+          keepBusy()
+          started()
+        }
+      }),
+  )
+export const freeDatabase = (page: Page) => page.evaluate(() => void (document.title = 'libero'))

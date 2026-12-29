@@ -2,10 +2,8 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { login } from './login'
+import { readyOffline } from './offline'
 
-/** The first visit has stored the app on the device and the service worker answers for it. */
-const readyOffline = (page: Page) =>
-  expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
 
 test('after the first login the app reopens offline with the same user', async ({ page, context }) => {
   await login(page, 'cashier')
