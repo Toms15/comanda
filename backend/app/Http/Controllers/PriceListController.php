@@ -39,13 +39,15 @@ class PriceListController extends Controller
     {
         $categories = Category::with('products')->orderBy('position')->orderBy('id')->get();
         $stock = Stock::quantities();
+        $sold = Stock::sold();
 
         return response()->json(['categories' => $categories->map(fn (Category $category) => [
             ...$category->only('id', 'name', 'active'),
             'products' => $category->products->map(fn (Product $product) => [
                 ...$product->only('id', 'name', 'price_cents', 'active', 'initial_quantity', 'low_stock_threshold'),
-                // Also when it is unlimited: it tells how many have been sold.
                 'stock' => $stock[$product->id] ?? 0,
+                // Also when it is unlimited: the admin needs it to choose a quantity.
+                'sold' => $sold[$product->id] ?? 0,
             ]),
         ])]);
     }

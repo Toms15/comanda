@@ -26,7 +26,7 @@ const received = computed(() => state.value && state.value.syncedAt !== null)
           <button
             type="button"
             :class="[
-              'flex h-full min-h-28 w-full touch-manipulation flex-col justify-between gap-2 rounded-xl border-2 bg-card p-3 text-left shadow-sm outline-none select-none',
+              'flex h-full min-h-28 w-full touch-manipulation flex-col justify-between gap-2 rounded-xl border-2 bg-card px-2.5 py-3 text-left shadow-sm outline-none select-none',
               'focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 active:bg-muted',
               countOf(lines, product.id) > 0 ? 'border-primary' : 'border-input',
             ]"

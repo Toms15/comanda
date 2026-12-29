@@ -25,7 +25,7 @@ async function logout() {
   <div :class="fill && 'lg:flex lg:items-center lg:gap-4 lg:border-b lg:bg-muted lg:px-6 lg:py-2'">
     <header :class="['flex flex-wrap items-center gap-4 border-b px-6 py-3', fill && 'lg:contents']">
       <h1 class="text-2xl font-bold">{{ title }}</h1>
-      <span class="ml-auto lg:order-3">{{ session.user.value?.username }}</span>
+      <span class="ml-auto min-w-0 truncate lg:order-3">{{ session.user.value?.username }}</span>
       <Button v-if="fill" as-child variant="outline" class="hidden px-3 lg:order-3 lg:inline-flex">
         <RouterLink to="/prova-qr"><span>Prova<span class="sr-only"> lettura</span> QR</span></RouterLink>
       </Button>

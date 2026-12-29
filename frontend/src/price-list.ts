@@ -12,6 +12,8 @@ export type Product = {
   lowStockThreshold: number
   /** The sum of the movements, on the server, when the list was loaded. */
   stock: number
+  /** In all the evenings, also while it was unlimited. */
+  sold: number
 }
 export type Category = { id: number; name: string; active: boolean; products: Product[] }
 
@@ -55,6 +57,8 @@ export type PriceList = {
   categories: Readonly<Ref<readonly Category[] | null>>
   /** True after a change with no answer, until the list is loaded again: what is on screen may be old. */
   uncertain: Readonly<Ref<boolean>>
+  /** When the list was last received. The stock on screen is that of then. */
+  receivedAt: Readonly<Ref<number | null>>
   load: () => Promise<Problem>
   saveCategory: (form: CategoryForm, original: CategoryOriginal | null, attempt?: Attempt) => Promise<Refusal | null>
   saveProduct: (form: ProductForm, original: ProductOriginal | null, attempt?: Attempt) => Promise<Refusal | null>
@@ -70,6 +74,7 @@ const SESSION_OVER = 'La sessione è scaduta.'
 export function createPriceList(api: Api, checkSession: () => Promise<void>): PriceList {
   const categories = shallowRef<Category[] | null>(null)
   const uncertain = shallowRef(false)
+  const receivedAt = shallowRef<number | null>(null)
   /** The last list received, to go back to when a move fails. */
   let saved: Category[] | null = null
   /** Orders already on screen and not yet sent: only the latest of each list matters. */
@@ -90,6 +95,7 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
     if (received) {
       saved = received
       uncertain.value = false
+      receivedAt.value = Date.now()
       if (orders.size === 0) categories.value = received
     }
     if (result?.status === 401 || result?.status === 403) void checkSession()
@@ -171,6 +177,7 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
   return {
     categories: readonly(categories) as PriceList['categories'],
     uncertain: readonly(uncertain),
+    receivedAt: readonly(receivedAt),
 
     load: () =>
       inTurn(async () => {
@@ -258,14 +265,24 @@ function parseQuantity(text: string, { missing, example, tooHigh }: typeof INITI
 }
 
 /**
- * What the stock becomes with the initial quantity being typed. Null when there is nothing to tell: nothing sold yet, or a
- * quantity that is not valid.
+ * What the stock becomes with the initial quantity being typed, and what to type if those are instead the pieces left: during
+ * an evening that is what one counts. Null when there is nothing to tell: nothing sold yet, or a quantity that is not valid.
  */
-export function stockAfter(initial: string, product: Product | null): { sold: number; stock: number } | null {
+export function explainStock(initial: string, product: Product | null): string | null {
   const typed = parseQuantity(initial, INITIAL_WORDING)
-  if (!product || 'problem' in typed) return null
-  const sold = (product.initialQuantity ?? 0) - product.stock
-  return sold === 0 ? null : { sold, stock: typed.quantity - sold }
+  if (!product || product.sold === 0 || 'problem' in typed) return null
+  const { quantity } = typed
+  const left = product.stock + quantity - (product.initialQuantity ?? 0)
+  const outcome = `Già ${product.sold === 1 ? 'venduto 1' : `venduti ${product.sold}`}, in tutte le serate: ${countLeft(left)}.`
+  if (quantity === product.initialQuantity || quantity === left) return outcome
+  const counted = quantity === 1 ? 'il pezzo rimasto è 1' : quantity === 0 ? 'non è rimasto nulla' : `i pezzi rimasti sono ${quantity}`
+  return `${outcome} Se invece ${counted}, scrivi ${2 * quantity - left}.`
+}
+
+function countLeft(left: number): string {
+  if (left === 0) return 'non ne resta nessuno'
+  if (left < 0) return left === -1 ? 'ne manca 1' : `ne mancano ${-left}`
+  return left === 1 ? 'ne resta 1' : `ne restano ${left}`
 }
 
 function explainLoad(result: ApiResult | null): string {
@@ -315,13 +332,14 @@ function readPriceList(data: unknown): Category[] | null {
     return categories.map((category) => ({
       ...readItem(category),
       products: (category.products as Record<string, unknown>[]).map((product) => {
-        const { price_cents: priceCents, initial_quantity: initialQuantity, low_stock_threshold: lowStockThreshold, stock } = product
+        const { price_cents: priceCents, initial_quantity: initialQuantity, low_stock_threshold: lowStockThreshold, stock, sold } = product
         return {
           ...readItem(product),
           priceCents: readInteger(priceCents),
           initialQuantity: initialQuantity === null ? null : readInteger(initialQuantity),
           lowStockThreshold: readInteger(lowStockThreshold),
           stock: readInteger(stock),
+          sold: readInteger(sold),
         }
       }),
     }))

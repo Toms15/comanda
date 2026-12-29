@@ -31,6 +31,8 @@ test.beforeEach(async ({ page }) => {
 test('the admin prepares the price list from scratch', async ({ page }) => {
   await expect(page.getByText('Il listino è vuoto')).toBeVisible()
 
+  await expect(page.getByText(/Ultimo aggiornamento: \d\d:\d\d/)).toBeVisible()
+
   await addCategory(page, 'Bibite')
   await addCategory(page, 'Panini')
   await addProduct(page, 'Panini', 'Salamella', '5,50')

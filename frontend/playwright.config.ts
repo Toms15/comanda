@@ -51,6 +51,8 @@ export default defineConfig({
       DB_URL: '',
       DB_DATABASE: 'comanda_e2e',
       SESSION_SECURE_COOKIE: 'false',
+      // As in the API tests: at full cost each login keeps this server, which answers one request at a time, busy for 0.2 s.
+      BCRYPT_ROUNDS: '4',
     },
   },
 })

@@ -1,11 +1,11 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { createApi, type ApiResult } from './api'
-import { createPriceList, stockAfter } from './price-list'
+import { createPriceList, explainStock } from './price-list'
 
 type Request = { method: string; path: string; body: unknown }
 type Reply = Partial<ApiResult> | 'offline'
 
-const unlimited = { initial_quantity: null as number | null, low_stock_threshold: 0, stock: 0 }
+const unlimited = { initial_quantity: null as number | null, low_stock_threshold: 0, stock: 0, sold: 0 }
 const product = (id: number, name: string, price_cents = 100, stock = unlimited) => ({ id, name, price_cents, active: true, ...stock })
 const category = (id: number, name: string, products: unknown[] = []) => ({ id, name, active: true, products })
 const list = (...categories: unknown[]): Reply => ({ status: 200, data: { categories } })
@@ -37,11 +37,23 @@ async function openPriceList(...replies: (Reply | Promise<Reply>)[]) {
   }
 }
 
-const water = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: null, lowStockThreshold: 0, stock: 0 }
+const water = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: null, lowStockThreshold: 0, stock: 0, sold: 0 }
 const noStock = { limited: false, initial: '', threshold: '' }
 const waterForm = { categoryId: 1, name: 'Acqua', price: '1,00', active: true, ...noStock }
 
 describe('opening', () => {
+  test('tells when the list was last received, also after a failure', async () => {
+    vi.useFakeTimers({ now: 1000 })
+    const priceList = await openPriceList(drinks, 'offline', { status: 500 }, drinks)
+    vi.setSystemTime(2000)
+    await priceList.load()
+    await priceList.load()
+    expect(priceList.receivedAt.value).toBe(1000)
+    await priceList.load()
+    expect(priceList.receivedAt.value).toBe(2000)
+    vi.useRealTimers()
+  })
+
   test('shows categories and products in the order of the server', async () => {
     const priceList = await openPriceList(drinks)
 
@@ -140,7 +152,7 @@ describe('saving', () => {
 })
 
 describe('the quantity of a product', () => {
-  const counted = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: 30, lowStockThreshold: 5, stock: 20 }
+  const counted = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: 30, lowStockThreshold: 5, stock: 20, sold: 10 }
   const countedForm = { ...waterForm, limited: true, initial: '30', threshold: '5' }
   const bodyOf = async (form: typeof waterForm, original: Parameters<ReturnType<typeof createPriceList>['saveProduct']>[1]) => {
     const priceList = await openPriceList(drinks, drinks)
@@ -179,7 +191,7 @@ describe('the quantity of a product', () => {
   })
 
   test('after a lost answer the same product is recognised with its quantity, and never created again', async () => {
-    const stock = { initial_quantity: 30, low_stock_threshold: 5, stock: 28 }
+    const stock = { initial_quantity: 30, low_stock_threshold: 5, stock: 28, sold: 2 }
     const created = list(category(1, 'Bibite', [product(4, 'Tè', 250, stock)]))
     const form = { ...countedForm, name: 'Tè', price: '2,50' }
     for (const [again, outcome] of [[form, undefined], [{ ...form, initial: '40' }, expect.stringContaining('è già nel listino')]] as const) {
@@ -199,12 +211,29 @@ describe('the quantity of a product', () => {
     expect(priceList.requests.at(-1)?.body).toEqual({ initial_quantity: null })
   })
 
-  test('the admin sees what the stock becomes, with what has already been sold', () => {
-    expect(stockAfter('40', counted)).toEqual({ sold: 10, stock: 30 })
-    expect(stockAfter('5', { ...counted, initialQuantity: null, stock: -10 })).toEqual({ sold: 10, stock: -5 })
-    expect(stockAfter('30', { ...counted, stock: 30 })).toBeNull()
-    expect(stockAfter('x', counted)).toBeNull()
-    expect(stockAfter('30', null)).toBeNull()
+  test('the admin reads what the stock becomes, and what to type if those are the pieces left', () => {
+    expect(explainStock('40', counted)).toBe(
+      'Già venduti 10, in tutte le serate: ne restano 30. Se invece i pezzi rimasti sono 40, scrivi 50.',
+    )
+    // As it is, there is nothing to correct.
+    expect(explainStock('30', counted)).toBe('Già venduti 10, in tutte le serate: ne restano 20.')
+    const unlimited = { ...counted, initialQuantity: null, stock: -10 }
+    expect(explainStock('5', unlimited)).toBe(
+      'Già venduti 10, in tutte le serate: ne mancano 5. Se invece i pezzi rimasti sono 5, scrivi 15.',
+    )
+    expect(explainStock('10', unlimited)).toContain('non ne resta nessuno. Se invece i pezzi rimasti sono 10, scrivi 20.')
+    expect(explainStock('1', { ...unlimited, stock: -1, sold: 1 })).toBe(
+      'Già venduto 1, in tutte le serate: non ne resta nessuno. Se invece il pezzo rimasto è 1, scrivi 2.',
+    )
+    expect(explainStock('30', { ...counted, stock: 30, sold: 0 })).toBeNull()
+    expect(explainStock('x', counted)).toBeNull()
+    expect(explainStock('30', null)).toBeNull()
+  })
+
+  test('what has been sold comes from the sales: a load of 15 pieces does not change it', () => {
+    expect(explainStock('40', { ...counted, stock: 35 })).toBe(
+      'Già venduti 10, in tutte le serate: ne restano 45. Se invece i pezzi rimasti sono 40, scrivi 35.',
+    )
   })
 })
 

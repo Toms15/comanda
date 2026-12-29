@@ -62,6 +62,18 @@ final class Stock
             ->pluck('quantity', 'product_id')->map(fn ($quantity) => (int) $quantity)->all();
     }
 
+    /**
+     * How many have been sold, from the sales alone: loads and corrections do not count.
+     *
+     * @return array<int, int> By product id. Those never sold are missing.
+     */
+    public static function sold(): array
+    {
+        return DB::table('stock_movements')->where('type', 'sale')
+            ->groupBy('product_id')->selectRaw('product_id, -sum(quantity) as quantity')
+            ->pluck('quantity', 'product_id')->map(fn ($quantity) => (int) $quantity)->all();
+    }
+
     /** A version 5 UUID, with the id of the order as its namespace. Any id the operations allow will do. */
     private static function movementId(string $orderId, string $name): string
     {

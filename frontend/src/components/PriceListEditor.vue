@@ -10,12 +10,13 @@ import { useApi, useSession } from '../injection'
 import { formatPrice } from '../money'
 import { createPriceList, type Category, type Product } from '../price-list'
 import { openDraft, type Draft } from '../price-list-draft'
+import { formatSyncTime } from '../sync-text'
 import { availability } from '../stock'
 import MoveButtons from './MoveButtons.vue'
 import PriceListDialog from './PriceListDialog.vue'
 
 const priceList = createPriceList(useApi(), useSession().check)
-const { categories, uncertain } = priceList
+const { categories, uncertain, receivedAt } = priceList
 const problem = ref<string | null>(null)
 const loading = ref(false)
 /** Read aloud by screen readers. */
@@ -37,6 +38,8 @@ async function load() {
 const RELOAD_EVERY = 3000
 /** Otherwise only now and then, because the stock goes down while the cashier sells. */
 const REFRESH_EVERY = 15_000
+/** To show the day of a list that has been there since yesterday. */
+const now = ref(Date.now())
 let reload: ReturnType<typeof setTimeout> | undefined
 let left = false
 
@@ -48,8 +51,9 @@ async function keepFresh() {
   if (!left) reload = uncertain.value ? setTimeout(keepFresh, RELOAD_EVERY) : setTimeout(refresh, REFRESH_EVERY)
 }
 
-/** A failure says nothing: what is on the screen was true, and the next change will tell. */
+/** A failure says nothing: the time beside the title tells how old the list is. */
 async function refresh() {
+  now.value = Date.now()
   if (!document.hidden && !openDraft.value && !uncertain.value && categories.value) await priceList.load()
   await keepFresh()
 }
@@ -131,7 +135,12 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
 <template>
   <section class="mx-auto mb-10 flex w-full max-w-4xl flex-col gap-6" aria-labelledby="price-list-title">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <h2 id="price-list-title" ref="heading" tabindex="-1" class="text-2xl font-bold outline-none">Listino</h2>
+      <div>
+        <h2 id="price-list-title" ref="heading" tabindex="-1" class="text-2xl font-bold outline-none">Listino</h2>
+        <p v-if="receivedAt !== null" class="compact:text-sm">
+          Ultimo aggiornamento: <strong class="tabular-nums">{{ formatSyncTime(receivedAt, now) }}</strong>
+        </p>
+      </div>
       <Button v-if="categories?.length" type="button" :aria-disabled="uncertain" @click="editCategory($event, null)">
         <Plus aria-hidden="true" />
         Aggiungi categoria

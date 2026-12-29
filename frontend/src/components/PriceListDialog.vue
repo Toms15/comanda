@@ -8,7 +8,7 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLab
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
-import { stockAfter, type Category, type PriceList, type Refusal } from '../price-list'
+import { explainStock, type Category, type PriceList, type Refusal } from '../price-list'
 import type { Draft } from '../price-list-draft'
 
 const props = defineProps<{ draft: Draft; categories: readonly Category[]; priceList: PriceList }>()
@@ -30,7 +30,7 @@ const outcome = computed(() => {
   if (draft.kind !== 'product' || !draft.original) return null
   const id = draft.original.id
   const product = props.categories.flatMap(({ products }) => products).find((other) => other.id === id)
-  return stockAfter(draft.form.initial, product ?? draft.original)
+  return explainStock(draft.form.initial, product ?? draft.original)
 })
 
 /** Not while saving: a failure would go unseen, and the admin could not tell what was saved. */
@@ -129,8 +129,10 @@ async function submit() {
                     :aria-describedby="refusal?.fields.initial ? 'item-initial-error' : 'item-initial-help'"
                   />
                   <FieldError v-if="refusal?.fields.initial" id="item-initial-error">{{ refusal.fields.initial }}</FieldError>
-                  <FieldDescription v-else id="item-initial-help">I pezzi che c'erano prima di iniziare a vendere.</FieldDescription>
+                  <FieldDescription v-else id="item-initial-help">Tutti i pezzi, compresi quelli già venduti.</FieldDescription>
                 </Field>
+                <!-- On a phone right below what it is about: further down it would be out of sight. -->
+                <p class="font-semibold empty:hidden compact:text-sm sm:order-last sm:col-span-2" role="status">{{ outcome }}</p>
                 <Field>
                   <FieldLabel for="item-threshold">Soglia di avviso</FieldLabel>
                   <Input
@@ -145,9 +147,6 @@ async function submit() {
                   <FieldError v-if="refusal?.fields.threshold" id="item-threshold-error">{{ refusal.fields.threshold }}</FieldError>
                   <FieldDescription v-else id="item-threshold-help">La cassa è avvisata quando ne restano meno di così.</FieldDescription>
                 </Field>
-                <p class="font-semibold empty:hidden compact:text-sm sm:col-span-2" role="status">
-                  <template v-if="outcome">Già venduti {{ outcome.sold }}: la giacenza diventa {{ outcome.stock }}.</template>
-                </p>
               </div>
             </template>
             <Field orientation="horizontal" class="min-h-12 compact:min-h-9">

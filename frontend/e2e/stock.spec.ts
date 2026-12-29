@@ -13,6 +13,7 @@ async function openStand(page: Page, browser: Browser, initial_quantity: number,
   const product = unique('Panino')
   const change = await (await openAdmin(browser)).addProduct(product, 550, { initial_quantity, low_stock_threshold })
   await login(page, 'cashier')
+  await expect(page.getByRole('region', { name: 'Sincronizzazione' }).getByRole('paragraph').first()).toHaveText('Online')
   await expect(tile(page, product)).toBeVisible()
   return { product, change }
 }
@@ -113,6 +114,49 @@ test('a finger that keeps tapping never sells what is not there', async ({ page,
   await expectTotal(page, '16,50', 3)
 })
 
+test('a second product that runs out is asked about too, and the tap meant for the first does not sell it', async ({ page, browser }) => {
+  const admin = await openAdmin(browser)
+  const [first, second] = [unique('Tortellini'), unique('Tortelloni')]
+  const sellOut = [await admin.addProduct(first, 800, { initial_quantity: 1 }), await admin.addProduct(second, 900, { initial_quantity: 1 })]
+  await login(page, 'cashier')
+  for (const product of [first, second]) await tile(page, product).click()
+  await nameField(page).fill('Mario')
+
+  await sellOut[0]!({ initial_quantity: 0 })
+  await expect(cart(page).getByText('ne manca 1')).toHaveCount(1, { timeout: 5000 })
+  await confirmButton(page).click()
+  await expect(question(page)).toContainText(first)
+  await sellOut[1]!({ initial_quantity: 0 })
+  await expect(page.locator('[data-product]').getByText('ne manca 1')).toHaveCount(2, { timeout: 5000 })
+
+  await force(page).dblclick()
+  await expect(question(page)).toContainText(second)
+  await expect(confirmation(page)).toHaveCount(0)
+
+  // Read, it is sold.
+  await force(page).click()
+  await expect(confirmation(page)).toContainText('17,00 €')
+})
+
+for (const [device, viewport] of Object.entries({ iPad: { width: 1080, height: 810 }, iPhone: { width: 390, height: 844 } })) {
+  test(`on ${device} the products are as tall whatever the stock is`, async ({ page, browser }) => {
+    await page.setViewportSize(viewport)
+    const { product, change } = await openStand(page, browser, 5)
+    const item = tile(page, product)
+    const height = async () => (await item.boundingBox())!.height
+    const usual = await height()
+    for (const [quantity, threshold] of [[0, 0], [12, 0], [123, 0], [1234, 0], [99999, 0], [5, 6], [12, 13], [123, 124], [1234, 1235], [99998, 99999]] as const) {
+      await change({ initial_quantity: quantity, low_stock_threshold: threshold })
+      // As when the app comes back to the foreground: it syncs at once.
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      await expect(item).toContainText(quantity === 0 ? 'Esaurito' : threshold ? `Quasi finito, ${quantity}` : `€${quantity}`, { timeout: 5000 })
+      expect(await height(), `${quantity} pieces, threshold ${threshold}`).toBe(usual)
+      const [label, box] = [await item.locator('[data-stock] > *').boundingBox(), await item.locator('[data-stock]').boundingBox()]
+      expect(label!.width, `${quantity} pieces, threshold ${threshold}`).toBeLessThanOrEqual(box!.width)
+    }
+  })
+}
+
 test('two cashiers sell the last one: the second is asked before confirming, or offline both succeed', async ({ page, context, browser }) => {
   const { product } = await openStand(page, browser, 1)
   const other = await openCashier(browser)
@@ -176,7 +220,7 @@ test('the admin gives a product a quantity, and sees what has been sold', async 
   await expect(dialog.getByLabel('Soglia di avviso')).toHaveAccessibleDescription(/oppure 0/)
   await dialog.getByLabel('Quantità iniziale').fill('6')
   await dialog.getByLabel('Soglia di avviso').fill('5')
-  await expect(dialog).toContainText('Già venduti 2: la giacenza diventa 4.')
+  await expect(dialog).toContainText('Già venduti 2, in tutte le serate: ne restano 4. Se invece i pezzi rimasti sono 6, scrivi 8.')
 
   // The answer is lost: sent again, it counts once.
   await page.route('**/api/admin/products/*', async (route) => (await route.fetch(), route.abort()), { times: 1 })

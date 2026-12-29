@@ -11,7 +11,7 @@ const evening = useLive(useLocalStore().evening)
 
 <template>
   <AreaLayout title="Cassa" fill>
-    <template #status><SyncStatusBar class="lg:order-2 lg:grow lg:border-0 lg:p-0" /></template>
+    <template #status><SyncStatusBar class="lg:order-2 lg:shrink-0 lg:border-0 lg:p-0" /></template>
     <OrderEntry v-if="evening" :evening="evening" />
     <OpenEvening v-else-if="evening === null" />
   </AreaLayout>

@@ -55,6 +55,62 @@ test('the status bar tells the truth when the server disappears and comes back',
   await expect(state(page)).toHaveText('Online', { timeout: 20_000 })
 })
 
+for (const [device, viewport] of Object.entries({ iPad: { width: 1080, height: 810 }, iPhone: { width: 390, height: 844 } })) {
+  test(`on ${device} no state of the sync moves the products`, async ({ page, browser }) => {
+    test.slow()
+    await page.setViewportSize(viewport)
+    const product = `Crostino ${device}`
+    await (await openAdmin(browser)).addProduct(product, 200)
+    await login(page, 'cashier')
+    await expect(state(page)).toHaveText('Online')
+    const item = page.getByRole('button', { name: product })
+    // From the top of the page, wherever it is scrolled.
+    const place = () => item.evaluate((element) => element.getBoundingClientRect().top + scrollY)
+    const usual = await place()
+
+    let answer: (route: Route) => unknown = () => {}
+    await page.route(syncRequests, (route) => answer(route))
+    const states: [string, (route: Route) => unknown, RegExp | null][] = [
+      ['Offline', (route) => route.abort(), /controlla la connessione/],
+      ['Non sincronizzato', (route) => route.fulfill({ status: 500 }), /Il server ha un problema/],
+      ['Non sincronizzato', (route) => route.fulfill({ body: '<h1>Accedi al Wi-Fi</h1>' }), /non capisce i dati/],
+      ['Accesso scaduto', (route) => route.fulfill({ status: 401 }), /accedi di nuovo/],
+    ]
+    for (const [label, reply, advice] of states) {
+      answer = reply
+      // Starts over, which also shows the first state.
+      await page.reload()
+      await expect(state(page)).toHaveText(label)
+      expect(await place(), label).toBe(usual)
+      await bar(page).getByRole('button', { name: 'Cosa fare?' }).click()
+      await expect(page.getByRole('dialog', { name: label })).toContainText(advice!)
+      await page.keyboard.press('Escape')
+    }
+    // An order refused by the server is said in every state, and stays on the device.
+    answer = async (route) => {
+      const { cursor, operations = [] } = route.request().postDataJSON() as { cursor: number; operations?: { id: string }[] }
+      const refused = operations.map(({ id }) => ({ id, reason: 'invalid' }))
+      await route.fulfill({ json: { accepted: [], refused, entries: [], cursor, more: false } })
+    }
+    await page.reload()
+    await expect(state(page)).toHaveText('Online')
+    await item.click()
+    await page.getByLabel('Nome del cliente').fill('Mario')
+    await page.getByRole('button', { name: 'Conferma ordine' }).click()
+    await page.getByRole('button', { name: 'Nuovo ordine' }).click()
+    await bar(page).getByRole('button', { name: 'Operazioni rifiutate: 1' }).click()
+    await expect(page.getByRole('dialog', { name: 'Operazioni rifiutate' })).toContainText("non eliminare l'app")
+    await page.keyboard.press('Escape')
+    expect(await place(), 'refused').toBe(usual)
+    // Never answered.
+    answer = () => {}
+    await page.reload()
+    await expect(state(page)).toHaveText('Connessione in corso…')
+    await expect(item).toBeVisible()
+    expect(await place(), 'waiting').toBe(usual)
+  })
+}
+
 test('an expired session keeps the price list and asks to sign in only when the user wants', async ({ page, context, browser }) => {
   await (await openAdmin(browser)).addProduct('Focaccia', 400)
   await login(page, 'cashier')
@@ -64,6 +120,8 @@ test('an expired session keeps the price list and asks to sign in only when the 
   await expect(state(page)).toHaveText('Accesso scaduto')
   await expect(priceOf(page, 'Focaccia')).toHaveText('4,00 €')
 
+  await bar(page).getByRole('button', { name: 'Cosa fare?' }).click()
+  await expect(page.getByRole('dialog', { name: 'Accesso scaduto' })).toContainText('I dati salvati restano qui')
   await page.getByRole('button', { name: 'Accedi di nuovo' }).click()
   await page.getByLabel('Nome utente').fill('cashier')
   await page.getByLabel('Password').fill(process.env.E2E_PASSWORD!)

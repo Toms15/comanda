@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { CircleCheck, CloudOff, RefreshCw, TriangleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { worksOffline } from '../foreground'
 import { useLocalStore, useSession, useSync } from '../injection'
 import { useLive } from '../live'
@@ -20,9 +21,17 @@ const syncedAt = computed(() => {
   return state.value.syncedAt === null ? 'mai' : formatSyncTime(state.value.syncedAt, Date.now())
 })
 const look = computed(() => {
+  if (sync.status.value === 'online' && refused.value) return { icon: TriangleAlert, class: 'border-foreground bg-note' }
   if (sync.status.value === 'online') return { icon: CircleCheck, class: 'border-success bg-success text-white' }
   if (sync.status.value === 'waiting') return { icon: RefreshCw, class: 'border-input bg-background' }
   return { icon: sync.status.value === 'offline' ? CloudOff : TriangleAlert, class: 'border-destructive bg-destructive text-white' }
+})
+
+/** There is something to explain. */
+const help = computed(() => text.value.advice !== null || !!refused.value)
+const helping = ref(false)
+watch(help, (needed) => {
+  if (!needed) helping.value = false
 })
 
 // Read aloud only when the outcome changes: not at every sync, nor for the short wait that comes before each outcome.
@@ -42,24 +51,47 @@ async function signIn() {
 </script>
 
 <template>
+  <!-- As tall in every state: what is below must not move under a finger. What to do is one tap away. -->
   <section aria-label="Sincronizzazione" class="border-b bg-muted px-6 py-3">
-    <div class="flex flex-wrap items-center gap-x-8 gap-y-2">
-      <p :class="['flex items-center gap-2 rounded-full border-2 px-4 py-1 text-2xl font-bold', look.class]">
+    <div class="flex flex-col gap-x-6 gap-y-2 whitespace-nowrap md:flex-row md:items-center">
+      <div :class="['relative flex h-12 items-center gap-2 self-start rounded-full border-2 px-4', look.class]">
         <component :is="look.icon" aria-hidden="true" class="size-7 shrink-0" />
-        {{ text.label }}
-      </p>
-      <p>Ultima sincronizzazione: <strong class="tabular-nums">{{ syncedAt }}</strong></p>
-      <p>Operazioni in coda: <strong class="tabular-nums">{{ queued ?? '…' }}</strong></p>
+        <div>
+          <p :class="['font-bold', help ? 'text-xl leading-5.5' : 'text-2xl']">{{ text.label }}</p>
+          <!-- The whole pill is the button. -->
+          <button
+            v-if="help"
+            type="button"
+            class="block touch-manipulation text-base leading-4.5 font-medium underline underline-offset-2 outline-none after:absolute after:-inset-0.5 after:rounded-full focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-offset-2"
+            @click="helping = true"
+          >
+            {{ refused ? `Operazioni rifiutate: ${refused}` : 'Cosa fare?' }}
+          </button>
+        </div>
+      </div>
+      <div class="leading-6">
+        <p>Ultima sincronizzazione: <strong class="tabular-nums">{{ syncedAt }}</strong></p>
+        <p>Operazioni in coda: <strong class="tabular-nums">{{ queued ?? '…' }}</strong></p>
+      </div>
     </div>
-    <div v-if="text.advice" class="mt-2 flex flex-wrap items-center gap-x-6 gap-y-2">
-      <p class="flex-1 basis-60 font-medium">{{ text.advice }}</p>
-      <Button v-if="sync.status.value === 'signed-out'" type="button" :disabled="checking" @click="signIn">
-        Accedi di nuovo
-      </Button>
-    </div>
-    <p v-if="refused" class="mt-2 font-bold text-destructive">
-      Operazioni rifiutate dal server: {{ refused }}. Restano salvate qui: non eliminare l'app e avvisa chi la gestisce.
-    </p>
     <p role="status" class="sr-only">{{ announcement }}</p>
+
+    <Dialog v-model:open="helping">
+      <DialogContent :aria-describedby="undefined">
+        <DialogHeader>
+          <DialogTitle class="pr-12">{{ text.advice ? text.label : 'Operazioni rifiutate' }}</DialogTitle>
+        </DialogHeader>
+        <p v-if="text.advice">{{ text.advice }}</p>
+        <p v-if="refused" class="font-bold text-destructive">
+          Operazioni rifiutate dal server: {{ refused }}. Restano salvate qui: non eliminare l'app e avvisa chi la gestisce.
+        </p>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="helping = false">Chiudi</Button>
+          <Button v-if="sync.status.value === 'signed-out'" type="button" :disabled="checking" @click="signIn">
+            Accedi di nuovo
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>
 </template>

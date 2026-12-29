@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { Shortage } from '../stock'
 
-/** It comes up under a finger that may still be tapping on the products: its buttons wait until it is over. */
+/** Its buttons wait whenever there is something new to read: a finger may still be tapping on what was there before. */
 const SETTLE_MS = 500
 
 const props = defineProps<{ open: boolean; shortages: Shortage[] }>()
@@ -13,8 +13,9 @@ const emit = defineEmits<{ force: []; close: [] }>()
 const settling = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(
-  () => props.open,
-  (open) => {
+  // Also when it asks about something else without closing.
+  () => [props.open, props.shortages] as const,
+  ([open]) => {
     clearTimeout(timer)
     settling.value = open
     if (open) timer = setTimeout(() => (settling.value = false), SETTLE_MS)

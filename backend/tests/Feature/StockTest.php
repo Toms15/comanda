@@ -89,6 +89,16 @@ test('the initial quantity is a movement, and each change adds the difference', 
     expect(shownStock())->toBe([$id => 20]);
 });
 
+test('what has been sold comes from the sales alone, whatever else moves the stock', function () {
+    $id = Product::factory()->create()->id;
+    send([sale([$id => 10])])->assertOk();
+    changeStock($id, ['initial_quantity' => 30]);
+    // A kind of movement that does not exist yet.
+    DB::table('stock_movements')->insert(['id' => (string) Str::uuid(), 'product_id' => $id, 'type' => 'initial', 'quantity' => 15]);
+
+    expect(changeStock($id, ['low_stock_threshold' => 5]))->toMatchArray(['stock' => 35, 'sold' => 10]);
+});
+
 test('a new product can have a quantity from the start, counted once even if it is sent again', function () {
     $category = Product::factory()->create()->category_id;
     $product = ['category_id' => $category, 'name' => 'Salamella', 'price_cents' => 550, 'initial_quantity' => 30, 'low_stock_threshold' => 5];
@@ -96,7 +106,7 @@ test('a new product can have a quantity from the start, counted once even if it 
 
     $this->postJson('/api/admin/products', $product)->assertOk()->assertJsonPath('categories.0.products.1', [
         'id' => Product::max('id'), 'name' => 'Salamella', 'price_cents' => 550, 'active' => true,
-        'initial_quantity' => 30, 'low_stock_threshold' => 5, 'stock' => 30,
+        'initial_quantity' => 30, 'low_stock_threshold' => 5, 'stock' => 30, 'sold' => 0,
     ]);
     $this->postJson('/api/admin/products', $product)->assertUnprocessable();
 
