@@ -215,3 +215,28 @@ test('a frozen tab that keeps the turn does not stop the others for good', async
   await alive.clock.runFor(31_000)
   await expect(state(alive)).toHaveText('Online')
 })
+
+test('when the local data cannot be opened, the page says what to do and not to delete the app', async ({ page, browser }) => {
+  for (const [role, device] of [['cashier', page], ['operator', await (await browser.newContext()).newPage()]] as const) {
+    await device.addInitScript(() => {
+      IDBFactory.prototype.open = () => {
+        throw new DOMException('Broken', 'UnknownError')
+      }
+    })
+    await login(device, role)
+    await expect(device.getByRole('main').getByRole('alert')).toContainText("Chiudi l'app e riaprila, senza mai eliminarla")
+  }
+})
+
+test('on the narrowest phone the time of the last sync is whole, even with its day', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await login(page, 'cashier')
+  await expect(state(page)).toHaveText('Online')
+  await page.route(syncRequests, (route) => route.abort())
+  await page.clock.setFixedTime(Date.now() + 86_400_000)
+  await page.reload()
+
+  const time = bar(page).getByText(/^\d\d\/\d\d, \d\d:\d\d$/)
+  await expect(time).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})

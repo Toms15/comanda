@@ -36,7 +36,7 @@ async function load() {
 
 /** While the list may be old it is loaded again until the server answers. An open form does so when it is saved again. */
 const RELOAD_EVERY = 3000
-/** Otherwise only now and then, because the stock goes down while the cashier sells. */
+/** Otherwise only now and then, because the stock goes down while the cashier sells. An open form keeps what is typed in it. */
 const REFRESH_EVERY = 15_000
 /** To show the day of a list that has been there since yesterday. */
 const now = ref(Date.now())
@@ -45,7 +45,7 @@ let left = false
 
 async function keepFresh() {
   clearTimeout(reload)
-  if (left || document.hidden || openDraft.value) return
+  if (left || document.hidden || (openDraft.value && uncertain.value)) return
   if (uncertain.value) await priceList.load()
   clearTimeout(reload)
   if (!left) reload = uncertain.value ? setTimeout(keepFresh, RELOAD_EVERY) : setTimeout(refresh, REFRESH_EVERY)
@@ -54,7 +54,7 @@ async function keepFresh() {
 /** A failure says nothing: the time beside the title tells how old the list is. */
 async function refresh() {
   now.value = Date.now()
-  if (!document.hidden && !openDraft.value && !uncertain.value && categories.value) await priceList.load()
+  if (!document.hidden && !uncertain.value && categories.value) await priceList.load()
   await keepFresh()
 }
 

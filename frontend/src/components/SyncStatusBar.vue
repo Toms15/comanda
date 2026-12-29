@@ -70,7 +70,10 @@ async function signIn() {
         </div>
       </div>
       <div class="leading-6">
-        <p>Ultima sincronizzazione: <strong class="tabular-nums">{{ syncedAt }}</strong></p>
+        <p>
+          <!-- On the narrowest phones there is no room for the whole word and for the date. -->
+          Ultima sinc<span class="max-[23rem]:sr-only">ronizzazione</span>: <strong class="tabular-nums">{{ syncedAt }}</strong>
+        </p>
         <p>Operazioni in coda: <strong class="tabular-nums">{{ queued ?? '…' }}</strong></p>
       </div>
     </div>

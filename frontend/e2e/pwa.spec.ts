@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { login } from './login'
 
 /** The first visit has stored the app on the device and the service worker answers for it. */
@@ -177,9 +177,20 @@ updateTest('news this version does not understand lead to the update, even if it
   )
   await page.goto(app.url)
   await readyOffline(page)
+  const field = page.getByLabel('Numero del primo foglietto')
+  const usual = await field.boundingBox()
   app.publish('nuova')
   await returnToForeground(page)
-  await proposal(page).getByRole('button', { name: 'Più tardi' }).click()
+  await expect(updateNow(page)).toBeVisible()
+  // Nothing moves under the finger of who is working.
+  expect(await field.boundingBox()).toEqual(usual)
+  // On a phone too it stays in the row of the title.
+  await page.setViewportSize({ width: 390, height: 844 })
+  const middle = async (item: Locator) => item.evaluate((element) => (({ top, bottom }) => (top + bottom) / 2)(element.getBoundingClientRect()))
+  expect(await middle(updateNow(page))).toBeCloseTo(await middle(page.getByRole('heading', { name: 'Cassa' })), 0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await updateNow(page).click()
+  await page.getByRole('dialog', { name: 'Nuova versione' }).getByRole('button', { name: 'Più tardi' }).click()
   await expect(proposal(page)).toBeHidden()
 
   entries = [{ type: 'novità', data: {} }]
@@ -195,6 +206,7 @@ updateTest('news this version does not understand lead to the update, even if it
 
   await expect(page).toHaveTitle('Comanda')
   await updateNow(page).click()
+  await page.getByRole('dialog', { name: 'Nuova versione' }).getByRole('button', { name: 'Aggiorna ora' }).click()
   await expect(page).toHaveTitle('Comanda nuova')
 })
 

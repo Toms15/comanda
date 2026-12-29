@@ -1,22 +1,14 @@
 <script setup lang="ts">
-import { watch } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { useSync } from '../injection'
-import { watchForUpdates } from '../update'
+import { useUpdate } from '../injection'
 
-const { available, applying, problem, apply, look, postpone } = watchForUpdates()
-
-// The server may be sending news that only a newer version understands. Once, not at every attempt.
-const sync = useSync()
-watch(sync.status, (status) => {
-  if (status === 'invalid') look()
-})
+const { available, applying, problem, apply, postpone } = useUpdate()
 </script>
 
 <template>
-  <!-- In the page flow, so it never covers a button. -->
+  <!-- In the page flow, so it never covers a button. Where people work it would push it down: there, see UpdateButton. -->
   <div v-if="available" class="px-6 py-3">
     <Alert role="status">
       <RefreshCw aria-hidden="true" />

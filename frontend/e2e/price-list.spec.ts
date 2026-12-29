@@ -318,3 +318,27 @@ test.describe('while the list is uncertain', () => {
     await expect(notice(page)).toBeHidden()
   })
 })
+
+test('with the form of a product open, what has been sold goes on, and what is typed stays', async ({ page }) => {
+  await addCategory(page, 'Sfizi')
+  await addProduct(page, 'Sfizi', 'Olive', '4')
+  let sold = 3
+  await page.route('**/api/admin/price-list', async (route) => {
+    const response = await route.fetch()
+    const list = await response.json()
+    const product = list.categories.flatMap(({ products }: { products: { name: string }[] }) => products).find(({ name }: { name: string }) => name === 'Olive')
+    Object.assign(product, { initial_quantity: 30, stock: 30 - sold, sold })
+    await route.fulfill({ json: list })
+  })
+  await page.clock.install()
+  await page.reload()
+  await button(page, 'Modifica Olive').click()
+  await dialog(page).getByLabel('Nome').fill('Olive ascolane')
+  await expect(dialog(page)).toContainText('Già venduti 3, in tutte le serate: ne restano 27.')
+
+  sold = 5
+  await page.clock.runFor(16_000)
+  await expect(dialog(page)).toContainText('Già venduti 5, in tutte le serate: ne restano 25.')
+  await expect(dialog(page).getByLabel('Nome')).toHaveValue('Olive ascolane')
+  await expect(dialog(page).getByLabel('Quantità iniziale')).toHaveValue('30')
+})
