@@ -2,12 +2,31 @@ import { readonly, shallowRef, type Ref } from 'vue'
 import type { Api, ApiResult } from './api'
 import { parsePrice } from './money'
 
-export type Product = { id: number; name: string; priceCents: number; active: boolean }
+export type Product = {
+  id: number
+  name: string
+  priceCents: number
+  active: boolean
+  /** Null when unlimited. */
+  initialQuantity: number | null
+  lowStockThreshold: number
+  /** The sum of the movements, on the server, when the list was loaded. */
+  stock: number
+}
 export type Category = { id: number; name: string; active: boolean; products: Product[] }
 
-/** What the admin types. The price stays as text until it is saved. */
+/** What the admin types. Price and quantities stay as text until they are saved. */
 export type CategoryForm = { name: string; active: boolean }
-export type ProductForm = { categoryId: number; name: string; price: string; active: boolean }
+export type ProductForm = {
+  categoryId: number
+  name: string
+  price: string
+  active: boolean
+  /** When it is off the two quantities do not count. */
+  limited: boolean
+  initial: string
+  threshold: string
+}
 
 /** The item as it was when the admin started editing it: only the differences are sent. */
 export type CategoryOriginal = Omit<Category, 'products'>
@@ -26,7 +45,7 @@ export type Attempt = {
 }
 
 /** Why a save failed, in Italian: next to each field, or as a whole. */
-export type Refusal = { fields: Partial<Record<'name' | 'price' | 'category', string>>; message: string | null }
+export type Refusal = { fields: Partial<Record<'name' | 'price' | 'category' | 'initial' | 'threshold', string>>; message: string | null }
 
 /** An Italian message telling the user what to do, or null when all went well. */
 type Problem = string | null
@@ -171,13 +190,28 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
     async saveProduct(form, original, attempt = {}) {
       const name = form.name.trim()
       const price = parsePrice(form.price)
-      if (!name || 'problem' in price) {
+      const initial = form.limited ? parseQuantity(form.initial, INITIAL_WORDING) : { quantity: null }
+      // Left as it is when it does not count.
+      const threshold = form.limited ? parseQuantity(form.threshold, THRESHOLD_WORDING) : null
+      if (!name || 'problem' in price || 'problem' in initial || (threshold && 'problem' in threshold)) {
         return {
-          fields: { ...(!name && { name: 'Scrivi il nome.' }), ...('problem' in price && { price: price.problem }) },
+          fields: {
+            ...(!name && { name: 'Scrivi il nome.' }),
+            ...('problem' in price && { price: price.problem }),
+            ...('problem' in initial && { initial: initial.problem }),
+            ...(threshold && 'problem' in threshold && { threshold: threshold.problem }),
+          },
           message: null,
         }
       }
-      const fields = { category_id: form.categoryId, name, price_cents: price.cents, active: form.active }
+      const fields = {
+        category_id: form.categoryId,
+        name,
+        price_cents: price.cents,
+        active: form.active,
+        initial_quantity: initial.quantity,
+        ...(threshold && { low_stock_threshold: threshold.quantity }),
+      }
       return save('/api/admin/products', fields, original && productFields(original), attempt, () =>
         (saved ?? []).flatMap(({ id, products }) => products.map((product) => productFields({ ...product, categoryId: id }))),
       )
@@ -198,8 +232,40 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
 }
 
 /** A product as the server names its fields. */
-function productFields({ id, categoryId, name, priceCents, active }: ProductOriginal) {
-  return { id, category_id: categoryId, name, price_cents: priceCents, active }
+function productFields({ id, categoryId, name, priceCents, active, initialQuantity, lowStockThreshold }: ProductOriginal) {
+  return {
+    id,
+    category_id: categoryId,
+    name,
+    price_cents: priceCents,
+    active,
+    initial_quantity: initialQuantity,
+    low_stock_threshold: lowStockThreshold,
+  }
+}
+
+const MAX_QUANTITY = 99_999
+const INITIAL_WORDING = { missing: 'Scrivi quanti pezzi ci sono, per esempio 30.', example: 30, tooHigh: 'La quantità massima' }
+const THRESHOLD_WORDING = { missing: 'Scrivi la soglia, oppure 0 per non avere avvisi.', example: 5, tooHigh: 'La soglia massima' }
+
+/** Reads a number of items, or explains in Italian what to do. */
+function parseQuantity(text: string, { missing, example, tooHigh }: typeof INITIAL_WORDING): { quantity: number } | { problem: string } {
+  const typed = text.trim()
+  if (!typed) return { problem: missing }
+  if (!/^[0-9]+$/.test(typed)) return { problem: `Scrivi solo cifre, per esempio ${example}.` }
+  const quantity = Number(typed)
+  return quantity > MAX_QUANTITY ? { problem: `${tooHigh} è ${MAX_QUANTITY}.` } : { quantity }
+}
+
+/**
+ * What the stock becomes with the initial quantity being typed. Null when there is nothing to tell: nothing sold yet, or a
+ * quantity that is not valid.
+ */
+export function stockAfter(initial: string, product: Product | null): { sold: number; stock: number } | null {
+  const typed = parseQuantity(initial, INITIAL_WORDING)
+  if (!product || 'problem' in typed) return null
+  const sold = (product.initialQuantity ?? 0) - product.stock
+  return sold === 0 ? null : { sold, stock: typed.quantity - sold }
 }
 
 function explainLoad(result: ApiResult | null): string {
@@ -224,6 +290,8 @@ function explainSave(result: ApiResult | null): Refusal {
     if (errors.name) fields.name = errors.name[0]
     if (errors.price_cents) fields.price = errors.price_cents[0]
     if (errors.category_id) fields.category = errors.category_id[0]
+    if (errors.initial_quantity) fields.initial = errors.initial_quantity[0]
+    if (errors.low_stock_threshold) fields.threshold = errors.low_stock_threshold[0]
     if (Object.keys(fields).length > 0) return { fields, message: null }
   }
   return whole(`${SERVER_PROBLEM} Quello che hai scritto resta qui: riprova tra poco.`)
@@ -247,14 +315,24 @@ function readPriceList(data: unknown): Category[] | null {
     return categories.map((category) => ({
       ...readItem(category),
       products: (category.products as Record<string, unknown>[]).map((product) => {
-        const priceCents = product.price_cents
-        if (!Number.isSafeInteger(priceCents)) throw new TypeError('Not a price in cents')
-        return { ...readItem(product), priceCents: priceCents as number }
+        const { price_cents: priceCents, initial_quantity: initialQuantity, low_stock_threshold: lowStockThreshold, stock } = product
+        return {
+          ...readItem(product),
+          priceCents: readInteger(priceCents),
+          initialQuantity: initialQuantity === null ? null : readInteger(initialQuantity),
+          lowStockThreshold: readInteger(lowStockThreshold),
+          stock: readInteger(stock),
+        }
       }),
     }))
   } catch {
     return null
   }
+}
+
+function readInteger(value: unknown): number {
+  if (!Number.isSafeInteger(value)) throw new TypeError('Not a whole number')
+  return value as number
 }
 
 function readItem({ id, name, active }: Record<string, unknown>) {

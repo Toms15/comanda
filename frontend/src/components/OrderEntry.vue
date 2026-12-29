@@ -8,18 +8,20 @@ import { Card, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { addOne, addProduct, countAll, followPriceList, inCart, removeOne, totalCents, type CartChange, type Line } from '../cart'
+import { addOne, addProduct, countAll, countOf, followPriceList, inCart, removeOne, totalCents, type CartChange, type Line } from '../cart'
 import { useLocalStore, useSync } from '../injection'
 import { useHiddenRows } from '../hidden-rows'
 import { useKeyboardArea } from '../keyboard-area'
 import { useLive } from '../live'
 import type { Evening, NewOrder } from '../local-store'
 import { formatPrice } from '../money'
-import type { Product } from '../on-sale'
+import type { ProductOnSale } from '../on-sale'
 import { sameNameOrders } from '../open-orders'
 import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH } from '../operations'
+import { availability, notEnough, type Shortage } from '../stock'
 import CartChanges from './CartChanges.vue'
 import ChangeCalculator from './ChangeCalculator.vue'
+import ForceSale from './ForceSale.vue'
 import HiddenRows from './HiddenRows.vue'
 import OrderConfirmation from './OrderConfirmation.vue'
 import ProductGrid from './ProductGrid.vue'
@@ -71,6 +73,36 @@ watch([priceList, busy], () => {
   if (followed.changes.length > 0) changes.value = [...changes.value, ...followed.changes]
 })
 
+/** The products of this order that the cashier has decided to sell even if there are not enough. */
+const forced = ref<number[]>([])
+/** In the cart there are more than this device knows of. */
+const missing = computed(() => notEnough(lines.value, priceList.value ?? []))
+const missingOf = (productId: number) => {
+  const shortage = missing.value.find((other) => other.productId === productId)
+  return shortage ? shortage.wanted - shortage.left : 0
+}
+/** Asked before selling what is not there. Kept while the question goes away. */
+const asked = shallowRef<{ shortages: Shortage[]; go: () => void }>({ shortages: [], go: () => {} })
+const asking = ref(false)
+
+function ask(shortages: Shortage[], go: () => void) {
+  asked.value = { shortages, go }
+  asking.value = true
+}
+
+function force() {
+  asking.value = false
+  forced.value = [...forced.value, ...asked.value.shortages.map(({ productId }) => productId)]
+  // The second tap must not press what was behind the question.
+  settle()
+  asked.value.go()
+}
+
+function keepOut() {
+  asking.value = false
+  settle()
+}
+
 const cart = useTemplateRef<HTMLElement>('cart')
 const list = useTemplateRef<HTMLElement>('list')
 const products = useTemplateRef<HTMLElement>('products')
@@ -86,9 +118,22 @@ watch(keyboard, (_area, before) => {
   if (!before && cart.value) room.value = { width: cart.value.offsetWidth, height: cart.value.offsetHeight }
 })
 
-async function add(product: Product) {
+/** One more, unless there are none left: then the cashier has to decide first, once for each order. */
+function whenAvailable(productId: number, go: (product: ProductOnSale) => void) {
   // While saving, what is on the screen is what is being confirmed.
   if (busy.value) return
+  const product = priceList.value?.flatMap(({ products }) => products).find(({ id }) => id === productId)
+  if (!product) return
+  const quantity = countOf(lines.value, productId)
+  if (availability(product.stock, quantity).state !== 'sold-out' || forced.value.includes(productId)) return go(product)
+  const shortage = { productId, name: product.name, wanted: quantity + 1, left: Math.max(product.stock!.quantity, 0) }
+  ask([shortage], () => whenAvailable(productId, go))
+}
+
+const more = (productId: number) => whenAvailable(productId, () => (lines.value = addOne(lines.value, productId)))
+const add = ({ id: productId }: ProductOnSale) => whenAvailable(productId, addToCart)
+
+async function addToCart(product: ProductOnSale) {
   lines.value = addProduct(lines.value, product)
   await nextTick()
   // Beside the products the cart scrolls on its own: the line just changed must be in sight.
@@ -104,6 +149,7 @@ function startOver() {
   note.value = ''
   received.value = null
   changes.value = []
+  forced.value = []
   nameMissing.value = false
   failed.value = false
   clearing.value = false
@@ -139,6 +185,9 @@ async function confirm() {
     document.getElementById('customer')?.focus()
     return
   }
+  // Another device may have sold the last ones while they were in this cart.
+  const shortages = missing.value.filter(({ productId }) => !forced.value.includes(productId))
+  if (shortages.length > 0) return ask(shortages, confirm)
   const order = {
     id: id.value,
     number: number.value,
@@ -215,7 +264,12 @@ function next() {
             <li v-for="line in lines" :key="line.productId" :data-product="line.productId" class="flex items-center gap-2 py-0.5">
               <span :class="['min-w-0 grow', line.quantity === 0 && 'text-muted-foreground line-through']">
                 <span class="block leading-tight font-semibold wrap-anywhere">{{ line.name }}</span>
-                <span class="tabular-nums">{{ formatPrice(line.priceCents * line.quantity) }} €</span>
+                <span class="flex flex-wrap gap-x-2 whitespace-nowrap">
+                  <span class="tabular-nums">{{ formatPrice(line.priceCents * line.quantity) }} €</span>
+                  <strong v-if="missingOf(line.productId)" class="text-destructive">
+                    {{ missingOf(line.productId) === 1 ? 'ne manca 1' : `ne mancano ${missingOf(line.productId)}` }}
+                  </strong>
+                </span>
               </span>
               <Button
                 type="button"
@@ -236,7 +290,7 @@ function next() {
                 class="touch-manipulation"
                 :aria-label="`Aggiungi un ${line.name}`"
                 :disabled="busy"
-                @click="lines = addOne(lines, line.productId)"
+                @click="more(line.productId)"
               >
                 <Plus aria-hidden="true" />
               </Button>
@@ -360,6 +414,8 @@ function next() {
       </Button>
     </div>
   </div>
+
+  <ForceSale :open="asking" :shortages="asked.shortages" @force="force" @close="keepOut" />
 
   <Dialog :open="clearing" @update:open="clearing = $event">
     <DialogContent :aria-describedby="undefined">

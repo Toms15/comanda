@@ -187,7 +187,7 @@ describe('confirming an order', () => {
 })
 
 describe('cart', () => {
-  const sold = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, position: 1, active: true }
+  const sold = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, position: 1, active: true, stock: null }
   const beer = { ...sold, id: 2, name: 'Birra', priceCents: 450 }
   const priceList = (...products: (typeof sold)[]) => [{ id: 1, name: 'Bibite', position: 1, active: true, products }]
   const lines = addProduct(addProduct(addProduct([], sold), beer), sold)

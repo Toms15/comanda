@@ -217,7 +217,7 @@ test('while saving the form stays as it is, and is sent once', async ({ page }) 
   await page.mouse.click(5, 5)
   await expect(dialog(page)).toBeVisible()
   await expect(dialog(page).getByLabel('Nome')).toBeDisabled()
-  await expect(dialog(page).getByRole('switch')).toBeDisabled()
+  await expect(dialog(page).getByRole('switch', { name: 'Attivo' })).toBeDisabled()
 
   await requests[0]!.abort()
   await expect(dialog(page).getByRole('alert')).toContainText('Il server non risponde')

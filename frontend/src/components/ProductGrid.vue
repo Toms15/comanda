@@ -5,11 +5,12 @@ import { countOf, type Line } from '../cart'
 import { useLocalStore } from '../injection'
 import { useLive } from '../live'
 import { formatPrice } from '../money'
-import type { CategoryOnSale, Product } from '../on-sale'
+import type { CategoryOnSale, ProductOnSale } from '../on-sale'
+import StockLabel from './StockLabel.vue'
 
 /** The price list comes from the same place as the prices in the cart, so the two never disagree. */
 defineProps<{ categories: CategoryOnSale[] | undefined; lines: Line[] }>()
-const emit = defineEmits<{ add: [product: Product] }>()
+const emit = defineEmits<{ add: [product: ProductOnSale] }>()
 
 const store = useLocalStore()
 const state = useLive(store.syncState)
@@ -40,9 +41,9 @@ const received = computed(() => state.value && state.value.syncedAt !== null)
                 {{ countOf(lines, product.id) }}<span class="sr-only"> nel carrello,</span>
               </span>
             </span>
-            <!-- The price leaves the rest of the row free. -->
-            <span class="flex w-full items-baseline justify-between gap-2">
-              <strong class="text-2xl tabular-nums">{{ formatPrice(product.priceCents) }} €</strong>
+            <span class="flex w-full flex-wrap items-center justify-between gap-x-1">
+              <strong class="text-xl tabular-nums sm:text-2xl">{{ formatPrice(product.priceCents) }} €</strong>
+              <StockLabel :stock="product.stock" :in-cart="countOf(lines, product.id)" />
             </span>
           </button>
         </li>

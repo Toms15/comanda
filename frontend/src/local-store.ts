@@ -2,9 +2,10 @@ import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie'
 import type { Line } from './cart'
 import { currentEvening, merge, operationsOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord } from './merge'
 import { nextNumber } from './numbering'
-import { onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
+import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
 import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, operation as operationSchema, type Operation } from './operations'
 import type { Role } from './session'
+import { movementsOf, sumOf, type Movement } from './stock'
 import type { Answers, SyncPage } from './sync-page'
 
 export type SyncState = {
@@ -31,6 +32,8 @@ type Database = Dexie & {
   products: EntityTable<Product, 'id'>
   evenings: EntityTable<EveningRecord, 'id'>
   orders: EntityTable<OrderRow, 'id'>
+  /** The movements of the stock made by the orders above: always those of `movementsOf`. */
+  movements: EntityTable<Movement, 'id'>
   /** Operations waiting to be sent, in the order they were made. Only the server's answer takes them out. */
   queue: Table<Operation, number>
   /** Operations the server will never accept, with the reason. */
@@ -92,6 +95,16 @@ export function openDatabase(options?: DexieOptions): Database {
     const sync = await meta.get('sync')
     if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
   })
+  // The previous app dropped the quantities of the products too, and knew nothing of the movements of its orders.
+  db.version(5)
+    .stores({ movements: 'id, productId' })
+    .upgrade(async (transaction) => {
+      const orders = await transaction.table<OrderRow>('orders').toArray()
+      await transaction.table<Movement>('movements').bulkPut(orders.flatMap(movementsOf))
+      const meta = transaction.table<SyncState, string>('meta')
+      const sync = await meta.get('sync')
+      if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
+    })
   return db
 }
 
@@ -103,19 +116,26 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
 
   const apply = async (operation: Operation, fromServer: boolean) => {
     const ids = subjects(operation)
-    const { evening, order } = merge(
-      operation,
-      {
-        evening: ids.evening === undefined ? undefined : await db.evenings.get(ids.evening),
-        order: ids.order === undefined ? undefined : await db.orders.get(ids.order),
-      },
-      fromServer,
-    )
+    const known = {
+      evening: ids.evening === undefined ? undefined : await db.evenings.get(ids.evening),
+      order: ids.order === undefined ? undefined : await db.orders.get(ids.order),
+    }
+    const { evening, order } = merge(operation, known, fromServer)
     if (evening) await db.evenings.put(evening)
     if (order) {
       const unconfirmed = order.create && !order.received ? 1 : undefined
       await db.orders.put({ ...order, evening: order.create?.data.evening_id, unconfirmed })
+      await replaceMovements(known.order ? movementsOf(known.order) : [], movementsOf(order))
     }
+  }
+
+  /** Usually nothing changes: the server sends back what this device has made. */
+  const replaceMovements = async (before: Movement[], after: Movement[]) => {
+    const same = (a: Movement) => (b: Movement) => a.id === b.id && a.quantity === b.quantity
+    const gone = before.filter((movement) => !after.some(same(movement)))
+    const added = after.filter((movement) => !before.some(same(movement)))
+    if (gone.length > 0) await db.movements.bulkDelete(gone.map(({ id }) => id))
+    if (added.length > 0) await db.movements.bulkPut(added)
   }
 
   /** Checked before saving: what the server would refuse must never be confirmed to the customer. */
@@ -162,9 +182,15 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
 
   return {
     priceList: () =>
-      db.transaction('r', db.categories, db.products, async () =>
-        onSale(await db.categories.toArray(), await db.products.toArray()),
-      ),
+      db.transaction('r', db.categories, db.products, db.movements, async () => {
+        const products = await db.products.toArray()
+        const moved = await Promise.all(
+          products.filter(isLimited).map(async ({ id }) => {
+            return [id, sumOf(await db.movements.where('productId').equals(id).toArray())] as const
+          }),
+        )
+        return onSale(await db.categories.toArray(), products, new Map(moved))
+      }),
     evening: () =>
       db.transaction('r', db.evenings, db.orders, db.meta, async () => {
         const evening = await readCurrentEvening()
@@ -183,7 +209,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         await perform('evening.open', 'cashier', { first_number: firstNumber })
       }),
     confirmOrder: ({ id, number, customer, note, lines }) =>
-      db.transaction('rw', db.evenings, db.orders, db.queue, db.meta, async () => {
+      db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
         if ((await db.orders.get(id))?.create) return
         const evening = await readCurrentEvening()
         if (!evening) throw new Error('No evening open')

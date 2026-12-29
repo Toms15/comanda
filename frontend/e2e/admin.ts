@@ -28,11 +28,11 @@ export async function openAdmin(browser: Browser) {
   }
   return {
     /** Adds a category with one product, and returns how to change that product. */
-    async addProduct(name: string, price_cents: number) {
+    async addProduct(name: string, price_cents: number, stock: { initial_quantity?: number; low_stock_threshold?: number } = {}) {
       const group = `Categoria ${name}`
       const find = (list: Awaited<ReturnType<typeof send>>) => list.find((category) => category.name === group)!
       const category_id = find(await send('POST', 'categories', { name: group })).id
-      const { id } = find(await send('POST', 'products', { category_id, name, price_cents })).products[0]!
+      const { id } = find(await send('POST', 'products', { category_id, name, price_cents, ...stock })).products[0]!
       return (fields: Record<string, unknown>) => send('PATCH', `products/${id}`, fields)
     },
   }

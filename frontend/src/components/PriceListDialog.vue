@@ -8,7 +8,7 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLab
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
-import type { Category, PriceList, Refusal } from '../price-list'
+import { stockAfter, type Category, type PriceList, type Refusal } from '../price-list'
 import type { Draft } from '../price-list-draft'
 
 const props = defineProps<{ draft: Draft; categories: readonly Category[]; priceList: PriceList }>()
@@ -23,6 +23,14 @@ const formElement = useTemplateRef<HTMLFormElement>('formElement')
 const title = computed(() => {
   if (draft.kind === 'category') return draft.original ? 'Modifica categoria' : 'Nuova categoria'
   return draft.original ? 'Modifica prodotto' : 'Nuovo prodotto'
+})
+
+/** What happens to the stock with the quantity being typed, by the latest numbers of the server. */
+const outcome = computed(() => {
+  if (draft.kind !== 'product' || !draft.original) return null
+  const id = draft.original.id
+  const product = props.categories.flatMap(({ products }) => products).find((other) => other.id === id)
+  return stockAfter(draft.form.initial, product ?? draft.original)
 })
 
 /** Not while saving: a failure would go unseen, and the admin could not tell what was saved. */
@@ -101,6 +109,46 @@ async function submit() {
                 </NativeSelect>
                 <FieldError v-if="refusal?.fields.category" id="item-category-error">{{ refusal.fields.category }}</FieldError>
               </Field>
+              <Field orientation="horizontal" class="min-h-12 compact:min-h-9">
+                <FieldContent>
+                  <FieldLabel for="item-limited">Scorta limitata</FieldLabel>
+                  <FieldDescription id="item-limited-help">Se è spenta, si vende senza contare i pezzi.</FieldDescription>
+                </FieldContent>
+                <Switch id="item-limited" v-model="draft.form.limited" aria-describedby="item-limited-help" />
+              </Field>
+              <div v-if="draft.form.limited" class="grid items-start gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel for="item-initial">Quantità iniziale</FieldLabel>
+                  <Input
+                    id="item-initial"
+                    v-model="draft.form.initial"
+                    inputmode="numeric"
+                    placeholder="30"
+                    autocomplete="off"
+                    :aria-invalid="!!refusal?.fields.initial"
+                    :aria-describedby="refusal?.fields.initial ? 'item-initial-error' : 'item-initial-help'"
+                  />
+                  <FieldError v-if="refusal?.fields.initial" id="item-initial-error">{{ refusal.fields.initial }}</FieldError>
+                  <FieldDescription v-else id="item-initial-help">I pezzi che c'erano prima di iniziare a vendere.</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel for="item-threshold">Soglia di avviso</FieldLabel>
+                  <Input
+                    id="item-threshold"
+                    v-model="draft.form.threshold"
+                    inputmode="numeric"
+                    placeholder="5"
+                    autocomplete="off"
+                    :aria-invalid="!!refusal?.fields.threshold"
+                    :aria-describedby="refusal?.fields.threshold ? 'item-threshold-error' : 'item-threshold-help'"
+                  />
+                  <FieldError v-if="refusal?.fields.threshold" id="item-threshold-error">{{ refusal.fields.threshold }}</FieldError>
+                  <FieldDescription v-else id="item-threshold-help">La cassa è avvisata quando ne restano meno di così.</FieldDescription>
+                </Field>
+                <p class="font-semibold empty:hidden compact:text-sm sm:col-span-2" role="status">
+                  <template v-if="outcome">Già venduti {{ outcome.sold }}: la giacenza diventa {{ outcome.stock }}.</template>
+                </p>
+              </div>
             </template>
             <Field orientation="horizontal" class="min-h-12 compact:min-h-9">
               <FieldContent>

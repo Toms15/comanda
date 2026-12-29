@@ -1,3 +1,5 @@
+import type { Stock } from './stock'
+
 export type Category = { id: number; name: string; position: number; active: boolean }
 export type Product = {
   id: number
@@ -6,14 +8,29 @@ export type Product = {
   priceCents: number
   position: number
   active: boolean
+  /** Null when unlimited. Missing, like the threshold, in what was received before products had a quantity. */
+  initialQuantity?: number | null
+  lowStockThreshold?: number
 }
-export type CategoryOnSale = Category & { products: Product[] }
+/** `stock` is null when unlimited. */
+export type ProductOnSale = Product & { stock: Stock | null }
+export type CategoryOnSale = Category & { products: ProductOnSale[] }
 
-/** What can be sold, in the order set by the admin. A product of an inactive category is not on sale. */
-export function onSale(categories: Category[], products: Product[]): CategoryOnSale[] {
+export const isLimited = ({ initialQuantity }: Product) => typeof initialQuantity === 'number'
+
+/**
+ * What can be sold, in the order set by the admin. A product of an inactive category is not on sale.
+ * `moved` is the sum of the movements made by the orders, by product.
+ */
+export function onSale(categories: Category[], products: Product[], moved: Map<number, number>): CategoryOnSale[] {
   const active = <T extends Category | Product>(items: T[]) =>
     items.filter((item) => item.active).sort((a, b) => a.position - b.position || a.id - b.id)
-  const sorted = active(products)
+  const sorted = active(products).map((product) => ({
+    ...product,
+    stock: isLimited(product)
+      ? { quantity: product.initialQuantity! + (moved.get(product.id) ?? 0), threshold: product.lowStockThreshold ?? 0 }
+      : null,
+  }))
 
   return active(categories)
     .map((category) => ({ ...category, products: sorted.filter(({ categoryId }) => categoryId === category.id) }))

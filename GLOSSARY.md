@@ -64,6 +64,13 @@ Una variazione della quantità di un prodotto, che si somma alle altre e non vie
 La somma di tutti i movimenti di un prodotto. Prosegue da una serata all'altra senza azzerarsi.
 _Avoid_: Scorta attuale, stock
 
+**Quantità iniziale** (`initial quantity`):
+I pezzi di un prodotto prima di ogni vendita, decisi dall'admin. Un prodotto senza quantità iniziale ha scorta illimitata.
+_Avoid_: Giacenza iniziale
+
+**Soglia** (`low stock threshold`):
+La quantità sotto la quale la cassa è avvisata che un prodotto sta finendo.
+
 **Carico**:
 Il movimento che aggiunge pezzi pronti alla vendita.
 _Avoid_: Rifornimento

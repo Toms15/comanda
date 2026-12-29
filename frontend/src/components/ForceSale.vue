@@ -1,0 +1,46 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import type { Shortage } from '../stock'
+
+/** It comes up under a finger that may still be tapping on the products: its buttons wait until it is over. */
+const SETTLE_MS = 500
+
+const props = defineProps<{ open: boolean; shortages: Shortage[] }>()
+const emit = defineEmits<{ force: []; close: [] }>()
+
+const settling = ref(false)
+let timer: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => props.open,
+  (open) => {
+    clearTimeout(timer)
+    settling.value = open
+    if (open) timer = setTimeout(() => (settling.value = false), SETTLE_MS)
+  },
+)
+
+const wantedText = ({ wanted }: Shortage) => (wanted === 1 ? 'ne serve 1' : `ne servono ${wanted}`)
+const leftText = ({ left }: Shortage) => (left === 0 ? 'non ne resta nessuno' : left === 1 ? 'ne resta 1' : `ne restano ${left}`)
+</script>
+
+<template>
+  <Dialog :open="open" @update:open="!settling && emit('close')">
+    <DialogContent :aria-describedby="undefined" :show-close-button="false" @interact-outside.prevent>
+      <DialogHeader>
+        <DialogTitle>Scorta finita: vendere lo stesso?</DialogTitle>
+      </DialogHeader>
+      <ul class="flex flex-col gap-1 text-xl leading-tight">
+        <li v-for="shortage in shortages" :key="shortage.productId" class="wrap-anywhere">
+          <strong>{{ shortage.name }}</strong>: {{ wantedText(shortage) }}, {{ leftText(shortage) }}.
+        </li>
+      </ul>
+      <p>Avvisa il cliente che dovrà aspettare.</p>
+      <DialogFooter :inert="settling">
+        <Button type="button" variant="outline" size="lg" class="touch-manipulation" @click="emit('close')">Annulla</Button>
+        <Button type="button" size="lg" class="touch-manipulation" @click="emit('force')">Vendi lo stesso</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+</template>

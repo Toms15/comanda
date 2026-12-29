@@ -10,6 +10,7 @@ import { useApi, useSession } from '../injection'
 import { formatPrice } from '../money'
 import { createPriceList, type Category, type Product } from '../price-list'
 import { openDraft, type Draft } from '../price-list-draft'
+import { availability } from '../stock'
 import MoveButtons from './MoveButtons.vue'
 import PriceListDialog from './PriceListDialog.vue'
 
@@ -34,23 +35,32 @@ async function load() {
 
 /** While the list may be old it is loaded again until the server answers. An open form does so when it is saved again. */
 const RELOAD_EVERY = 3000
+/** Otherwise only now and then, because the stock goes down while the cashier sells. */
+const REFRESH_EVERY = 15_000
 let reload: ReturnType<typeof setTimeout> | undefined
 let left = false
 
-async function reloadUncertain() {
+async function keepFresh() {
   clearTimeout(reload)
-  if (left || document.hidden || !uncertain.value || openDraft.value) return
-  await priceList.load()
+  if (left || document.hidden || openDraft.value) return
+  if (uncertain.value) await priceList.load()
   clearTimeout(reload)
-  if (uncertain.value && !left) reload = setTimeout(reloadUncertain, RELOAD_EVERY)
+  if (!left) reload = uncertain.value ? setTimeout(keepFresh, RELOAD_EVERY) : setTimeout(refresh, REFRESH_EVERY)
 }
 
-watch([uncertain, openDraft], reloadUncertain)
-onMounted(() => document.addEventListener('visibilitychange', reloadUncertain))
+/** A failure says nothing: what is on the screen was true, and the next change will tell. */
+async function refresh() {
+  if (!document.hidden && !openDraft.value && !uncertain.value && categories.value) await priceList.load()
+  await keepFresh()
+}
+
+watch([uncertain, openDraft], keepFresh)
+onMounted(keepFresh)
+onMounted(() => document.addEventListener('visibilitychange', refresh))
 onUnmounted(() => {
   left = true
   clearTimeout(reload)
-  document.removeEventListener('visibilitychange', reloadUncertain)
+  document.removeEventListener('visibilitychange', refresh)
 })
 
 /** `event`, because in Safari a click does not focus the button: `activeElement` would not be it. */
@@ -79,8 +89,18 @@ const editProduct = (event: Event, category: Category, product: Product | null) 
       name: product?.name ?? '',
       price: product ? formatPrice(product.priceCents) : '',
       active: product?.active ?? true,
+      limited: product !== null && product.initialQuantity !== null,
+      initial: product?.initialQuantity?.toString() ?? '',
+      threshold: product && product.initialQuantity !== null ? String(product.lowStockThreshold) : '',
     },
   })
+
+/** What the cashier sees about the stock, in words. */
+function stockNote({ initialQuantity, lowStockThreshold, stock }: Product): string | null {
+  if (initialQuantity === null) return null
+  const { state } = availability({ quantity: stock, threshold: lowStockThreshold }, 0)
+  return state === 'sold-out' ? 'Esaurito' : state === 'low' ? 'Sotto soglia' : null
+}
 
 async function close() {
   openDraft.value = null
@@ -179,6 +199,7 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
           <TableRow>
             <TableHead>Prodotto</TableHead>
             <TableHead class="hidden text-right sm:table-cell">Prezzo</TableHead>
+            <TableHead class="hidden text-right sm:table-cell">Giacenza</TableHead>
             <TableHead><span class="sr-only">Azioni</span></TableHead>
           </TableRow>
         </TableHeader>
@@ -187,10 +208,16 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
             <TableCell class="w-full">
               <span class="mr-2 wrap-anywhere">{{ product.name }}</span>
               <Badge v-if="!product.active">Non attivo</Badge>
-              <!-- On a phone there is no room for the price column. -->
-              <span class="block tabular-nums sm:hidden">{{ formatPrice(product.priceCents) }} €</span>
+              <Badge v-if="stockNote(product)" class="border-foreground">{{ stockNote(product) }}</Badge>
+              <!-- On a phone there is no room for the other columns. -->
+              <span class="block tabular-nums sm:hidden">
+                {{ formatPrice(product.priceCents) }} €<template v-if="product.initialQuantity !== null"> · <span class="whitespace-nowrap">giacenza {{ product.stock }}</span></template>
+              </span>
             </TableCell>
             <TableCell class="hidden text-right whitespace-nowrap tabular-nums sm:table-cell">{{ formatPrice(product.priceCents) }} €</TableCell>
+            <TableCell class="hidden text-right whitespace-nowrap tabular-nums sm:table-cell">
+              {{ product.initialQuantity === null ? 'Illimitata' : product.stock }}
+            </TableCell>
             <TableCell class="whitespace-nowrap">
               <MoveButtons
                 :name="product.name"

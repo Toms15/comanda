@@ -7,8 +7,26 @@ const count = z.int().check(z.nonnegative())
 
 const category = z.object({ id, name: z.string(), position: count, active: z.boolean() })
 const product = z.pipe(
-  z.object({ id, category_id: id, name: z.string(), price_cents: count, position: count, active: z.boolean() }),
-  z.transform(({ category_id: categoryId, price_cents: priceCents, ...rest }) => ({ ...rest, categoryId, priceCents })),
+  z.object({
+    id,
+    category_id: id,
+    name: z.string(),
+    price_cents: count,
+    position: count,
+    active: z.boolean(),
+    // Missing in the entries written before products had a quantity: they are unlimited.
+    initial_quantity: z._default(z.nullable(count), null),
+    low_stock_threshold: z._default(count, 0),
+  }),
+  z.transform(
+    ({
+      category_id: categoryId,
+      price_cents: priceCents,
+      initial_quantity: initialQuantity,
+      low_stock_threshold: lowStockThreshold,
+      ...rest
+    }) => ({ ...rest, categoryId, priceCents, initialQuantity, lowStockThreshold }),
+  ),
 )
 
 const syncPage = z.object({

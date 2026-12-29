@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'vitest'
 import { createApi, type ApiResult } from './api'
-import { createPriceList } from './price-list'
+import { createPriceList, stockAfter } from './price-list'
 
 type Request = { method: string; path: string; body: unknown }
 type Reply = Partial<ApiResult> | 'offline'
 
-const product = (id: number, name: string, price_cents = 100, active = true) => ({ id, name, price_cents, active })
+const unlimited = { initial_quantity: null as number | null, low_stock_threshold: 0, stock: 0 }
+const product = (id: number, name: string, price_cents = 100, stock = unlimited) => ({ id, name, price_cents, active: true, ...stock })
 const category = (id: number, name: string, products: unknown[] = []) => ({ id, name, active: true, products })
 const list = (...categories: unknown[]): Reply => ({ status: 200, data: { categories } })
 
@@ -36,8 +37,9 @@ async function openPriceList(...replies: (Reply | Promise<Reply>)[]) {
   }
 }
 
-const water = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true }
-const waterForm = { categoryId: 1, name: 'Acqua', price: '1,00', active: true }
+const water = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: null, lowStockThreshold: 0, stock: 0 }
+const noStock = { limited: false, initial: '', threshold: '' }
+const waterForm = { categoryId: 1, name: 'Acqua', price: '1,00', active: true, ...noStock }
 
 describe('opening', () => {
   test('shows categories and products in the order of the server', async () => {
@@ -66,10 +68,10 @@ describe('saving', () => {
   test('a new product is sent with its price in cents, and the new list is shown', async () => {
     const priceList = await openPriceList(drinks, list(category(1, 'Bibite', [product(4, 'Tè')])))
 
-    expect(await priceList.saveProduct({ categoryId: 1, name: ' Tè ', price: '2,50', active: true }, null)).toBeNull()
+    expect(await priceList.saveProduct({ categoryId: 1, name: ' Tè ', price: '2,50', active: true, ...noStock }, null)).toBeNull()
 
     expect(priceList.requests).toEqual([
-      { method: 'POST', path: '/api/admin/products', body: { category_id: 1, name: 'Tè', price_cents: 250, active: true } },
+      { method: 'POST', path: '/api/admin/products', body: { category_id: 1, name: 'Tè', price_cents: 250, active: true, initial_quantity: null } },
     ])
     expect(priceList.products()).toEqual(['Tè'])
   })
@@ -137,6 +139,75 @@ describe('saving', () => {
   })
 })
 
+describe('the quantity of a product', () => {
+  const counted = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: 30, lowStockThreshold: 5, stock: 20 }
+  const countedForm = { ...waterForm, limited: true, initial: '30', threshold: '5' }
+  const bodyOf = async (form: typeof waterForm, original: Parameters<ReturnType<typeof createPriceList>['saveProduct']>[1]) => {
+    const priceList = await openPriceList(drinks, drinks)
+    expect(await priceList.saveProduct(form, original)).toBeNull()
+    return priceList.requests[0]?.body
+  }
+
+  test('is sent when the admin gives one, and only what changes', async () => {
+    expect(await bodyOf(countedForm, null)).toMatchObject({ initial_quantity: 30, low_stock_threshold: 5 })
+    expect(await bodyOf(countedForm, water)).toEqual({ initial_quantity: 30, low_stock_threshold: 5 })
+    expect(await bodyOf({ ...countedForm, initial: ' 40 ' }, counted)).toEqual({ initial_quantity: 40 })
+    expect(await bodyOf({ ...countedForm, threshold: '0' }, counted)).toEqual({ low_stock_threshold: 0 })
+    expect(await bodyOf(countedForm, counted)).toBeUndefined()
+  })
+
+  test('is taken away when the product goes back to unlimited, whatever is left in the fields', async () => {
+    expect(await bodyOf({ ...countedForm, limited: false, threshold: 'boh' }, counted)).toEqual({ initial_quantity: null })
+  })
+
+  test.each([
+    ['', '', 'Scrivi quanti pezzi ci sono, per esempio 30.', 'Scrivi la soglia, oppure 0 per non avere avvisi.'],
+    ['-1', '1,5', 'Scrivi solo cifre, per esempio 30.', 'Scrivi solo cifre, per esempio 5.'],
+    ['100000', '1000000', 'La quantità massima è 99999.', 'La soglia massima è 99999.'],
+  ])('«%s» and «%s» are explained without asking the server', async (initial, threshold, first, second) => {
+    const priceList = await openPriceList(drinks)
+    expect(await priceList.saveProduct({ ...countedForm, initial, threshold }, null)).toEqual({
+      fields: { initial: first, threshold: second }, message: null,
+    })
+    expect(priceList.requests).toEqual([])
+  })
+
+  test('a refusal of the server goes next to its field', async () => {
+    const refusal = { status: 422, data: { errors: { initial_quantity: ['Quantità.'], low_stock_threshold: ['Soglia.'] } } }
+    const priceList = await openPriceList(drinks, refusal, drinks)
+    expect((await priceList.saveProduct(countedForm, null))?.fields).toEqual({ initial: 'Quantità.', threshold: 'Soglia.' })
+  })
+
+  test('after a lost answer the same product is recognised with its quantity, and never created again', async () => {
+    const stock = { initial_quantity: 30, low_stock_threshold: 5, stock: 28 }
+    const created = list(category(1, 'Bibite', [product(4, 'Tè', 250, stock)]))
+    const form = { ...countedForm, name: 'Tè', price: '2,50' }
+    for (const [again, outcome] of [[form, undefined], [{ ...form, initial: '40' }, expect.stringContaining('è già nel listino')]] as const) {
+      const priceList = await openPriceList(drinks, 'offline', created)
+      const attempt = {}
+      await priceList.saveProduct(form, null, attempt)
+      expect((await priceList.saveProduct(again, null, attempt))?.fields.name).toEqual(outcome)
+      expect(priceList.requests.map(({ method }) => method)).toEqual(['POST', 'GET'])
+    }
+  })
+
+  test('after a lost answer going back to unlimited is sent', async () => {
+    const priceList = await openPriceList(drinks, 'offline', drinks)
+    const attempt = {}
+    await priceList.saveProduct(countedForm, water, attempt)
+    await priceList.saveProduct(waterForm, water, attempt)
+    expect(priceList.requests.at(-1)?.body).toEqual({ initial_quantity: null })
+  })
+
+  test('the admin sees what the stock becomes, with what has already been sold', () => {
+    expect(stockAfter('40', counted)).toEqual({ sold: 10, stock: 30 })
+    expect(stockAfter('5', { ...counted, initialQuantity: null, stock: -10 })).toEqual({ sold: 10, stock: -5 })
+    expect(stockAfter('30', { ...counted, stock: 30 })).toBeNull()
+    expect(stockAfter('x', counted)).toBeNull()
+    expect(stockAfter('30', null)).toBeNull()
+  })
+})
+
 describe('after a save with no answer', () => {
   const lost: [string, Reply][] = [
     ['no answer', 'offline'],
@@ -172,7 +243,7 @@ describe('after a save with no answer', () => {
     expect(priceList.requests.at(-1)?.body).toEqual({ active: true })
   })
 
-  const tea = { categoryId: 1, name: 'Tè', price: '2,50', active: true }
+  const tea = { categoryId: 1, name: 'Tè', price: '2,50', active: true, ...noStock }
   const withTea = list(category(1, 'Bibite', [product(4, 'Tè', 250)]))
 
   test('a new product that had been created is not created again', async () => {
@@ -225,7 +296,7 @@ describe('after a save with no answer', () => {
     expect(await priceList.saveProduct({ ...waterForm, name: 'Vino', price: '5' }, null, attempt)).toBeNull()
 
     expect(priceList.requests.map(({ method }) => method)).toEqual(['POST', 'GET', 'POST', 'GET', 'POST', 'GET', 'POST'])
-    expect(priceList.requests.at(-1)?.body).toEqual({ category_id: 1, name: 'Vino', price_cents: 500, active: true })
+    expect(priceList.requests.at(-1)?.body).toEqual({ category_id: 1, name: 'Vino', price_cents: 500, active: true, initial_quantity: null })
   })
 
   test('a category that was there before the first attempt is never touched', async () => {
