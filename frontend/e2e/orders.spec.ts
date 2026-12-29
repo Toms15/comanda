@@ -66,12 +66,7 @@ test('an order reaches the operator within 5 seconds, and the cashier sees what 
   await expect(card).toBeVisible({ timeout: 5000 })
   await expect(card.getByRole('heading')).toContainText(number)
   await expect(card).toContainText(`2 ×${product}`)
-  await expect(card).toContainText('Nuovo')
-  await operator.getByRole('button', { name: 'Mostra' }).click()
-  // Maybe the order of another test, if it came first.
-  const first = operator.locator('li:focus')
-  await expect(first).toBeInViewport()
-  await expect(first).toContainText('Nuovo')
+  await expect(operator.getByRole('region', { name: 'Nuovi' }).locator(card)).toBeVisible()
 
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
   await operator.waitForTimeout(3500)
@@ -96,8 +91,7 @@ test('five orders made offline survive a reload and all arrive once', async ({ p
 
   await context.setOffline(false)
   await expect(cards(operator, customer)).toHaveCount(5, { timeout: 10_000 })
-  const shown = await cards(operator, customer).locator('p').allTextContents()
-  expect(shown).toEqual([1, 2, 3, 4, 5].map((index) => `${customer} ${index}`))
+  await expect(cards(operator, customer)).toContainText([1, 2, 3, 4, 5].map((index) => `${customer} ${index}`))
 
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
   await operator.reload()
@@ -394,26 +388,4 @@ test('when the device is slow to save, the cashier knows what to do and cannot c
   expect(await confirmedNumber(page)).toBe(number)
   await expect(warning).toBeHidden()
   await expect(cards(operator, customer)).toHaveCount(1)
-})
-
-test('orders arrived with the screen closed are new, until the operator has seen them', async ({ page, browser }) => {
-  const product = unique('Focaccina')
-  const customer = unique('Assente')
-  await (await openAdmin(browser)).addProduct(product, 300)
-  const operator = await openOperator(browser)
-  await login(page, 'cashier')
-  await order(page, product, customer)
-  const card = cards(operator, customer)
-  await expect(card).toContainText('Nuovo')
-
-  await operator.reload()
-  await expect(card).toContainText('Nuovo')
-  await operator.getByRole('button', { name: 'Mostra' }).click()
-  // Moved there once they are saved as seen.
-  await expect(operator.locator('li:focus')).toBeVisible()
-  await expect(card).toContainText('Nuovo')
-
-  await operator.reload()
-  await expect(card).toBeVisible()
-  await expect(card).not.toContainText('Nuovo')
 })

@@ -6,8 +6,9 @@ import mergeCases from '../../shared/merge-cases.json'
 import { addOne, addProduct, countOf, followPriceList, inCart, removeOne, totalCents, type Line } from './cart'
 import { changeFor } from './change'
 import { openDatabase, type LocalStore } from './local-store'
+import type { Order } from './merge'
 import { sameNameOrders } from './open-orders'
-import type { Operation } from './operations'
+import type { Operation, OrderStatus } from './operations'
 import { category, createDatabase, createDevice, createServer, createTabs, drinks, news, openApp, product } from './sync-fakes'
 
 const acqua = { productId: 1, name: 'Acqua', priceCents: 100, quantity: 2 }
@@ -250,19 +251,18 @@ describe('change', () => {
 })
 
 describe('orders with the same name', () => {
-  const evening = 'e0000000-0000-4000-8000-000000000001'
-  const order = (number: number, customer: string, eveningId = evening) => ({
-    id: String(number), eveningId, number, customer, note: null, lines: [], confirmedAt: 0, receivedAt: null, seen: false,
+  const order = (number: number, customer: string, status: OrderStatus = 'new'): Order => ({
+    id: String(number), eveningId: 'any', number, customer, note: null, lines: [], confirmedAt: 0, receivedAt: null, status, statusAt: null,
   })
-  const numbers = (customer: string, ...orders: ReturnType<typeof order>[]) =>
-    sameNameOrders(orders, evening, customer).map(({ number }) => number)
+  const numbers = (customer: string, ...orders: Order[]) => sameNameOrders(orders, customer).map(({ number }) => number)
 
   test('are found however the name is written', () => {
     expect(numbers(' zoe  ROSSI', order(1, 'Zoë Rossi'), order(2, 'Zoe'), order(3, 'Zoé rossi'))).toEqual([1, 3])
   })
 
-  test('are only those of the evening in progress', () => {
-    expect(numbers('Mario', order(1, 'Mario', 'another'), order(2, 'Mario'))).toEqual([2])
+  test('are only those still open', () => {
+    const orders = [order(1, 'Mario', 'delivered'), order(2, 'Mario', 'ready'), order(3, 'Mario', 'preparing')]
+    expect(numbers('Mario', ...orders)).toEqual([2, 3])
   })
 
   test('are none without a name', () => {
@@ -287,6 +287,8 @@ describe('merging', () => {
         confirmed_at: order.confirmedAt,
         lines: order.lines.map((line) => ({ product_id: line.productId, name: line.name, price_cents: line.priceCents, quantity: line.quantity })),
         received_at: order.receivedAt,
+        status: order.status,
+        status_at: order.statusAt,
       }))
       const evenings = (await db.evenings.toArray()).map(({ id, open }) => ({
         id,
@@ -482,22 +484,6 @@ describe('the operator', () => {
     expect(server.sent).toEqual([])
   })
 
-  test('orders are new until the operator says to have seen them, even if they arrived with the screen closed', async () => {
-    const db = createDatabase()
-    const store = createDevice('operator', db)
-    await openApp(createServer(news(2, [entry(evening), entry(order)])), store).idleFor(3000)
-    const second = { ...order!, id: uuid(), at: order!.at + 1 }
-    const seen = async (from: LocalStore) => (await from.orders()).map((shown) => shown.seen)
-    expect(await seen(store)).toEqual([false])
-
-    await store.markSeen([order!.id])
-    // Whatever arrives later about an order does not make it new again.
-    await openApp(createServer(news(4, [entry(order), entry(second)])), store).idleFor(3000)
-
-    expect(await seen(createDevice('operator', db))).toEqual([true, false])
-    expect(await store.queued()).toBe(0)
-  })
-
   test('the cashier confirms nothing', async () => {
     const server = createServer(news(2, [entry(evening), entry(order)]))
     await openApp(server, createDevice()).idleFor(3000)
@@ -550,7 +536,7 @@ describe('when the server has gone back in time', () => {
   })
 })
 
-test('after an update the orders already on the device are not new again', async () => {
+test('after an update the orders already on the device are still there, and new', async () => {
   const options = { indexedDB: new IDBFactory(), IDBKeyRange }
   const old = new Dexie('comanda', options)
   old.version(1).stores({ categories: 'id', products: 'id', queue: '++', meta: '' })
@@ -561,7 +547,7 @@ test('after an update the orders already on the device are not new again', async
   old.close()
 
   const store = createDevice('cashier', openDatabase(options))
-  expect((await store.orders()).map(({ id, seen }) => [id, seen])).toEqual([[create.id, true]])
+  expect((await store.orders()).map(({ id, status }) => [id, status])).toEqual([[create.id, 'new']])
   expect(await store.pending(10)).toEqual([create])
 })
 
@@ -608,6 +594,6 @@ test('a note this app did not understand before the update is received again', a
   await openApp(server, store).idleFor(3000)
 
   expect(server.cursors).toEqual([Number.MAX_SAFE_INTEGER, 0])
-  expect(await store.orders()).toMatchObject([{ note: 'Allergia alle noci', seen: true }])
+  expect(await store.orders()).toMatchObject([{ note: 'Allergia alle noci' }])
   expect(server.sent).toEqual([])
 })

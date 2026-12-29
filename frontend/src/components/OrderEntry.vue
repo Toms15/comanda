@@ -48,7 +48,7 @@ const count = computed(() => countAll(lines.value))
 const started = computed(() => lines.value.length > 0 || !!customer.value || !!note.value || received.value !== null)
 const sameName = computed(() =>
   // Not the one being saved, which may already be among them.
-  sameNameOrders(orders.value ?? [], props.evening.id, customer.value).filter((order) => order.id !== id.value),
+  sameNameOrders(orders.value ?? [], customer.value).filter((order) => order.id !== id.value),
 )
 
 /** What is being saved, as it was when confirmed: whatever arrives meanwhile does not change it. */

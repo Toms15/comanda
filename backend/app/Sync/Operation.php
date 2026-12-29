@@ -3,8 +3,10 @@
 namespace App\Sync;
 
 use App\Enums\OperationType;
+use App\Enums\OrderStatus;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 /**
  * Something the cashier or the operator has done, as their device wrote it. The rules are the same as in
@@ -18,6 +20,8 @@ final readonly class Operation
     private const MAX_TIME = 8_640_000_000_000_000;
 
     private const MAX_NUMBER = 999999;
+
+    private const MAX_SEQUENCE = 1_000_000;
 
     /** The largest integer JavaScript can read exactly. */
     private const MAX_PRODUCT_ID = 9_007_199_254_740_991;
@@ -106,7 +110,7 @@ final readonly class Operation
         return array_map(fn (mixed $item) => is_array($item) ? self::sortFields($item) : $item, $value);
     }
 
-    /** @return array<string, list<string>> */
+    /** @return array<string, list<mixed>> */
     private static function dataRules(OperationType $type): array
     {
         $number = ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_NUMBER];
@@ -127,6 +131,11 @@ final readonly class Operation
                 'lines.*.quantity' => ['required', 'integer:strict', 'min:1', 'max:999'],
             ],
             OperationType::OrderReceived => ['order_id' => ['bail', 'required', 'string', self::UUID]],
+            OperationType::OrderStatus => [
+                'order_id' => ['bail', 'required', 'string', self::UUID],
+                'status' => ['bail', 'required', 'string', Rule::enum(OrderStatus::class)],
+                'sequence' => ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_SEQUENCE],
+            ],
         };
     }
 }

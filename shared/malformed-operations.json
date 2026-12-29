@@ -2,7 +2,8 @@
   "bases": {
     "opening": {"id": "e0000000-0000-4000-8000-000000000001", "type": "evening.open", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730400000, "data": {"first_number": 41}},
     "order": {"id": "a0000000-0000-4000-8000-000000000001", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460000, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 41, "customer": "Zoë 🍺", "lines": [{"product_id": 1, "name": "Acqua", "price_cents": 100, "quantity": 2}, {"product_id": 2, "name": "Salamella", "price_cents": 550, "quantity": 1}]}},
-    "received": {"id": "c0000000-0000-4000-8000-000000000001", "type": "order.received", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730461000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001"}}
+    "received": {"id": "c0000000-0000-4000-8000-000000000001", "type": "order.received", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730461000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001"}},
+    "status": {"id": "f0000000-0000-4000-8000-000000000001", "type": "order.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730470000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "status": "preparing", "sequence": 1}}
   },
   "cases": [
     {"name": "unknown type", "base": "opening", "set": {"type": "order.discount"}},
@@ -38,6 +39,13 @@
     {"name": "price too high", "base": "order", "set": {"data.lines.0.price_cents": 100000}},
     {"name": "quantity zero", "base": "order", "set": {"data.lines.0.quantity": 0}},
     {"name": "quantity too high", "base": "order", "set": {"data.lines.0.quantity": 1000}},
-    {"name": "received without its order", "base": "received", "set": {"data": {}}}
+    {"name": "received without its order", "base": "received", "set": {"data": {}}},
+    {"name": "status set by the cashier", "base": "status", "set": {"author": "cashier"}},
+    {"name": "status without its order", "base": "status", "unset": ["data.order_id"]},
+    {"name": "unknown status", "base": "status", "set": {"data.status": "cancelled"}},
+    {"name": "status without a sequence", "base": "status", "unset": ["data.sequence"]},
+    {"name": "sequence zero", "base": "status", "set": {"data.sequence": 0}},
+    {"name": "sequence as text", "base": "status", "set": {"data.sequence": "1"}},
+    {"name": "sequence too high", "base": "status", "set": {"data.sequence": 1000001}}
   ]
 }

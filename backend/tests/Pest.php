@@ -61,7 +61,7 @@ function operation(string $type, array $data, array $more = []): array
     return [
         'id' => (string) Str::uuid(),
         'type' => $type,
-        'author' => $type === 'order.received' ? 'operator' : 'cashier',
+        'author' => in_array($type, ['order.received', 'order.status'], true) ? 'operator' : 'cashier',
         'device' => 'd0000000-0000-4000-8000-000000000001',
         'at' => 1786730400000,
         'data' => $data,
@@ -85,6 +85,11 @@ function order(string $evening, array $data = [], array $more = []): array
         'lines' => [['product_id' => $product, 'name' => 'Acqua', 'price_cents' => 100, 'quantity' => 2]],
         ...$data,
     ], $more);
+}
+
+function status(string $order, string $status, int $sequence, array $more = []): array
+{
+    return operation('order.status', ['order_id' => $order, 'status' => $status, 'sequence' => $sequence], $more);
 }
 
 function send(array $operations, Role $role = Role::Cashier, int $cursor = 0): TestResponse

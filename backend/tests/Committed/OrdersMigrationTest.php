@@ -60,3 +60,30 @@ test('the note is added to the orders already stored, and running it again chang
     expect(schemaOf('orders'))->toBe($expected);
     expect((array) DB::table('orders')->first())->toMatchArray([...$stored, 'note' => null]);
 });
+
+test('the status is added to the orders already stored, which are new, even after stopping at any step', function () {
+    $migration = require database_path('migrations/2026_12_29_200000_add_status_to_orders.php');
+    $expected = schemaOf('orders');
+    $stored = ['id' => 'a0000000-0000-4000-8000-000000000001', 'number' => 41, 'customer' => 'Mario'];
+    DB::table('orders')->insert($stored);
+
+    $left = PHP_INT_MAX;
+    DB::listen(function ($query) use (&$left) {
+        if (str_starts_with($query->sql, 'alter') && --$left === 0) {
+            throw new RuntimeException('Interrupted');
+        }
+    });
+    foreach ([1, 2, 3, 4] as $stop) {
+        $migration->down();
+        expect(Schema::hasColumn('orders', 'status'))->toBeFalse();
+        $left = $stop;
+        expect(fn () => $migration->up())->toThrow(RuntimeException::class);
+        $left = PHP_INT_MAX;
+
+        $migration->up();
+        $migration->up();
+
+        expect(schemaOf('orders'))->toBe($expected);
+        expect((array) DB::table('orders')->first())->toMatchArray([...$stored, 'status' => 'new', 'status_sequence' => 0, 'status_at' => null]);
+    }
+});

@@ -24,11 +24,11 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts', 'webkit.spec.ts'] },
+    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts', 'preparation.spec.ts', 'webkit.spec.ts'] },
     // Opens the evening in which the next ones work.
     { name: 'evening', testMatch: 'evening.spec.ts' },
     // After the admin's tests, which expect to find the price list empty and to change it alone.
-    { name: 'sync', testMatch: ['sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts'], dependencies: ['app', 'evening'], fullyParallel: true },
+    { name: 'sync', testMatch: ['sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts', 'preparation.spec.ts'], dependencies: ['app', 'evening'], fullyParallel: true },
     // Service worker and local database in WebKit, which is what every iPad runs.
     { name: 'webkit', testMatch: 'webkit.spec.ts', dependencies: ['app', 'evening'], use: { defaultBrowserType: 'webkit' } },
   ],

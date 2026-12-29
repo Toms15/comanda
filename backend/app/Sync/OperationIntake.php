@@ -3,6 +3,7 @@
 namespace App\Sync;
 
 use App\Enums\OperationType;
+use App\Enums\OrderStatus;
 use App\Enums\Role;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -101,6 +102,7 @@ final class OperationIntake
             OperationType::EveningOpen => $this->openEvening($operation),
             OperationType::OrderCreate => $this->createOrder($operation),
             OperationType::OrderReceived => $this->markReceived($operation),
+            OperationType::OrderStatus => $this->changeStatus($operation),
         };
     }
 
@@ -120,11 +122,7 @@ final class OperationIntake
             DB::table('evenings')->insert(['id' => $eveningId]);
             $this->flag('unknown-evening', ['evening_id' => $eveningId, 'order_id' => $operation->id]);
         }
-        foreach (DB::table('orders')->where('number', $number)->pluck('id') as $other) {
-            $pair = [$operation->id, $other];
-            sort($pair);
-            $this->flag('duplicate-number', ['number' => $number, 'order_ids' => $pair]);
-        }
+        $this->flagSameNumber($operation->id, $number);
         $this->flagNotOnSale($operation->id, array_column($lines, 'product_id'));
 
         // Something about this order may have arrived before it.
@@ -154,6 +152,39 @@ final class OperationIntake
         DB::table('orders')->updateOrInsert(['id' => $operation->data['order_id']], [
             'received_at' => min($known ?? $operation->at, $operation->at),
         ]);
+    }
+
+    /**
+     * The highest sequence counts, whatever the order of arrival. Two devices of the operator may use the same one: then the
+     * later by their clocks, then the higher id. Any rule would do, as long as every device follows the same one.
+     */
+    private function changeStatus(Operation $operation): void
+    {
+        ['order_id' => $orderId, 'status' => $status, 'sequence' => $sequence] = $operation->data;
+        $known = DB::table('orders')->where('id', $orderId)->first(['status_sequence', 'status_at', 'status_operation_id']);
+        if ($known && [$known->status_sequence, $known->status_at, $known->status_operation_id] > [$sequence, $operation->at, $operation->id]) {
+            return;
+        }
+        DB::table('orders')->updateOrInsert(['id' => $orderId], [
+            'status' => $status,
+            'status_sequence' => $sequence,
+            'status_at' => $operation->at,
+            'status_operation_id' => $operation->id,
+        ]);
+    }
+
+    /** Only while both customers are waiting: once an order is delivered its number can come back, with a new block of slips. */
+    private function flagSameNumber(string $orderId, int $number): void
+    {
+        $delivered = OrderStatus::Delivered->value;
+        if (DB::table('orders')->where('id', $orderId)->where('status', $delivered)->exists()) {
+            return;
+        }
+        foreach (DB::table('orders')->where('number', $number)->where('status', '!=', $delivered)->pluck('id') as $other) {
+            $pair = [$orderId, $other];
+            sort($pair);
+            $this->flag('duplicate-number', ['number' => $number, 'order_ids' => $pair]);
+        }
     }
 
     /** @param list<int> $productIds */

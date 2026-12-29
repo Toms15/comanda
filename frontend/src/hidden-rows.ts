@@ -10,7 +10,10 @@ export function useHiddenRows(box: Readonly<Ref<HTMLElement | null>>, rows: () =
   const count = () => {
     if (!box.value) return Object.assign(hidden, { above: 0, below: 0 })
     const { top, bottom } = box.value.getBoundingClientRect()
-    const items = [...box.value.querySelectorAll('li')].map((item) => item.getBoundingClientRect())
+    const items = [...box.value.querySelectorAll('li')]
+      // A row may hold a list of its own.
+      .filter((item) => !item.parentElement!.closest('li'))
+      .map((item) => item.getBoundingClientRect())
     hidden.above = items.filter((item) => item.top < top - TOLERANCE).length
     hidden.below = items.filter((item) => item.top >= top - TOLERANCE && item.bottom > bottom + TOLERANCE).length
   }

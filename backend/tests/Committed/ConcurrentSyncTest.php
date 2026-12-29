@@ -105,3 +105,35 @@ test('the same order sent at the same time by two tabs is stored once, and both 
     expect(DB::table('order_lines')->count())->toBe(1);
     expect(DB::table('anomalies')->where('type', 'content-mismatch')->count())->toBe(0);
 });
+
+test('two devices of the operator changing the same order at the same time leave the highest sequence', function () {
+    $operator = User::factory()->create(['role' => Role::Operator]);
+    $order = order('e0000000-0000-4000-8000-000000000001');
+    send([$order])->assertOk();
+    $change = fn (string $status, int $sequence) => $this->actingAs($operator)
+        ->postJson('/api/sync', ['cursor' => 0, 'role' => 'operator', 'operations' => [status($order['id'], $status, $sequence)]])
+        ->assertOk()->assertJsonCount(1, 'accepted');
+    [$test, $first] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    stream_set_timeout($test, 10);
+    stream_set_timeout($first, 10);
+
+    // The highest one is written but not committed when the other device looks at the order.
+    $highest = inAnotherProcess(function () use ($change, $first) {
+        DB::listen(function ($query) use ($first) {
+            if (str_starts_with($query->sql, 'update `orders`')) {
+                fwrite($first, "written\n");
+                fgets($first);
+            }
+        });
+        $change('delivered', 3);
+    });
+    expect(fgets($test))->toBe("written\n");
+    $lower = inAnotherProcess(fn () => $change('preparing', 2));
+    usleep(300_000);
+    fwrite($test, "commit\n");
+    pcntl_waitpid($highest, $status);
+    pcntl_waitpid($lower, $status);
+
+    expect(DB::table('sync_log')->count())->toBe(3);
+    expect((array) DB::table('orders')->first())->toMatchArray(['status' => 'delivered', 'status_sequence' => 3]);
+});

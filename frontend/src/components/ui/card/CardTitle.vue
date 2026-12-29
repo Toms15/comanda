@@ -3,7 +3,7 @@ import type { HTMLAttributes } from "vue"
 import { cn } from "cn"
 
 const props = withDefaults(defineProps<{
-  as?: "h1" | "h2" | "h3"
+  as?: "h1" | "h2" | "h3" | "h4"
   class?: HTMLAttributes["class"]
 }>(), {
   as: "h3",

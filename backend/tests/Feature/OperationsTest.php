@@ -46,6 +46,8 @@ function serverState(): array
                 'quantity' => $line->quantity,
             ])->all(),
             'received_at' => $order->received_at,
+            'status' => $order->status,
+            'status_at' => $order->status_at,
         ])->all(),
     ];
 }
@@ -95,6 +97,7 @@ test('each role can only send its own types of operation', function (array $oper
     'evening.open' => fn () => [opening(), Role::Cashier],
     'order.create' => fn () => [order((string) Str::uuid()), Role::Cashier],
     'order.received' => fn () => [operation('order.received', ['order_id' => (string) Str::uuid()]), Role::Operator],
+    'order.status' => fn () => [status((string) Str::uuid(), 'preparing', 1), Role::Operator],
 ]);
 
 test('operations of a device that has not noticed a change of user are not even looked at', function () {
@@ -204,6 +207,25 @@ test('an order is never refused for its number, its products or its prices, only
         ['not-on-sale', ['order_id' => $second['id'], 'product_ids' => [$inactive->id, $hidden->id, 999_999]]],
     ]);
 });
+
+test('two orders with the same number are an anomaly only while both customers are waiting', function (array $statuses, bool $reported) {
+    $evening = opening();
+    $first = order($evening['id']);
+    $second = order($evening['id']);
+    send([$evening, $first])->assertOk();
+    foreach ($statuses as $index => [$which, $status]) {
+        send([status([$first, $second][$which]['id'], $status, $index + 1)], Role::Operator)->assertOk();
+    }
+    send([$second])->assertOk()->assertJson(['accepted' => [$second['id']]]);
+
+    expect(serverState()['orders'])->toHaveCount(2);
+    expect(array_column(anomalies(), 0))->toBe($reported ? ['duplicate-number'] : []);
+})->with([
+    'the other is ready' => [[[0, 'ready']], true],
+    'the other is delivered' => [[[0, 'delivered']], false],
+    'the other was delivered by mistake' => [[[0, 'delivered'], [0, 'ready']], true],
+    'this one is already delivered' => [[[1, 'delivered']], false],
+]);
 
 test('operations reach the other device exactly as they were sent', function () {
     $evening = opening();

@@ -3,7 +3,7 @@ import type { Line } from './cart'
 import { currentEvening, merge, operationsOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord } from './merge'
 import { nextNumber } from './numbering'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
-import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, operation as operationSchema, type Operation } from './operations'
+import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, operation as operationSchema, type Operation, type OrderStatus } from './operations'
 import type { Role } from './session'
 import { movementsOf, sumOf, type Movement } from './stock'
 import type { Answers, SyncPage } from './sync-page'
@@ -17,6 +17,11 @@ export type SyncState = {
 
 /** The last slip used on this device, saved with its order. */
 type Numbering = { evening: string; last: number }
+
+/** What the operator has done last on this device: `id` is that of its operation. */
+type SavedMove = { id: string; orderId: string; from: OrderStatus }
+/** The last move, to say which order goes back and where. */
+export type LastMove = SavedMove & { to: OrderStatus; number: number; customer: string }
 
 /** Two copies of what is in the record, only to search by it. */
 type OrderRow = OrderRecord & {
@@ -58,8 +63,12 @@ export type LocalStore = {
   /** Does nothing if there is already one open. */
   openEvening: (firstNumber: number) => Promise<void>
   confirmOrder: (order: NewOrder) => Promise<void>
-  /** The operator has noticed these orders. It stays on this device. */
-  markSeen: (orderIds: string[]) => Promise<void>
+  /** Does nothing if the order is no longer where the operator saw it: so a second tap never moves it twice. */
+  moveOrder: (orderId: string, from: OrderStatus, to: OrderStatus) => Promise<void>
+  /** The last move made on this device, until it is undone or another device moves the same order. */
+  lastMove: () => Promise<LastMove | null>
+  /** Puts the order back where it was before this move, or does nothing if that is no longer the last one. */
+  undoMove: (id: string) => Promise<void>
 
   queued: () => Promise<number>
   refused: () => Promise<number>
@@ -86,8 +95,8 @@ export function openDatabase(options?: DexieOptions): Database {
   const db = new Dexie('comanda', options) as Database
   db.version(1).stores({ categories: 'id', products: 'id', queue: '++', meta: '' })
   db.version(2).stores({ evenings: 'id', orders: 'id, evening, unconfirmed', queue: '++, id', refused: 'id' })
-  // What was already on the device before the orders could be marked is not news.
-  db.version(3).upgrade((transaction) => transaction.table<OrderRow>('orders').toCollection().modify({ seen: true }))
+  // `seen` was a mark for new orders, no longer used: now they are those nobody has started to prepare.
+  db.version(3).upgrade((transaction) => transaction.table('orders').toCollection().modify({ seen: true }))
   // The previous app dropped the notes it received, and its cursor is already past them. With a cursor the server does not
   // have, everything is received again and replaced at once: see `rebuild`.
   db.version(4).upgrade(async (transaction) => {
@@ -145,6 +154,21 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     const operation = operationSchema.parse({ id, type, author, device, at: now(), data })
     await apply(operation, false)
     await db.queue.add(operation)
+    return operation.id
+  }
+
+  /** Always with a higher sequence than any known: what was done before stays in the log. */
+  const setStatus = (order: OrderRow, status: OrderStatus) => {
+    const sequence = (order.status?.data.sequence ?? 0) + 1
+    return perform('order.status', 'operator', { order_id: order.id, status, sequence })
+  }
+
+  const readLastMove = async (): Promise<LastMove | null> => {
+    const move = (await db.meta.get('lastMove')) as SavedMove | undefined
+    const order = move && (await db.orders.get(move.orderId))
+    if (!order?.create || order.status?.id !== move?.id) return null
+    const { number, customer } = order.create.data
+    return { ...move!, to: order.status!.data.status, number, customer }
   }
 
   /** The operator's device tells that it has the orders, however they got here. */
@@ -230,9 +254,21 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         await db.meta.put({ evening: evening.id, last: number } satisfies Numbering, 'numbering')
       }),
 
-    markSeen: async (orderIds) => {
-      await db.orders.where('id').anyOf(orderIds).modify({ seen: true })
-    },
+    moveOrder: (orderId, from, to) =>
+      db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
+        const order = await db.orders.get(orderId)
+        if (!order?.create || (order.status?.data.status ?? 'new') !== from) return
+        const id = await setStatus(order, to)
+        await db.meta.put({ id, orderId, from } satisfies SavedMove, 'lastMove')
+      }),
+    lastMove: () => db.transaction('r', db.orders, db.meta, readLastMove),
+    undoMove: (id) =>
+      db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
+        const move = await readLastMove()
+        if (move?.id !== id) return
+        await setStatus((await db.orders.get(move.orderId))!, move.from)
+        await db.meta.delete('lastMove')
+      }),
 
     queued: () => db.queue.count(),
     refused: () => db.refused.count(),

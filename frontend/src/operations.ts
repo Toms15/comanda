@@ -5,6 +5,11 @@ export const MAX_NUMBER = 999_999
 export const MAX_CUSTOMER_LENGTH = 40
 export const MAX_NOTE_LENGTH = 140
 export const MAX_QUANTITY = 999
+const MAX_SEQUENCE = 1_000_000
+
+/** Where the operator has got to with an order, one step after the other. */
+export const ORDER_STATUSES = ['new', 'preparing', 'ready', 'delivered'] as const
+export type OrderStatus = (typeof ORDER_STATUSES)[number]
 
 const uuid = z.string().check(z.regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/))
 const integer = (min: number, max: number) => z.int().check(z.minimum(min), z.maximum(max))
@@ -57,10 +62,19 @@ const orderReceived = z.object({
   data: z.object({ order_id: uuid }),
 })
 
+/** The highest sequence of an order counts: going back is one more, never the removal of the last. */
+const orderStatus = z.object({
+  ...base,
+  type: z.literal('order.status'),
+  author: operator,
+  data: z.object({ order_id: uuid, status: z.enum(ORDER_STATUSES), sequence: integer(1, MAX_SEQUENCE) }),
+})
+
 /** Something the cashier or the operator has done, exactly as it is saved, queued and sent. It never changes. */
-export const operation = z.discriminatedUnion('type', [eveningOpen, orderCreate, orderReceived])
+export const operation = z.discriminatedUnion('type', [eveningOpen, orderCreate, orderReceived, orderStatus])
 
 export type EveningOpen = z.infer<typeof eveningOpen>
 export type OrderCreate = z.infer<typeof orderCreate>
 export type OrderReceived = z.infer<typeof orderReceived>
+export type OrderStatusChange = z.infer<typeof orderStatus>
 export type Operation = z.infer<typeof operation>

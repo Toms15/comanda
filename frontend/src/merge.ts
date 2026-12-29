@@ -1,5 +1,5 @@
 import type { Line } from './cart'
-import type { EveningOpen, Operation, OrderCreate, OrderReceived } from './operations'
+import type { EveningOpen, Operation, OrderCreate, OrderReceived, OrderStatus, OrderStatusChange } from './operations'
 
 // A record is what is known so far about one evening or one order: each operation fills in its own part. So nothing
 // depends on the order of arrival, and what arrives before the thing it refers to simply waits in its record.
@@ -12,8 +12,8 @@ export type OrderRecord = {
   id: string
   create?: OrderCreate
   received?: OrderReceived
-  /** The operator has noticed it. Known only to this device, and kept whatever arrives later. */
-  seen?: true
+  /** The one that counts. Without it the order is new. */
+  status?: OrderStatusChange
 }
 export type Records = { evening?: EveningRecord; order?: OrderRecord }
 
@@ -28,8 +28,9 @@ export type Order = {
   confirmedAt: number
   /** By the clock of the operator's device, or null until the operator has it. */
   receivedAt: number | null
-  /** The operator has noticed it, on this device. */
-  seen: boolean
+  status: OrderStatus
+  /** By the clock of the operator's device, or null if nothing has been done yet. */
+  statusAt: number | null
 }
 
 /** The ids of the records an operation is about. */
@@ -40,6 +41,7 @@ export function subjects(operation: Operation): { evening?: string; order?: stri
     case 'order.create':
       return { evening: operation.data.evening_id, order: operation.id }
     case 'order.received':
+    case 'order.status':
       return { order: operation.data.order_id }
   }
 }
@@ -65,6 +67,10 @@ export function merge(operation: Operation, known: Records, fromServer: boolean)
       const id = operation.data.order_id
       return { order: { ...known.order, id, received: earliest(known.order?.received, operation) } }
     }
+    case 'order.status': {
+      const id = operation.data.order_id
+      return { order: { ...known.order, id, status: highest(known.order?.status, operation) } }
+    }
   }
 }
 
@@ -74,14 +80,24 @@ function earliest(known: OrderReceived | undefined, other: OrderReceived): Order
   return other.at < known.at || (other.at === known.at && other.id < known.id) ? other : known
 }
 
+/**
+ * The highest sequence counts. Two devices of the operator may use the same one: then the later by their clocks, then the
+ * higher id. Any rule would do, as long as everybody follows the same one.
+ */
+function highest(known: OrderStatusChange | undefined, other: OrderStatusChange): OrderStatusChange {
+  if (!known) return other
+  const difference = other.data.sequence - known.data.sequence || other.at - known.at
+  return difference > 0 || (difference === 0 && other.id >= known.id) ? other : known
+}
+
 /** The operations a record is made of. */
 export const operationsOf = ({ evening, order }: Records): Operation[] =>
-  [evening?.open, order?.create, order?.received].filter((operation) => operation !== undefined)
+  [evening?.open, order?.create, order?.received, order?.status].filter((operation) => operation !== undefined)
 
 /** Oldest first. */
 export function toOrders(records: OrderRecord[]): Order[] {
   return records
-    .flatMap(({ id, create, received, seen }) => {
+    .flatMap(({ id, create, received, status }) => {
       if (!create) return []
       const { evening_id: eveningId, number, customer, note = null, lines } = create.data
       return {
@@ -98,7 +114,8 @@ export function toOrders(records: OrderRecord[]): Order[] {
         })),
         confirmedAt: create.at,
         receivedAt: received?.at ?? null,
-        seen: seen === true,
+        status: status?.data.status ?? 'new',
+        statusAt: status?.at ?? null,
       }
     })
     .sort((a, b) => a.confirmedAt - b.confirmedAt || a.number - b.number || (a.id < b.id ? -1 : 1))
