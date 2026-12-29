@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onScopeDispose, shallowRef, useTemplateRef, watch } from 'vue'
 import { TriangleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import type { CartChange } from '../cart'
@@ -16,14 +16,14 @@ const emit = defineEmits<{ seen: [changes: CartChange[]] }>()
 /** Those that have been on the screen long enough. Only these can be acknowledged, whatever arrives in the meantime. */
 const read = shallowRef<CartChange[]>([])
 const allRead = computed(() => props.changes.every((change) => read.value.includes(change)))
-watch(
-  () => props.changes,
-  (changes, _before, onCleanup) => {
-    const timer = setTimeout(() => (read.value = changes), READ_MS)
-    onCleanup(() => clearTimeout(timer))
-  },
-  { immediate: true },
-)
+let timer: ReturnType<typeof setTimeout> | undefined
+/** From the start at every tap too: whoever is still tapping was using what is now behind the notice. */
+function startReading() {
+  clearTimeout(timer)
+  if (!allRead.value) timer = setTimeout(() => (read.value = props.changes), READ_MS)
+}
+watch(() => props.changes, startReading, { immediate: true })
+onScopeDispose(() => clearTimeout(timer))
 
 const list = useTemplateRef<HTMLElement>('list')
 const hidden = useHiddenRows(list, () => props.changes)
@@ -31,7 +31,7 @@ const hidden = useHiddenRows(list, () => props.changes)
 
 <template>
   <!-- The button is on the left: + and − are always on the right, so it never comes up under a finger that is using them. -->
-  <div role="alert" class="flex flex-col gap-2 rounded-xl border-2 border-foreground bg-note p-3 shadow-lg">
+  <div role="alert" class="flex flex-col gap-2 rounded-xl border-2 border-foreground bg-note p-3 shadow-lg" @pointerdown="startReading">
     <p class="flex items-center gap-2 text-xl leading-tight font-bold">
       <TriangleAlert aria-hidden="true" class="size-7 shrink-0" />
       {{ changes.length === 1 ? '1 modifica' : `${changes.length} modifiche` }} al listino

@@ -1,13 +1,15 @@
 import { expect, test } from '@playwright/test'
-import { openAdmin } from './admin'
+import { closeOtherDevices, openAdmin } from './admin'
+import { unique } from './cashier'
 import { login } from './login'
 
-const product = `Raviola ${Math.random().toString(36).slice(2, 7)}`
+test.afterEach(closeOtherDevices)
 
 test('in the engine of the iPads, an order made offline survives a reload and is sent later', async ({ page, context, browser }) => {
+  const product = unique('Raviola')
   await (await openAdmin(browser)).addProduct(product, 300)
   await login(page, 'cashier')
-  const tile = page.getByRole('button', { name: product })
+  const tile = page.getByRole('button', { name: product }).and(page.locator('ul button.text-left'))
   await expect(tile).toBeVisible()
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
 

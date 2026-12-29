@@ -180,7 +180,8 @@ function next() {
   <OrderConfirmation v-if="confirmed" v-model:received="received" :order="confirmed" :settling="settling" @next="next" />
 
   <div v-show="!confirmed" :inert="settling" class="mb-6 lg:mb-0 lg:grid lg:min-h-0 lg:grow lg:grid-cols-[1fr_26rem] lg:grid-rows-[minmax(0,1fr)_auto] lg:gap-x-6">
-    <div ref="products" class="min-w-0 lg:-m-1 lg:overflow-y-auto lg:p-1">
+    <!-- `relative` wherever something scrolls: text for screen readers is positioned, and would otherwise stretch the page. -->
+    <div ref="products" class="relative min-w-0 lg:-m-1 lg:overflow-y-auto lg:p-1">
       <ProductGrid :categories="priceList" :lines="lines" @add="add" />
     </div>
 
@@ -190,12 +191,12 @@ function next() {
       class="scroll-mb-4 lg:row-span-2 lg:min-h-0"
       :style="keyboard && { height: `${room.height}px` }"
     >
-      <!-- As tall as the screen, so the button stays still while the cart fills up. With the keyboard open, only what is
+      <!-- As tall as the screen, or more if the screen is too low, so the button stays still while the cart fills up. With the keyboard open, only what is
            needed to type and confirm, in the part of the screen left free. -->
       <Card
         :class="[
           'gap-2.5 px-4 py-3',
-          keyboard ? 'fixed z-20 overflow-y-auto shadow-xl' : 'lg:h-full',
+          keyboard ? 'fixed z-20 overflow-y-auto shadow-xl' : 'relative lg:h-full lg:min-h-fit',
         ]"
         :style="keyboard && { top: `${keyboard.top + 8}px`, height: `${keyboard.height - 16}px`, width: `${room.width}px` }"
       >

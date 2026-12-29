@@ -29,7 +29,7 @@ test('wrong credentials are explained and logging out closes the area', async ({
   await expect(page.getByRole('alert')).toHaveText('Nome utente o password non corretti. Controlla e riprova.')
 
   await login(page, 'cashier')
-  await page.getByRole('button', { name: 'Esci' }).click()
+  await page.getByRole('button', { name: 'Esci', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Accedi a Comanda' })).toBeVisible()
 
   await page.goto('/cassa')
@@ -63,10 +63,10 @@ test('an old problem disappears as soon as the user tries again', async ({ page 
   await expect(page.getByRole('heading', { name: 'Cassa' })).toBeVisible()
 
   await page.route('**/api/logout', (route) => route.abort())
-  await page.getByRole('button', { name: 'Esci' }).click()
+  await page.getByRole('button', { name: 'Esci', exact: true }).click()
   await expect(problem).toBeVisible()
 
   await page.route('**/api/logout', () => {})
-  await page.getByRole('button', { name: 'Esci' }).click()
+  await page.getByRole('button', { name: 'Esci', exact: true }).click()
   await expect(problem).toBeHidden()
 })

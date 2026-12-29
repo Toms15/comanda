@@ -1,6 +1,8 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { openAdmin } from './admin'
+import { closeOtherDevices, openAdmin } from './admin'
 import { login } from './login'
+
+test.afterEach(closeOtherDevices)
 
 const bar = (page: Page) => page.getByRole('region', { name: 'Sincronizzazione' })
 /** The visible state, not the text for screen readers. */
@@ -100,7 +102,7 @@ test('when another tab signs in as admin, this one follows and stops syncing', a
   await expect(state(page)).toHaveText('Online')
   const other = await context.newPage()
   await other.goto('/')
-  await other.getByRole('button', { name: 'Esci' }).click()
+  await other.getByRole('button', { name: 'Esci', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Accedi a Comanda' })).toBeVisible()
   await login(other, 'admin')
   await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible()

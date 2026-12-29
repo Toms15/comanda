@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { openAdmin } from './admin'
+import { closeOtherDevices, openAdmin } from './admin'
 import {
   cards,
   cart,
@@ -18,6 +18,8 @@ import {
   unique,
 } from './cashier'
 import { login } from './login'
+
+test.afterEach(closeOtherDevices)
 
 test('an order reaches the operator within 5 seconds, and the cashier sees what was confirmed', async ({ page, browser }) => {
   const product = unique('Panino')
@@ -303,7 +305,13 @@ for (const [device, width, height, left] of [
     await page.setViewportSize({ width, height })
     await login(page, 'cashier')
     await tile(page, product).click()
-    const before = await cart(page).boundingBox()
+    // From the products, which the other tests make longer in the meantime.
+    const place = () =>
+      cart(page).evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        return { x, width, height, below: y - element.previousElementSibling!.getBoundingClientRect().bottom }
+      })
+    const before = await place()
     const top = height - left - 60
     await setKeyboard(page, left, top)
 
@@ -315,7 +323,7 @@ for (const [device, width, height, left] of [
       }).toPass({ timeout: 2000 })
     }
     await setKeyboard(page, height, 0)
-    expect(await cart(page).boundingBox()).toEqual(before)
+    expect(await place()).toEqual(before)
   })
 }
 

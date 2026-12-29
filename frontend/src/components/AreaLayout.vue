@@ -39,7 +39,7 @@ async function logout() {
       <AlertDescription>{{ problem }}</AlertDescription>
     </Alert>
   </div>
-  <main :class="['grow p-6', fill && 'lg:flex lg:min-h-[30rem] lg:basis-0 lg:flex-col lg:overflow-y-auto lg:py-3']">
+  <main :class="['grow p-6', fill && 'relative lg:flex lg:min-h-0 lg:basis-0 lg:flex-col lg:overflow-y-auto lg:py-3']">
     <slot />
     <Button as-child variant="outline" :class="fill && 'lg:hidden'">
       <RouterLink to="/prova-qr">Prova lettura QR</RouterLink>

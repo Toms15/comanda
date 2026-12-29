@@ -1,15 +1,20 @@
-import { expect, type Browser } from '@playwright/test'
+import { expect, type Browser, type BrowserContext } from '@playwright/test'
 import { login } from './login'
 
-/** The test server answers one request at a time: on a busy machine it can stay still for some seconds. */
-export const FROM_SERVER = { timeout: 15_000 }
+/**
+ * Closes the devices a test has opened besides its own: Playwright leaves them open until the browser is closed. They would
+ * go on syncing during the next tests, slower and slower for the browser and for the server.
+ */
+export const closeOtherDevices = async ({ browser, context }: { browser: Browser; context: BrowserContext }) => {
+  await Promise.all(browser.contexts().filter((other) => other !== context).map((other) => other.close()))
+}
 
 /** Changes the price list as the admin's device does, from a session of its own. */
 export async function openAdmin(browser: Browser) {
   const context = await browser.newContext()
   const page = await context.newPage()
   await login(page, 'admin')
-  await expect(page.getByRole('heading', { name: 'Listino' })).toBeVisible(FROM_SERVER)
+  await expect(page.getByRole('heading', { name: 'Listino' })).toBeVisible()
 
   const send = async (method: string, path: string, data: unknown) => {
     const token = (await context.cookies()).find(({ name }) => name === 'XSRF-TOKEN')!.value

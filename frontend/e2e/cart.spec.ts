@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
-import { FROM_SERVER, openAdmin } from './admin'
+import { closeOtherDevices, openAdmin } from './admin'
 import {
   cart,
   confirmation,
@@ -13,6 +13,8 @@ import {
   unique,
 } from './cashier'
 import { login } from './login'
+
+test.afterEach(closeOtherDevices)
 
 const SCREENS = {
   'iPad 10.2': { width: 1080, height: 810, keyboard: 400 },
@@ -50,7 +52,7 @@ test('a change that arrives just before the tap on «Ho visto» is not taken as 
   const { products, changes } = await fillCart(page, browser, SCREENS['iPad 10.2'], 2)
   await nameField(page).fill('Mario')
   await changes[0]!({ price_cents: 600 })
-  await expect(notice(page)).toContainText(`${products[0]}: ora 6,00 €`, FROM_SERVER)
+  await expect(notice(page)).toContainText(`${products[0]}: ora 6,00 €`)
   await expect(page.getByRole('button', { name: 'Ho visto' })).toBeEnabled()
 
   // The finger comes down in the very moment the second one appears.
@@ -64,7 +66,7 @@ test('a change that arrives just before the tap on «Ho visto» is not taken as 
     }).observe(document.body, { subtree: true, childList: true, characterData: true })
   }, `${products[1]}: ora`)
   await changes[1]!({ price_cents: 700 })
-  await expect(page).toHaveTitle('toccato', FROM_SERVER)
+  await expect(page).toHaveTitle('toccato')
   await expect(notice(page)).toContainText('2 modifiche al listino')
   await expect(notice(page)).toContainText(`${products[1]}: ora 7,00 €`)
   await expect(confirmButton(page)).toHaveCount(0)
@@ -83,7 +85,7 @@ for (const [device, screen] of Object.entries(SCREENS)) {
     const before = await boxes(steppers)
 
     for (const change of changes) await change({ price_cents: 600 })
-    await expect(notice(page)).toContainText('8 modifiche al listino', FROM_SERVER)
+    await expect(notice(page)).toContainText('8 modifiche al listino')
     const button = page.getByRole('button', { name: 'Ho visto' })
     await expect(button).toBeEnabled()
     expect(await whole(button)).toBe(true)
@@ -250,3 +252,62 @@ test('while saving, the number stays the one confirmed even if the next one chan
   await expect(confirmation(page)).toBeVisible()
   expect(await confirmedNumber(page)).toBe(number)
 })
+
+for (const [device, screen] of Object.entries(SCREENS)) {
+  test(`${device}: repeated taps where «Ho visto» comes up do not dismiss what nobody has read`, async ({ page, browser }) => {
+    const { changes } = await fillCart(page, browser, screen, 1)
+    // Every 250 ms, on whatever is there. Inside the page, or a slow machine would leave enough time to read.
+    await page.evaluate(() => {
+      const tap = (left: number) => {
+        const button = [...document.querySelectorAll('[role=alert] button')].find((item) => item.textContent!.includes('Ho visto'))
+        if (!button) return void (document.title = 'chiuso')
+        const { x, y, width, height } = button.getBoundingClientRect()
+        const target = document.elementFromPoint(x + width / 2, y + height / 2)!
+        for (const type of ['pointerdown', 'pointerup']) target.dispatchEvent(new PointerEvent(type, { bubbles: true }))
+        target.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        if (left > 0) setTimeout(tap, 250, left - 1)
+        else document.title = 'finito'
+      }
+      new MutationObserver((_, observer) => {
+        if (!document.querySelector('[role=alert]')) return
+        observer.disconnect()
+        setTimeout(tap, 250, 8)
+      }).observe(document.body, { subtree: true, childList: true })
+    })
+    await changes[0]!({ price_cents: 600 })
+    // The change takes up to 5 seconds to arrive, and the taps two more.
+    await expect(page).toHaveTitle(/chiuso|finito/, { timeout: 10_000 })
+    await expect(page).toHaveTitle('finito')
+    await expect(notice(page)).toBeVisible()
+
+    // Once read, one tap is enough.
+    await page.getByRole('button', { name: 'Ho visto' }).click()
+    await expect(notice(page)).toHaveCount(0)
+  })
+}
+
+for (const [screen, width, height, text] of [
+  ['iPad 10.2', 1080, 810, '100%'],
+  ['a low screen', 1024, 600, '100%'],
+  ['larger text', 1080, 810, '150%'],
+] as const) {
+  test(`${screen}: the page never scrolls away, and «Conferma» stays inside the cart`, async ({ page, browser }) => {
+    const { products } = await fillCart(page, browser, { width, height, keyboard: 0 }, 9)
+    await page.addStyleTag({ content: `html { font-size: ${text} }` })
+    // In the cart, but far below what is in sight.
+    await tile(page, products[0]!).scrollIntoViewIfNeeded()
+    const excess = () => page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+    await expect.poll(excess).toBeLessThanOrEqual(0)
+
+    const [card] = await boxes(cart(page).locator('[data-slot=card]'))
+    const [button] = await boxes(confirmButton(page))
+    expect(button!.bottom).toBeLessThanOrEqual(card!.bottom)
+    await confirmButton(page).scrollIntoViewIfNeeded()
+    await expect(confirmButton(page)).toBeInViewport({ ratio: 1 })
+
+    await nameField(page).fill('Mario')
+    await confirmButton(page).click()
+    await expect(confirmation(page)).toBeVisible()
+    if (text === '100%' && height > 800) await expect.poll(excess).toBeLessThanOrEqual(0)
+  })
+}
