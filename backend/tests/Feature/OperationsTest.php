@@ -89,6 +89,7 @@ function serverState(): array
             'evening_id' => $order->evening_id,
             'number' => $order->number,
             'customer' => $order->customer,
+            'note' => $order->note,
             'confirmed_at' => $order->confirmed_at,
             'lines' => $lines[$order->id]->map(fn ($line) => [
                 'product_id' => $line->product_id,
@@ -224,13 +225,27 @@ test('an id already used by another type of operation is an anomaly', function (
     expect(array_column(anomalies(), 0))->toBe(['content-mismatch']);
 });
 
-test('the customer name does not count as content, because it can be removed later', function () {
-    $order = order((string) Str::uuid());
+test('name and note do not count as content, because they can be removed later', function (array $first, array $again) {
+    $order = order((string) Str::uuid(), $first);
     send([$order])->assertOk();
-    send([[...$order, 'data' => [...$order['data'], 'customer' => 'Luigi']]])->assertOk();
+    send([[...$order, 'data' => [...order('', [])['data'], 'evening_id' => $order['data']['evening_id'], ...$again]]])->assertOk();
 
-    expect(serverState()['orders'][0]['customer'])->toBe('Mario');
+    expect(serverState()['orders'][0])->toMatchArray(['customer' => 'Mario', 'note' => $first['note'] ?? null]);
     expect(array_column(anomalies(), 0))->toBe(['unknown-evening']);
+})->with([
+    'another name' => [[], ['customer' => 'Luigi']],
+    'another note' => [['note' => 'Senza cipolla'], ['note' => 'Allergia']],
+    'the note removed' => [['note' => 'Senza cipolla'], []],
+    'a note where there was none' => [[], ['note' => 'Senza cipolla']],
+]);
+
+test('a note never ends up among the anomalies', function () {
+    $order = order((string) Str::uuid(), ['note' => 'Segretissima']);
+    send([$order])->assertOk();
+    send([[...$order, 'at' => 1]])->assertOk();
+
+    expect(array_column(anomalies(), 0))->toBe(['unknown-evening', 'content-mismatch']);
+    expect(DB::table('anomalies')->pluck('data')->join(''))->not->toContain('Segretissima');
 });
 
 test('an order of an unknown evening is stored, and the evening is completed later', function () {
@@ -267,7 +282,7 @@ test('an order is never refused for its number, its products or its prices, only
 
 test('operations reach the other device exactly as they were sent', function () {
     $evening = opening();
-    $order = order($evening['id'], ['customer' => "  \u{200B}Zoë 🍺 "]);
+    $order = order($evening['id'], ['customer' => "  \u{200B}Zoë 🍺 ", 'note' => ' Senza  sale ']);
     send([$evening, $order])->assertOk();
 
     $page = send([], Role::Operator)->assertOk()->json();
@@ -300,9 +315,9 @@ test('requests the server cannot make sense of are refused whole', function (arr
     'no role' => fn () => ['operations' => [opening()]],
 ]);
 
-test('an operation the server cannot save does not stop the others, and its error never quotes the customer', function () {
+test('an operation the server cannot save does not stop the others, and its error never quotes the name or the note', function () {
     $evening = opening();
-    $broken = order($evening['id'], ['customer' => 'Segretissimo']);
+    $broken = order($evening['id'], ['customer' => 'Segretissimo', 'note' => 'Riservata']);
     $order = order($evening['id'], ['number' => 2]);
     // Its place in the log is taken just after looking for it: the query that fails is the one that holds the name.
     $failing = true;
@@ -315,7 +330,7 @@ test('an operation the server cannot save does not stop the others, and its erro
     // Neither accepted nor refused: the device keeps it.
     $log = logFileOf(fn () => send([$evening, $broken, $order])->assertOk()->assertJson(['accepted' => [$evening['id'], $order['id']], 'refused' => []]));
     expect(loggedOperations())->toEqual([$evening, $order]);
-    expect($log)->toContain($broken['id'])->not->toContain('Segretissimo');
+    expect($log)->toContain($broken['id'])->not->toContain('Segretissimo')->not->toContain('Riservata');
 
     send([$broken])->assertOk()->assertJson(['accepted' => [$broken['id']]]);
     expect(serverState()['orders'])->toHaveCount(2);

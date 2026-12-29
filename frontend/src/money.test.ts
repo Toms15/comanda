@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { formatPrice, parsePrice } from './money'
+import { formatPrice, parseAmount, parsePrice } from './money'
 
 describe('typing a price', () => {
   test.each([
@@ -52,4 +52,23 @@ test.each([
 ])('%i cents are shown as %s, which can be typed again', (cents, text) => {
   expect(formatPrice(cents)).toBe(text)
   expect(parsePrice(text)).toEqual({ cents })
+})
+
+describe('typing the amount received', () => {
+  test.each([
+    ['37,50', 3750],
+    ['200', 20_000],
+    ['1500 €', 150_000],
+  ])('%j is %i cents', (text, cents) => {
+    expect(parseAmount(text)).toEqual({ cents })
+  })
+
+  test.each([
+    ['', "Scrivi l'importo ricevuto, per esempio 37,50."],
+    ['1.000', 'Scrivi al massimo due cifre dopo la virgola, per esempio 37,50.'],
+    ['venti', 'Importo non valido. Scrivi solo cifre e virgola, per esempio 37,50.'],
+    ['20000', "L'importo massimo è 9999,99 €. Controlla la virgola."],
+  ])('%j is refused with what to do', (text, problem) => {
+    expect(parseAmount(text)).toEqual({ problem })
+  })
 })

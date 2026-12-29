@@ -11,6 +11,9 @@ function schemaOf(string ...$tables): array
 test('the migration can run again after stopping at any step, and keeps what is already stored', function () {
     $migration = require database_path('migrations/2026_12_28_200000_create_orders.php');
     $tables = ['sync_log', 'evenings', 'orders', 'order_lines', 'anomalies'];
+    // Only what this migration makes, without the later ones.
+    $migration->down();
+    $migration->up();
     $expected = schemaOf(...$tables);
 
     $left = PHP_INT_MAX;
@@ -42,4 +45,18 @@ test('the migration can run again after stopping at any step, and keeps what is 
         expect(DB::table('evenings')->count())->toBe($stored ? 1 : 0);
     } while ($interrupted && $stops < 20);
     expect($stops)->toBeGreaterThan(6)->toBeLessThan(20);
+});
+
+test('the note is added to the orders already stored, and running it again changes nothing', function () {
+    $migration = require database_path('migrations/2026_12_29_000000_add_note_to_orders.php');
+    $expected = schemaOf('orders');
+    $migration->down();
+    $stored = ['id' => 'a0000000-0000-4000-8000-000000000001', 'number' => 41, 'customer' => 'Mario'];
+    DB::table('orders')->insert($stored);
+
+    $migration->up();
+    $migration->up();
+
+    expect(schemaOf('orders'))->toBe($expected);
+    expect((array) DB::table('orders')->first())->toMatchArray([...$stored, 'note' => null]);
 });

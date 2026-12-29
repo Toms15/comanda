@@ -5,13 +5,13 @@ import { countOf, type Line } from '../cart'
 import { useLocalStore } from '../injection'
 import { useLive } from '../live'
 import { formatPrice } from '../money'
-import type { Product } from '../on-sale'
+import type { CategoryOnSale, Product } from '../on-sale'
 
-defineProps<{ lines: Line[] }>()
+/** The price list comes from the same place as the prices in the cart, so the two never disagree. */
+defineProps<{ categories: CategoryOnSale[] | undefined; lines: Line[] }>()
 const emit = defineEmits<{ add: [product: Product] }>()
 
 const store = useLocalStore()
-const categories = useLive(store.priceList)
 const state = useLive(store.syncState)
 const received = computed(() => state.value && state.value.syncedAt !== null)
 </script>

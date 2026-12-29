@@ -1,64 +1,138 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
-import { CircleAlert, CircleCheck, Hourglass, Minus } from '@lucide/vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { useElementVisibility } from '@vueuse/core'
+import { CircleAlert, Hourglass, Minus, Plus, TriangleAlert, Users } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Field, FieldError, FieldLabel } from '@/components/ui/field'
+import { Card, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { addProduct, countAll, removeOne, totalCents, type Line } from '../cart'
+import { addOne, addProduct, countAll, followPriceList, inCart, removeOne, totalCents, type CartChange, type Line } from '../cart'
 import { useLocalStore, useSync } from '../injection'
+import { useKeyboardArea } from '../keyboard-area'
+import { useLive } from '../live'
 import type { Evening, NewOrder } from '../local-store'
 import { formatPrice } from '../money'
 import type { Product } from '../on-sale'
-import { MAX_CUSTOMER_LENGTH } from '../operations'
+import { sameNameOrders } from '../open-orders'
+import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH } from '../operations'
+import ChangeCalculator from './ChangeCalculator.vue'
+import OrderConfirmation from './OrderConfirmation.vue'
 import ProductGrid from './ProductGrid.vue'
 
 const SLOW_MS = 4000
+/** After a change of screen, the second tap of a nervous finger must not press what has come under it. */
+const SETTLE_MS = 500
 
 const props = defineProps<{ evening: Evening }>()
 const store = useLocalStore()
 const sync = useSync()
+const priceList = useLive(store.priceList)
+const orders = useLive(store.orders)
 
 /** The order being prepared. Its id does not change until it is saved: that is why confirming twice creates one order. */
 const id = ref(crypto.randomUUID() as string)
 const lines = ref<Line[]>([])
 const customer = ref('')
+const note = ref('')
+/** Given by the customer, in cents. Only to work out the change: it is neither saved nor sent. */
+const received = ref<number | null>(null)
 const total = computed(() => totalCents(lines.value))
+const count = computed(() => countAll(lines.value))
+const started = computed(() => lines.value.length > 0 || !!customer.value || !!note.value || received.value !== null)
+const sameName = computed(() =>
+  // Not the one being saved, which may already be among them.
+  sameNameOrders(orders.value ?? [], props.evening.id, customer.value).filter((order) => order.id !== id.value),
+)
 
+/** What is being saved, as it was when confirmed: whatever arrives meanwhile does not change it. */
+const saving = ref<NewOrder | null>(null)
+const busy = computed(() => saving.value !== null)
+const number = computed(() => saving.value?.number ?? props.evening.nextNumber)
 const confirmed = ref<NewOrder | null>(null)
 const nameMissing = ref(false)
 const failed = ref(false)
 /** The device is taking too long, and may never answer. Until it does, nobody knows whether the order is saved. */
 const slow = ref(false)
-const busy = ref(false)
-const cart = useTemplateRef<HTMLElement>('cart')
+const clearing = ref(false)
+const settling = ref(false)
 
-function add(product: Product) {
+/** What the cashier has not yet said to have seen. Until then nothing can be confirmed, not even by a tap already on its way. */
+const changes = ref<CartChange[]>([])
+// Before the screen is drawn, so the cart and the products always show the same prices. What is being saved is left alone.
+watch([priceList, busy], () => {
+  if (!priceList.value || busy.value) return
+  const followed = followPriceList(lines.value, priceList.value)
+  lines.value = followed.lines
+  changes.value.push(...followed.changes)
+})
+
+const cart = useTemplateRef<HTMLElement>('cart')
+const list = useTemplateRef<HTMLElement>('list')
+/** Up to the middle of the screen. */
+const cartReached = useElementVisibility(cart, { rootMargin: '0px 0px -50% 0px' })
+const keyboard = useKeyboardArea()
+/** The room the cart had: it is kept while the cart moves above the keyboard. */
+const room = ref({ width: 0, height: 0 })
+watch(keyboard, (_area, before) => {
+  if (!before && cart.value) room.value = { width: cart.value.offsetWidth, height: cart.value.offsetHeight }
+})
+
+async function add(product: Product) {
   // While saving, what is on the screen is what is being confirmed.
   if (busy.value) return
-  confirmed.value = null
   lines.value = addProduct(lines.value, product)
+  await nextTick()
+  // Beside the products the cart scrolls on its own: the line just changed must be in sight.
+  const box = list.value
+  const row = box?.querySelector<HTMLElement>(`[data-product="${product.id}"]`)
+  if (box && row) box.scrollTop = Math.max(row.offsetTop + row.offsetHeight - box.clientHeight, Math.min(box.scrollTop, row.offsetTop))
+}
+
+function startOver() {
+  id.value = crypto.randomUUID()
+  lines.value = []
+  customer.value = ''
+  note.value = ''
+  received.value = null
+  changes.value = []
+  nameMissing.value = false
+  failed.value = false
+  clearing.value = false
+}
+
+function settle() {
+  settling.value = true
+  setTimeout(() => (settling.value = false), SETTLE_MS)
+  window.scrollTo({ top: 0 })
 }
 
 async function confirm() {
-  if (busy.value || lines.value.length === 0) return
+  if (busy.value || count.value === 0 || changes.value.length > 0) return
   nameMissing.value = !customer.value.trim()
   if (nameMissing.value) {
     await nextTick()
     document.getElementById('customer')?.focus()
     return
   }
-  busy.value = true
+  const order = {
+    id: id.value,
+    number: number.value,
+    customer: customer.value.trim(),
+    note: note.value.trim(),
+    lines: inCart(lines.value),
+  }
+  saving.value = order
   failed.value = false
-  const order = { id: id.value, number: props.evening.nextNumber, customer: customer.value.trim(), lines: lines.value }
   const timer = setTimeout(() => (slow.value = true), SLOW_MS)
   try {
     await store.confirmOrder(order)
+    const given = received.value
+    startOver()
+    received.value = given
     confirmed.value = order
-    id.value = crypto.randomUUID()
-    lines.value = []
-    customer.value = ''
+    settle()
     sync.now()
   } catch (error) {
     console.error('Order not saved', error)
@@ -66,105 +140,196 @@ async function confirm() {
   } finally {
     clearTimeout(timer)
     slow.value = false
-    busy.value = false
+    saving.value = null
   }
+}
+
+function next() {
+  confirmed.value = null
+  received.value = null
+  settle()
 }
 </script>
 
 <template>
-  <div class="mb-6 gap-6 lg:flex lg:items-start">
-    <ProductGrid :lines="lines" class="min-w-0 grow" @add="add" />
+  <OrderConfirmation v-if="confirmed" v-model:received="received" :order="confirmed" :settling="settling" @next="next" />
 
-    <section ref="cart" aria-labelledby="cart-title" class="shrink-0 scroll-mt-4 lg:sticky lg:top-4 lg:w-96">
-      <Card class="gap-4 py-4 lg:max-h-[calc(100dvh-13rem)] lg:min-h-96">
-        <CardHeader class="px-4">
-          <CardTitle id="cart-title" as="h2" class="flex items-baseline justify-between gap-4">
+  <div v-show="!confirmed" :inert="settling" class="mb-6 gap-6 lg:flex lg:items-start">
+    <ProductGrid :categories="priceList" :lines="lines" class="min-w-0 grow" @add="add" />
+
+    <section
+      ref="cart"
+      aria-labelledby="cart-title"
+      class="shrink-0 scroll-mb-4 lg:sticky lg:top-4 lg:w-[26rem]"
+      :style="keyboard && { height: `${room.height}px` }"
+    >
+      <!-- As tall as the screen allows, so the button stays still while the cart fills up. With the keyboard open, only what is
+           needed to type and confirm, in the part of the screen left free. -->
+      <Card
+        :class="[
+          'gap-3 p-4',
+          keyboard ? 'fixed z-20 overflow-y-auto py-3 shadow-xl' : 'lg:h-[calc(100dvh-13rem)] lg:min-h-[32rem]',
+        ]"
+        :style="keyboard && { top: `${keyboard.top + 8}px`, height: `${keyboard.height - 16}px`, width: `${room.width}px` }"
+      >
+        <div class="flex shrink-0 items-center justify-between gap-4">
+          <CardTitle id="cart-title" as="h2" class="flex items-baseline gap-3">
             <span>Foglietto n.</span>
-            <span class="text-4xl tabular-nums">{{ evening.nextNumber }}</span>
+            <span class="text-4xl leading-none tabular-nums">{{ number }}</span>
           </CardTitle>
-        </CardHeader>
+          <Button v-if="!keyboard" type="button" variant="outline" size="sm" :disabled="busy || !started" @click="clearing = true">
+            Svuota<span class="sr-only"> carrello</span>
+          </Button>
+        </div>
 
-        <CardContent class="min-h-16 grow overflow-y-auto border-y px-4">
+        <div v-show="!keyboard" ref="list" class="relative min-h-16 shrink-0 grow border-y lg:shrink lg:basis-0 lg:overflow-y-auto">
           <ul v-if="lines.length > 0" aria-label="Carrello" class="divide-y">
-            <li v-for="(line, index) in lines" :key="`${line.productId} ${line.priceCents} ${line.name}`" class="flex items-center gap-3 py-2">
-              <span class="min-w-0 grow">
-                <span class="block leading-tight font-semibold wrap-anywhere">{{ line.quantity }} × {{ line.name }}</span>
+            <li v-for="line in lines" :key="line.productId" :data-product="line.productId" class="flex items-center gap-2 py-1">
+              <span :class="['min-w-0 grow', line.quantity === 0 && 'text-muted-foreground line-through']">
+                <span class="block leading-tight font-semibold wrap-anywhere">{{ line.name }}</span>
                 <span class="tabular-nums">{{ formatPrice(line.priceCents * line.quantity) }} €</span>
               </span>
               <Button
                 type="button"
                 variant="outline"
                 size="icon"
+                class="touch-manipulation"
                 :aria-label="`Togli un ${line.name}`"
-                :disabled="busy"
-                @click="lines = removeOne(lines, index)"
+                :disabled="busy || line.quantity === 0"
+                @click="lines = removeOne(lines, line.productId)"
               >
                 <Minus aria-hidden="true" />
               </Button>
+              <strong class="min-w-9 text-center text-xl tabular-nums">{{ line.quantity }}</strong>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                class="touch-manipulation"
+                :aria-label="`Aggiungi un ${line.name}`"
+                :disabled="busy"
+                @click="lines = addOne(lines, line.productId)"
+              >
+                <Plus aria-hidden="true" />
+              </Button>
             </li>
           </ul>
-          <p v-else-if="!confirmed" class="py-4 text-muted-foreground">Tocca i prodotti per aggiungerli.</p>
-          <!-- Always in the page, so that screen readers announce what appears in it. -->
-          <div role="status">
-            <div v-if="confirmed" class="my-3 rounded-lg border-2 border-success p-3">
-              <p class="flex items-center gap-2 font-bold text-success">
-                <CircleCheck aria-hidden="true" class="size-6 shrink-0" /> Ordine confermato
-              </p>
-              <p class="text-4xl font-bold tabular-nums">n. {{ confirmed.number }}</p>
-              <p class="text-2xl leading-tight font-semibold wrap-anywhere">{{ confirmed.customer }}</p>
-              <p class="tabular-nums">{{ formatPrice(totalCents(confirmed.lines)) }} €</p>
-            </div>
-          </div>
-        </CardContent>
+          <p v-else class="py-4 text-muted-foreground">Tocca i prodotti per aggiungerli.</p>
+        </div>
 
-        <CardContent class="flex flex-col gap-3 px-4">
-          <p class="flex items-baseline justify-between gap-4 text-xl font-semibold" aria-live="polite">
-            <span>Totale</span>
-            <strong class="text-4xl tabular-nums">{{ formatPrice(total) }} €</strong>
-          </p>
-          <Field :data-invalid="nameMissing" class="gap-1">
-            <FieldLabel for="customer">Nome del cliente</FieldLabel>
-            <Input
-              id="customer"
-              v-model="customer"
-              autocomplete="off"
-              autocapitalize="words"
-              autocorrect="off"
-              spellcheck="false"
-              enterkeyhint="done"
-              :maxlength="MAX_CUSTOMER_LENGTH"
-              :disabled="busy"
-              :aria-invalid="nameMissing"
-              :aria-describedby="nameMissing ? 'customer-problem' : undefined"
-              @update:model-value="nameMissing = false"
-              @keydown.enter="($event.target as HTMLElement).blur()"
-            />
-            <FieldError v-if="nameMissing" id="customer-problem">Scrivi il nome del cliente.</FieldError>
-          </Field>
-          <Alert v-if="slow">
+        <!-- Above the fields, so what appears here takes room from the list and moves nothing below. -->
+        <div class="flex min-h-0 flex-col gap-2 overflow-y-auto empty:hidden">
+          <Alert v-if="slow" class="shrink-0">
             <Hourglass aria-hidden="true" />
             <AlertDescription>
               Sto ancora salvando: aspetta. Se non cambia nulla, chiudi l'app e riaprila, senza eliminarla. Se propone ancora
-              il foglietto n. {{ evening.nextNumber }}, rifai l'ordine; altrimenti è già salvato.
+              il foglietto n. {{ number }}, rifai l'ordine; altrimenti è già salvato.
             </AlertDescription>
           </Alert>
-          <Alert v-if="failed" variant="destructive">
+          <Alert v-if="failed" variant="destructive" class="shrink-0">
             <CircleAlert aria-hidden="true" />
             <AlertDescription>L'ordine non è stato salvato. Il carrello è ancora qui: tocca di nuovo «Conferma ordine».</AlertDescription>
           </Alert>
-          <Button type="button" size="lg" class="touch-manipulation" :disabled="busy || lines.length === 0" @click="confirm">
-            Conferma ordine
-          </Button>
-        </CardContent>
+          <div v-if="changes.length > 0" role="alert" class="flex shrink-0 items-center gap-3 rounded-lg border-2 border-foreground bg-note px-2 py-1 text-base">
+            <TriangleAlert aria-hidden="true" class="size-7 shrink-0" />
+            <ul class="min-w-0 grow leading-tight font-semibold wrap-anywhere">
+              <li v-for="(change, index) in changes" :key="index">
+                <template v-if="change.kind === 'price'">
+                  {{ change.name }}: ora {{ formatPrice(change.to) }}&nbsp;€, prima {{ formatPrice(change.from) }}&nbsp;€.
+                </template>
+                <template v-else-if="change.kind === 'name'">{{ change.from }} ora si chiama {{ change.to }}.</template>
+                <template v-else>{{ change.name }}: tolto, non è più in vendita.</template>
+              </li>
+            </ul>
+            <Button type="button" class="px-3" @click="changes = []">Ho visto</Button>
+          </div>
+          <!-- One thing at a time: there may be no room for both. -->
+          <p v-if="sameName.length > 0 && changes.length === 0" role="status" class="flex shrink-0 items-center gap-2 leading-tight font-semibold">
+            <Users aria-hidden="true" class="size-6 shrink-0" />
+            <span v-if="sameName.length === 1">C'è già un ordine aperto con questo nome: n. {{ sameName[0]!.number }}. Conta il numero.</span>
+            <span v-else>
+              Ci sono già {{ sameName.length }} ordini aperti con questo nome, l'ultimo è il n. {{ sameName.at(-1)!.number }}. Conta il
+              numero.
+            </span>
+          </p>
+          <p v-if="note.length >= MAX_NOTE_LENGTH" role="status" class="shrink-0 text-base font-semibold">
+            La nota è arrivata al limite di {{ MAX_NOTE_LENGTH }} caratteri.
+          </p>
+          <FieldError v-if="nameMissing" id="customer-problem" class="shrink-0">Scrivi il nome del cliente.</FieldError>
+        </div>
+
+        <div class="grid shrink-0 grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
+          <FieldLabel for="customer">Nome<span class="sr-only"> del cliente</span></FieldLabel>
+          <Input
+            id="customer"
+            v-model="customer"
+            autocomplete="off"
+            autocapitalize="words"
+            autocorrect="off"
+            spellcheck="false"
+            enterkeyhint="done"
+            placeholder="Obbligatorio"
+            :maxlength="MAX_CUSTOMER_LENGTH"
+            :disabled="busy"
+            :aria-invalid="nameMissing"
+            :aria-describedby="nameMissing ? 'customer-problem' : undefined"
+            @update:model-value="nameMissing = false"
+            @keydown.enter="($event.target as HTMLElement).blur()"
+          />
+          <FieldLabel for="note">Nota</FieldLabel>
+          <Input
+            id="note"
+            v-model="note"
+            autocomplete="off"
+            enterkeyhint="done"
+            placeholder="Facoltativa, per esempio allergie"
+            :maxlength="MAX_NOTE_LENGTH"
+            :disabled="busy"
+            @keydown.enter="($event.target as HTMLElement).blur()"
+          />
+        </div>
+
+        <p class="flex shrink-0 items-baseline justify-between gap-4 text-xl font-semibold" aria-live="polite">
+          <span>Totale</span>
+          <strong class="text-4xl leading-none tabular-nums">{{ formatPrice(total) }} €</strong>
+        </p>
+        <ChangeCalculator
+          v-model="received"
+          :total="total"
+          :disabled="busy"
+          :class="['shrink-0', keyboard && '[&:not(:focus-within)]:hidden']"
+        />
+        <Button
+          type="button"
+          size="lg"
+          class="touch-manipulation"
+          :disabled="busy || count === 0 || changes.length > 0"
+          @click="confirm"
+        >
+          Conferma ordine
+        </Button>
       </Card>
     </section>
 
-    <!-- On a small screen the cart is below the products. -->
-    <div v-if="lines.length > 0" class="sticky bottom-0 -mx-6 mt-4 border-t bg-background px-6 py-3 lg:hidden">
-      <Button type="button" size="lg" class="w-full justify-between" @click="cart?.scrollIntoView()">
-        <span>Carrello ({{ countAll(lines) }})</span>
+    <!-- On a small screen the cart is below the products. Once it is there, the bar would only cover it. -->
+    <div v-if="count > 0" :class="['sticky bottom-0 -mx-6 mt-4 border-t bg-background px-6 py-3 lg:hidden', cartReached && 'invisible']">
+      <Button type="button" size="lg" class="w-full justify-between" @click="cart?.scrollIntoView({ block: 'end' })">
+        <span>Carrello ({{ count }})</span>
         <span class="tabular-nums">{{ formatPrice(total) }} €</span>
       </Button>
     </div>
   </div>
+
+  <Dialog :open="clearing" @update:open="clearing = $event">
+    <DialogContent :aria-describedby="undefined">
+      <DialogHeader>
+        <DialogTitle>Svuotare il carrello?</DialogTitle>
+      </DialogHeader>
+      <p>Si cancellano anche il nome, la nota e il resto. Gli ordini già confermati non cambiano.</p>
+      <DialogFooter>
+        <Button type="button" variant="outline" size="lg" @click="clearing = false">Continua l'ordine</Button>
+        <Button type="button" variant="destructive" size="lg" @click="startOver">Svuota carrello</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

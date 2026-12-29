@@ -3,6 +3,8 @@ import * as z from 'zod/mini'
 // The same rules as backend/app/Sync/Operation.php, both tested on shared/malformed-operations.json.
 export const MAX_NUMBER = 999_999
 export const MAX_CUSTOMER_LENGTH = 40
+export const MAX_NOTE_LENGTH = 140
+export const MAX_QUANTITY = 999
 
 const uuid = z.string().check(z.regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/))
 const integer = (min: number, max: number) => z.int().check(z.minimum(min), z.maximum(max))
@@ -33,13 +35,15 @@ const orderCreate = z.object({
     evening_id: uuid,
     number: slip,
     customer: text(MAX_CUSTOMER_LENGTH),
+    /** Left out when there is none, as in the orders made before notes existed. */
+    note: z.optional(text(MAX_NOTE_LENGTH)),
     lines: z
       .array(
         z.object({
           product_id: integer(1, Number.MAX_SAFE_INTEGER),
           name: text(40),
           price_cents: integer(0, 99_999),
-          quantity: integer(1, 999),
+          quantity: integer(1, MAX_QUANTITY),
         }),
       )
       .check(z.minLength(1), z.maxLength(100)),

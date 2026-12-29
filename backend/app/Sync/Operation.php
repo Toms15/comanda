@@ -77,8 +77,8 @@ final readonly class Operation
     }
 
     /**
-     * What makes two operations with the same id the same operation. Without the customer, whose name can be removed after
-     * the event, and without the device, which is not what was sold.
+     * What makes two operations with the same id the same operation. Without the customer's name and the note, which can be
+     * removed after the event, and without the device, which is not what was sold.
      *
      * @return array<string, mixed>
      */
@@ -87,7 +87,7 @@ final readonly class Operation
         return self::sortFields([
             'type' => $this->type->value,
             'at' => $this->at,
-            'data' => Arr::except($this->data, 'customer'),
+            'data' => Arr::except($this->data, ['customer', 'note']),
         ]);
     }
 
@@ -117,6 +117,8 @@ final readonly class Operation
                 'evening_id' => ['bail', 'required', 'string', self::UUID],
                 'number' => $number,
                 'customer' => ['required', 'string', 'max:40'],
+                // Left out when there is none, as in the orders made before notes existed.
+                'note' => ['sometimes', 'required', 'string', 'max:140'],
                 'lines' => ['bail', 'required', 'list', 'max:100'],
                 'lines.*' => ['array'],
                 'lines.*.product_id' => ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_PRODUCT_ID],

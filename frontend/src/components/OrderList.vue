@@ -8,6 +8,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { useLocalStore } from '../injection'
 import { useLive } from '../live'
 import { formatSyncTime } from '../sync-text'
+import OrderNote from './OrderNote.vue'
 
 const store = useLocalStore()
 const orders = useLive(store.orders)
@@ -64,6 +65,7 @@ async function show() {
             <p class="text-2xl leading-tight font-semibold wrap-anywhere">{{ order.customer }}</p>
           </CardHeader>
           <CardContent class="px-4">
+            <OrderNote v-if="order.note" :note="order.note" class="mb-3" />
             <ul class="divide-y border-t text-xl">
               <li v-for="(line, index) in order.lines" :key="index" class="flex gap-3 py-2">
                 <strong class="shrink-0 tabular-nums">{{ line.quantity }} ×</strong>

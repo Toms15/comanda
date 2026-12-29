@@ -4,6 +4,7 @@ namespace App\Sync;
 
 use App\Enums\OperationType;
 use App\Enums\Role;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
@@ -78,7 +79,7 @@ final class OperationIntake
         }
     }
 
-    /** A database error quotes the values, so also the customer's name: neither its message nor the error itself go further. */
+    /** A database error quotes the values, so also the customer's name and the note: neither its message nor the error itself go further. */
     private static function withoutValues(string $message, Throwable $error): RuntimeException
     {
         return new RuntimeException("$message: ".$error::class." {$error->getCode()}");
@@ -130,8 +131,8 @@ final class OperationIntake
         DB::table('orders')->updateOrInsert(['id' => $operation->id], [
             'evening_id' => $eveningId,
             'number' => $number,
-            'customer' => $operation->data['customer'],
             'confirmed_at' => $operation->at,
+            ...Arr::only($operation->data, ['customer', 'note']),
         ]);
         DB::table('order_lines')->insert(array_map(fn (array $line, int $index) => [
             'order_id' => $operation->id,
@@ -166,7 +167,7 @@ final class OperationIntake
     }
 
     /**
-     * Never with the customer's name.
+     * Never with the customer's name or the note.
      *
      * @param  array<string, mixed>  $data
      */

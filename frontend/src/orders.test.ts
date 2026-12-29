@@ -3,8 +3,10 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { describe, expect, test, vi } from 'vitest'
 import malformedExamples from '../../shared/malformed-operations.json'
 import mergeCases from '../../shared/merge-cases.json'
-import { addProduct, countOf, removeOne, totalCents, type Line } from './cart'
+import { addOne, addProduct, countOf, followPriceList, inCart, removeOne, totalCents, type Line } from './cart'
+import { changeFor } from './change'
 import { openDatabase, type LocalStore } from './local-store'
+import { sameNameOrders } from './open-orders'
 import type { Operation } from './operations'
 import { category, createDatabase, createDevice, createServer, createTabs, drinks, news, openApp, product } from './sync-fakes'
 
@@ -13,8 +15,8 @@ const birra = { productId: 2, name: 'Birra', priceCents: 450, quantity: 1 }
 const uuid = () => crypto.randomUUID() as string
 
 /** Confirms as the screen does: with the number it shows. */
-async function confirm(store: LocalStore, customer = 'Mario', lines: Line[] = [acqua], id = uuid()) {
-  await store.confirmOrder({ id, number: (await store.evening())!.nextNumber, customer, lines })
+async function confirm(store: LocalStore, customer = 'Mario', lines: Line[] = [acqua], id = uuid(), note = '') {
+  await store.confirmOrder({ id, number: (await store.evening())!.nextNumber, customer, note, lines })
   return id
 }
 const entry = (data: unknown) => ({ type: 'operation', data })
@@ -103,7 +105,7 @@ describe('confirming an order', () => {
 
   test('a double tap creates one order', async () => {
     const { store } = await openStand()
-    const order = { id: uuid(), number: 1, customer: 'Mario', lines: [acqua] }
+    const order = { id: uuid(), number: 1, customer: 'Mario', note: '', lines: [acqua] }
     await Promise.all([store.confirmOrder(order), store.confirmOrder(order)])
     await store.confirmOrder(order)
 
@@ -137,7 +139,7 @@ describe('confirming an order', () => {
 
   test('without an evening is not possible', async () => {
     const store = createDevice()
-    await expect(store.confirmOrder({ id: uuid(), number: 1, customer: 'Mario', lines: [acqua] })).rejects.toThrow()
+    await expect(store.confirmOrder({ id: uuid(), number: 1, customer: 'Mario', note: '', lines: [acqua] })).rejects.toThrow()
     expect(await store.queued()).toBe(0)
   })
 
@@ -146,6 +148,21 @@ describe('confirming an order', () => {
     await confirm(store, `Ann\uD83Da\u0000\n${'è'.repeat(60)}`)
     const [order] = await store.orders()
     expect(order!.customer).toBe(`Anna ${'è'.repeat(35)}`)
+  })
+
+  test('the note is saved and sent with the order, made acceptable to the server', async () => {
+    const { store, queue } = await openStand()
+    await confirm(store, 'Mario', [acqua], uuid(), ` Senza\n cipolla \uD83D${'🥜'.repeat(200)}`)
+    const note = `Senza cipolla ${'🥜'.repeat(126)}`
+    expect((await store.orders())[0]!.note).toBe(note)
+    expect((await queue())[1]!.data).toMatchObject({ note })
+  })
+
+  test('an order without a note is exactly as those made before notes existed', async () => {
+    const { store, queue } = await openStand()
+    await confirm(store, 'Mario', [acqua], uuid(), '  \n ')
+    expect(Object.keys((await queue())[1]!.data)).toEqual(['evening_id', 'number', 'customer', 'lines'])
+    expect((await store.orders())[0]!.note).toBeNull()
   })
 
   test('the number goes on even if the clock goes back', async () => {
@@ -171,21 +188,85 @@ describe('confirming an order', () => {
 
 describe('cart', () => {
   const sold = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, position: 1, active: true }
+  const beer = { ...sold, id: 2, name: 'Birra', priceCents: 450 }
+  const priceList = (...products: (typeof sold)[]) => [{ id: 1, name: 'Bibite', position: 1, active: true, products }]
+  const lines = addProduct(addProduct(addProduct([], sold), beer), sold)
 
   test('adds up products and total', () => {
-    const lines = addProduct(addProduct(addProduct([], sold), { ...sold, id: 2, priceCents: 450 }), sold)
     expect(lines.map(({ quantity }) => quantity)).toEqual([2, 1])
     expect(totalCents(lines)).toBe(650)
     expect(countOf(lines, 1)).toBe(2)
-    expect(totalCents(removeOne(lines, 0))).toBe(550)
-    expect(removeOne(lines, 1)).toHaveLength(1)
+    expect(totalCents(removeOne(lines, 1))).toBe(550)
+    expect(totalCents(addOne(lines, 2))).toBe(1100)
   })
 
-  test('a price changed in the meantime never changes what is already in the cart', () => {
-    const lines = addProduct(addProduct([], sold), { ...sold, priceCents: 150 })
-    expect(lines.map(({ priceCents, quantity }) => [priceCents, quantity])).toEqual([[100, 1], [150, 1]])
-    expect(totalCents(lines)).toBe(250)
-    expect(countOf(lines, 1)).toBe(2)
+  test('a line taken down to zero keeps its place, so the next one does not move under the finger', () => {
+    const none = removeOne(removeOne(removeOne(lines, 1), 1), 1)
+    expect(none.map(({ quantity }) => quantity)).toEqual([0, 1])
+    expect(inCart(none).map(({ name }) => name)).toEqual(['Birra'])
+    expect(addOne(none, 1).map(({ quantity }) => quantity)).toEqual([1, 1])
+    // The finger is on the products: now it can go away.
+    expect(addProduct(none, beer).map(({ name }) => name)).toEqual(['Birra'])
+  })
+
+  test('a quantity stops at the highest the server accepts', () => {
+    const many = [{ ...acqua, quantity: 999 }]
+    expect(countOf(addProduct(many, sold), 1)).toBe(999)
+    expect(countOf(addOne(many, 1), 1)).toBe(999)
+  })
+
+  test('follows the price list, and tells what has changed', () => {
+    const followed = followPriceList(lines, priceList({ ...sold, name: 'Acqua gassata' }, { ...beer, priceCents: 500 }))
+    expect(followed.lines).toEqual([
+      { ...acqua, name: 'Acqua gassata' },
+      { ...birra, priceCents: 500 },
+    ])
+    expect(followed.changes).toEqual([
+      { kind: 'name', from: 'Acqua', to: 'Acqua gassata' },
+      { kind: 'price', name: 'Birra', from: 450, to: 500 },
+    ])
+  })
+
+  test('a product no longer on sale leaves the cart', () => {
+    expect(followPriceList(lines, priceList(sold))).toEqual({ lines: [acqua], changes: [{ kind: 'gone', name: 'Birra' }] })
+  })
+
+  test('says nothing when nothing it holds has changed', () => {
+    expect(followPriceList(lines, priceList(sold, beer, { ...beer, id: 3 })).changes).toEqual([])
+    const none = removeOne(lines, 2)
+    expect(followPriceList(none, priceList(sold, { ...beer, priceCents: 1 })).changes).toEqual([])
+    expect(followPriceList(none, priceList(sold)).changes).toEqual([])
+  })
+})
+
+describe('change', () => {
+  test.each([
+    ['exact', 1150, 1150, { change: 0 }],
+    ['too much', 1150, 2000, { change: 850 }],
+    ['not enough', 1150, 1000, { missing: 150 }],
+  ])('%s', (_case, total, received, expected) => {
+    expect(changeFor(total, received)).toEqual(expected)
+  })
+})
+
+describe('orders with the same name', () => {
+  const evening = 'e0000000-0000-4000-8000-000000000001'
+  const order = (number: number, customer: string, eveningId = evening) => ({
+    id: String(number), eveningId, number, customer, note: null, lines: [], confirmedAt: 0, receivedAt: null, seen: false,
+  })
+  const numbers = (customer: string, ...orders: ReturnType<typeof order>[]) =>
+    sameNameOrders(orders, evening, customer).map(({ number }) => number)
+
+  test('are found however the name is written', () => {
+    expect(numbers(' zoe  ROSSI', order(1, 'Zoë Rossi'), order(2, 'Zoe'), order(3, 'Zoé rossi'))).toEqual([1, 3])
+  })
+
+  test('are only those of the evening in progress', () => {
+    expect(numbers('Mario', order(1, 'Mario', 'another'), order(2, 'Mario'))).toEqual([2])
+  })
+
+  test('are none without a name', () => {
+    expect(numbers('  ', order(1, 'Mario'))).toEqual([])
   })
 })
 
@@ -202,6 +283,7 @@ describe('merging', () => {
         evening_id: order.eveningId,
         number: order.number,
         customer: order.customer,
+        note: order.note,
         confirmed_at: order.confirmedAt,
         lines: order.lines.map((line) => ({ product_id: line.productId, name: line.name, price_cents: line.priceCents, quantity: line.quantity })),
         received_at: order.receivedAt,
@@ -494,10 +576,38 @@ test('a database made by the first version keeps its data and its queue', async 
   old.close()
 
   const store = createDevice('cashier', openDatabase(options))
-  expect(await store.syncState()).toEqual({ cursor: 3, syncedAt: 5 })
+  expect((await store.syncState()).syncedAt).toBe(5)
   expect(await store.pending(10)).toEqual([waiting])
-  const server = createServer(drinks)
+  const server = createServer({ status: 409 }, drinks)
   await openApp(server, store).idleFor(3000)
-  expect(server.sent).toEqual([[waiting]])
+  // The server does not look at what comes with a cursor it does not have.
+  expect(server.sent).toEqual([[waiting], [waiting]])
   expect(await store.queued()).toBe(0)
+})
+
+test('a note this app did not understand before the update is received again', async () => {
+  const options = { indexedDB: new IDBFactory(), IDBKeyRange }
+  const old = new Dexie('comanda', options)
+  old.version(1).stores({ categories: 'id', products: 'id', queue: '++', meta: '' })
+  old.version(2).stores({ evenings: 'id', orders: 'id, evening, unconfirmed', queue: '++, id', refused: 'id' })
+  old.version(3)
+  const [opening, create, received] = mergeCases[0]!.operations as Operation[]
+  // The operator's device dropped the note, and its cursor is already past the order.
+  await old.table('orders').add({ id: create!.id, create, received, seen: true })
+  await old.table('products').add({ id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, position: 1, active: true })
+  await old.table('categories').add({ id: 1, name: 'Bibite', position: 1, active: true })
+  await old.table('meta').put({ cursor: 5, syncedAt: 5 }, 'sync')
+  old.close()
+
+  const store = createDevice('operator', openDatabase(options))
+  expect(await store.priceList()).toHaveLength(1)
+  const withNote = { ...create!, data: { ...create!.data, note: 'Allergia alle noci' } }
+  const all = [category(1, 'Bibite'), product(1, 'Acqua'), entry(opening), entry(withNote), entry(received)]
+  // As the server does with a cursor it does not have.
+  const server = createServer(({ cursor }) => (cursor > 5 ? { status: 409 } : news(5)), news(5, all))
+  await openApp(server, store).idleFor(3000)
+
+  expect(server.cursors).toEqual([Number.MAX_SAFE_INTEGER, 0])
+  expect(await store.orders()).toMatchObject([{ note: 'Allergia alle noci', seen: true }])
+  expect(server.sent).toEqual([])
 })

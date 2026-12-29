@@ -22,6 +22,7 @@ export type Order = {
   eveningId: string
   number: number
   customer: string
+  note: string | null
   lines: Line[]
   /** By the clock of the cashier's device. */
   confirmedAt: number
@@ -82,12 +83,13 @@ export function toOrders(records: OrderRecord[]): Order[] {
   return records
     .flatMap(({ id, create, received, seen }) => {
       if (!create) return []
-      const { evening_id: eveningId, number, customer, lines } = create.data
+      const { evening_id: eveningId, number, customer, note = null, lines } = create.data
       return {
         id,
         eveningId,
         number,
         customer,
+        note,
         lines: lines.map((line) => ({
           productId: line.product_id,
           name: line.name,

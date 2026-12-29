@@ -3,7 +3,7 @@ import type { Line } from './cart'
 import { currentEvening, merge, operationsOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord } from './merge'
 import { nextNumber } from './numbering'
 import { onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
-import { MAX_CUSTOMER_LENGTH, operation as operationSchema, type Operation } from './operations'
+import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, operation as operationSchema, type Operation } from './operations'
 import type { Role } from './session'
 import type { Answers, SyncPage } from './sync-page'
 
@@ -43,7 +43,7 @@ type Database = Dexie & {
 export type Evening = { id: string; nextNumber: number }
 
 /** The id is chosen when the order is started, so confirming twice creates one order. The rest is what the screen shows. */
-export type NewOrder = { id: string; number: number; customer: string; lines: Line[] }
+export type NewOrder = { id: string; number: number; customer: string; note: string; lines: Line[] }
 
 /** The data cashier and operator work on. */
 export type LocalStore = {
@@ -85,6 +85,13 @@ export function openDatabase(options?: DexieOptions): Database {
   db.version(2).stores({ evenings: 'id', orders: 'id, evening, unconfirmed', queue: '++, id', refused: 'id' })
   // What was already on the device before the orders could be marked is not news.
   db.version(3).upgrade((transaction) => transaction.table<OrderRow>('orders').toCollection().modify({ seen: true }))
+  // The previous app dropped the notes it received, and its cursor is already past them. With a cursor the server does not
+  // have, everything is received again and replaced at once: see `rebuild`.
+  db.version(4).upgrade(async (transaction) => {
+    const meta = transaction.table<SyncState, string>('meta')
+    const sync = await meta.get('sync')
+    if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
+  })
   return db
 }
 
@@ -175,15 +182,17 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         if (await readCurrentEvening()) return
         await perform('evening.open', 'cashier', { first_number: firstNumber })
       }),
-    confirmOrder: ({ id, number, customer, lines }) =>
+    confirmOrder: ({ id, number, customer, note, lines }) =>
       db.transaction('rw', db.evenings, db.orders, db.queue, db.meta, async () => {
         if ((await db.orders.get(id))?.create) return
         const evening = await readCurrentEvening()
         if (!evening) throw new Error('No evening open')
+        const cleanNote = cleanText(note, MAX_NOTE_LENGTH)
         const data = {
           evening_id: evening.id,
           number,
-          customer: cleanName(customer),
+          customer: cleanText(customer, MAX_CUSTOMER_LENGTH),
+          ...(cleanNote && { note: cleanNote }),
           lines: lines.map((line) => ({
             product_id: line.productId,
             name: line.name,
@@ -240,7 +249,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
 }
 
 /** Without what cannot be stored or shown: half emojis, control characters, extra spaces. */
-function cleanName(name: string): string {
-  const text = name.replace(/\p{Cs}/gu, '').replace(/[\p{Cc}\s]+/gu, ' ').trim()
-  return [...text].slice(0, MAX_CUSTOMER_LENGTH).join('').trim()
+function cleanText(typed: string, maxLength: number): string {
+  const text = typed.replace(/\p{Cs}/gu, '').replace(/[\p{Cc}\s]+/gu, ' ').trim()
+  return [...text].slice(0, maxLength).join('').trim()
 }
