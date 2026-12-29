@@ -13,6 +13,8 @@ const quantity = (page: Page) => stock(page).locator('[data-quantity]')
 const news = (page: Page) => page.locator('[data-news]')
 const mark = (page: Page, product: string) => tile(page, product).locator('[data-mark]')
 const question = (page: Page) => page.getByRole('dialog', { name: 'Scorta finita: vendere lo stesso?' })
+/** All of it: WebKit rounds, and says 0.9998. */
+const VISIBLE = 0.99
 const emptyQueue = (page: Page) => expect(page.getByText('Operazioni in coda: 0')).toBeVisible({ timeout: 20_000 })
 
 async function openStock(page: Page, product: string) {
@@ -111,7 +113,7 @@ test('the cashier is told what has just changed, wherever the product is, and th
   kitchen.load(20, 30)
   await page.clock.runFor(4000)
   await expect(news(page)).toContainText('Panino 20:30 pezzi pronti')
-  await expect(news(page)).toBeInViewport({ ratio: 1 })
+  await expect(news(page)).toBeInViewport({ ratio: VISIBLE })
   await expect(news(page).locator('svg')).toBeVisible()
   await expect(mark(page, 'Panino 20')).toHaveText('+30 pronti')
   expect(await places()).toEqual(before)
@@ -126,6 +128,52 @@ test('the cashier is told what has just changed, wherever the product is, and th
   await page.reload()
   await expect(news(page)).toContainText('Panino 20:30 pezzi pronti')
   await expect(news(page).locator('svg')).toHaveCount(0)
+})
+
+test('changes that arrive together are all told, whatever the clock of the operator says', async ({ page }) => {
+  await page.clock.install()
+  const names = ['Salamella', 'Acqua', 'Piadina con salsiccia e cipolla caramellata', 'Birra']
+  const kitchen = await openKitchen(page, [], { stock: names.map((name) => ({ name, quantity: 5 })), role: 'cashier' })
+  await expect(tile(page, 'Birra')).toBeAttached()
+  kitchen.offline = true
+  await page.clock.runFor(4000)
+  const before = await tile(page, 'Birra').boundingBox()
+  kitchen.load(1, 30)
+  kitchen.load(2, 10)
+  kitchen.mark(3, 'sold_out')
+  kitchen.offline = false
+  await page.clock.runFor(35_000)
+  await expect(news(page)).toContainText('3 prodotti cambiati:')
+  await expect(mark(page, 'Salamella')).toHaveText('+30 pronti')
+  await expect(mark(page, 'Acqua')).toHaveText('+10 pronti')
+  await expect(tile(page, names[2]!)).toContainText('Esaurito')
+  expect(await tile(page, 'Birra').boundingBox()).toEqual(before)
+
+  await page.clock.runFor(11_000)
+  await expect(news(page).locator('svg')).toHaveCount(0)
+
+  // Its clock has gone back by a day.
+  kitchen.load(4, 20, { at: Date.now() - 86_400_000 })
+  await page.clock.runFor(4000)
+  await expect(news(page)).toContainText('Birra:20 pezzi pronti')
+  await expect(news(page).locator('svg')).toBeVisible()
+  await expect(mark(page, 'Birra')).toHaveText('+20 pronti')
+})
+
+test('what arrives while the order is on the screen is told once the products are back', async ({ page }) => {
+  await page.clock.install()
+  const kitchen = await openKitchen(page, [], { stock: [{ name: 'Salamella', quantity: 5 }, { name: 'Acqua' }], role: 'cashier' })
+  await tile(page, 'Acqua').click()
+  await nameField(page).fill('Anna')
+  await confirmButton(page).click()
+  await expect(confirmation(page)).toBeVisible()
+  kitchen.load(1, 30)
+  await page.clock.runFor(4000)
+  await page.waitForTimeout(500)
+  for (let i = 0; i < 3; i++) await page.clock.runFor(5000)
+  await page.getByRole('button', { name: 'Nuovo ordine' }).click()
+  await expect(news(page)).toContainText('Salamella:30 pezzi pronti')
+  await expect(news(page).locator('svg')).toBeVisible()
 })
 
 test('with no network everything works, and arrives once the network is back', async ({ page, browser }) => {
@@ -199,6 +247,50 @@ test('a nervous finger loads once, and the mistake is corrected by saying how ma
   await expect(stock(page)).toBeHidden()
   await expect(page.getByRole('region', { name: 'Nuovi', exact: true }).getByRole('listitem')).not.toHaveCount(0)
   expect(kitchen.sent.filter(({ type }) => type === 'order.status')).toEqual([])
+})
+
+test('a load that another device has just corrected is not said to be corrected here', async ({ page }) => {
+  const kitchen = await openKitchen(page, [], { stock: [{ name: 'Salamella', quantity: 2 }] })
+  await openStock(page, 'Salamella')
+  await expect(button(page, 'Carica 30')).not.toHaveAttribute('aria-disabled', 'true')
+  await button(page, 'Carica 30').click()
+  await expect(quantity(page)).toHaveText('32 pz')
+  await expect.poll(() => kitchen.sent.length).toBe(1)
+  await expect(button(page, 'Carica 30')).not.toHaveAttribute('aria-disabled', 'true')
+  await stock(page).getByRole('button', { name: /^Correggi/ }).click()
+  const correction = page.getByRole('dialog', { name: 'Correggi il carico' })
+  await correction.getByLabel('Quanti erano davvero?').fill('10')
+  kitchen.correct(kitchen.sent[0]!.id, -10)
+  await expect(correction).toContainText('da 22 a', { timeout: 5000 })
+  await correction.getByRole('button', { name: /^Togli/ }).click()
+  await expect(stock(page)).toContainText("Il carico era già stato corretto da un altro dispositivo: ora è di 20 pezzi. Se non è giusto, correggilo di nuovo.")
+  await expect(stock(page)).not.toContainText('Carico corretto')
+  await expect(quantity(page)).toHaveText('22 pz')
+  expect(kitchen.sent).toHaveLength(1)
+})
+
+test('closing and opening again while a load is being saved cannot load twice', async ({ page }) => {
+  await openKitchen(page, [], { stock: [{ name: 'Salamella', quantity: 3 }, { name: 'Acqua', quantity: 7 }] })
+  await openStock(page, 'Salamella')
+  await expect(button(page, 'Carica 10')).not.toHaveAttribute('aria-disabled', 'true')
+  await keepDatabaseBusy(page)
+  await button(page, 'Carica 10').click()
+  await expect(stock(page).getByRole('alert')).toContainText('Sto ancora salvando', { timeout: 6000 })
+  for (const product of ['Acqua', 'Salamella']) {
+    await stock(page).getByRole('button', { name: 'Chiudi' }).click()
+    await openStock(page, product)
+    await expect(stock(page).getByRole('alert')).toContainText('Sto ancora salvando')
+    await page.waitForTimeout(600)
+    await expect(button(page, 'Carica 10')).toHaveAttribute('aria-disabled', 'true')
+    await button(page, 'Carica 10').click({ force: true })
+  }
+  await freeDatabase(page)
+  await expect(quantity(page)).toHaveText('13 pz')
+  await expect(stock(page)).toContainText('Caricati 10: da 3 a 13 pezzi.')
+  await expect(stock(page).getByRole('listitem').filter({ hasText: '+10' })).toHaveCount(1)
+  await stock(page).getByRole('button', { name: /^Acqua/ }).click()
+  await expect(quantity(page)).toHaveText('7 pz')
+  await expect(stock(page)).not.toContainText('Caricati 10')
 })
 
 test('a quantity that makes no sense is explained, and a slow or failed save is told', async ({ page }) => {
@@ -277,7 +369,7 @@ for (const [device, width, height] of [['iPad', 1080, 810], ['iPad portrait', 81
     await openStock(page, names[17]!)
     for (const name of ['Carica 30', 'Carica']) {
       await button(page, name).scrollIntoViewIfNeeded()
-      await expect(button(page, name)).toBeInViewport({ ratio: 1 })
+      await expect(button(page, name)).toBeInViewport({ ratio: VISIBLE })
     }
     const cut = await stock(page).evaluate((dialog) =>
       [...dialog.querySelectorAll<HTMLElement>('button, input, h3, p')]

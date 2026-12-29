@@ -1,7 +1,7 @@
 import type { Line } from './cart'
 import type { OrderRecord, ProductRecord } from './merge'
 import type { CategoryOnSale, ProductOnSale } from './on-sale'
-import type { ProductStatus, StockMovement } from './operations'
+import type { ProductStatus, ProductStatusChange, StockMovement } from './operations'
 import { nameUuid } from './uuid'
 
 // The stock of a product is the sum of its movements, which are only ever added: the initial quantity set by the admin,
@@ -110,21 +110,39 @@ export function notEnough(lines: Line[], priceList: CategoryOnSale[]): Shortage[
   })
 }
 
-/** The latest thing the operator has said about a product, for the cashier to notice. */
-export type StockNews = { id: string; productId: number; at: number } & (
-  | { kind: 'load' | 'correction'; quantity: number }
-  | ({ kind: 'state' } & ProductState)
-)
+/** Something the operator has said about a product, for the cashier to notice. */
+export type StockNews = { id: string; productId: number; kind: 'movement' | 'state'; quantity: number }
 
-/** The latest by the operator's clock, or null when nothing has been said. */
-export function latestNews(movements: Movement[], records: ProductRecord[]): StockNews | null {
-  const operations = [...movements.map(({ operation }) => operation), ...records.map(({ last }) => last)]
-  const latest = operations.reduce((last, other) => {
-    if (!last || !other) return last ?? other
-    return other.at > last.at || (other.at === last.at && other.id > last.id) ? other : last
-  }, undefined)
-  if (!latest) return null
-  const about = { id: latest.id, productId: latest.data.product_id, at: latest.at }
-  if (latest.type === 'stock.movement') return { ...about, kind: latest.data.kind, quantity: latest.data.quantity }
-  return { ...about, kind: 'state', ...stateOf({ id: about.productId, last: latest }) }
+export const newsOf = ({ id, type, data }: StockMovement | ProductStatusChange): StockNews => ({
+  id,
+  productId: data.product_id,
+  ...(type === 'stock.movement' ? { kind: 'movement', quantity: data.quantity } : { kind: 'state', quantity: 0 }),
+})
+
+/** What has changed of a product. `mark` is for its place in the grid, null when what is always there already says it. */
+export type Change = { productId: number; name: string; text: string; mark: string | null; less: boolean }
+
+/** One for each product on sale, however much has been said about it, the latest first. The state is the one of now. */
+export function changesOf(news: StockNews[], priceList: CategoryOnSale[]): Change[] {
+  const onSale = new Map(priceList.flatMap(({ products }) => products).map((product) => [product.id, product]))
+  const latestFirst = new Set(news.map(({ productId }) => productId).reverse())
+  return [...latestFirst].flatMap((productId) => {
+    const product = onSale.get(productId)
+    if (!product) return []
+    const about = news.filter((item) => item.productId === productId)
+    const moved = about.reduce((sum, { quantity }) => sum + quantity, 0)
+    const texts = []
+    if (moved > 0) texts.push(moved === 1 ? '1 pezzo pronto' : `${moved} pezzi pronti`)
+    else if (moved < 0) texts.push(`carico corretto, ${-moved} in meno`)
+    if (about.some(({ kind }) => kind === 'state') && !(moved > 0 && product.status === 'available')) texts.push(stateText(product))
+    if (texts.length === 0) texts.push('carico corretto')
+    const mark = moved > 0 ? `+${moved} pronti` : moved < 0 ? `${-moved} in meno` : product.status === 'available' ? 'Disponibile' : null
+    return { productId, name: product.name, text: texts.join(', '), mark, less: moved < 0 }
+  })
+}
+
+function stateText({ status, expected }: ProductState): string {
+  if (status === 'available') return 'di nuovo disponibile'
+  if (status === 'sold_out') return 'esaurito'
+  return expected === null ? 'in rifacimento' : `in rifacimento, ${expected === 1 ? 'previsto 1' : `previsti ${expected}`}`
 }

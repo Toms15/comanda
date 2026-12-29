@@ -1,26 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { BellRing } from '@lucide/vue'
-import type { CategoryOnSale } from '../on-sale'
 import { useMinute } from '../minute'
-import type { StockNews } from '../stock'
+import type { Change } from '../stock'
 import { formatSyncTime } from '../sync-text'
 
-const props = defineProps<{ news: StockNews | null; fresh: boolean; priceList: CategoryOnSale[] | undefined }>()
+/** `at`: when they got here. The clock of the operator may be wrong. */
+defineProps<{ changes: Change[]; at: number; fresh: boolean }>()
 
 const now = useMinute()
-const name = computed(() => props.priceList?.flatMap(({ products }) => products).find(({ id }) => id === props.news?.productId)?.name)
-const text = computed(() => {
-  const { news } = props
-  if (!news) return ''
-  if (news.kind !== 'state') {
-    if (news.kind === 'correction') return `carico corretto, ${-news.quantity} in meno`
-    return news.quantity === 1 ? '1 pezzo pronto' : `${news.quantity} pezzi pronti`
-  }
-  if (news.status === 'available') return 'di nuovo disponibile'
-  if (news.status === 'sold_out') return 'esaurito'
-  return news.expected === null ? 'in rifacimento' : `in rifacimento, ${news.expected === 1 ? 'previsto 1' : `previsti ${news.expected}`}`
-})
 </script>
 
 <template>
@@ -30,11 +17,18 @@ const text = computed(() => {
     data-news
     :class="['flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-background px-2 text-base leading-8 lg:mt-1', fresh && 'bg-note font-bold']"
   >
-    <template v-if="news && name">
+    <template v-if="changes[0]">
       <BellRing v-if="fresh" aria-hidden="true" class="size-5 shrink-0" />
-      <span class="shrink-0 tabular-nums">{{ formatSyncTime(news.at, now) }}</span>
-      <strong class="min-w-0 truncate">{{ name }}:</strong>
-      <span class="shrink-0">{{ text }}</span>
+      <span class="shrink-0 tabular-nums">{{ formatSyncTime(at, now) }}</span>
+      <template v-if="changes.length === 1">
+        <strong class="min-w-16 truncate">{{ changes[0].name }}:</strong>
+        <span class="min-w-0 shrink-0 max-sm:shrink max-sm:truncate">{{ changes[0].text }}</span>
+      </template>
+      <!-- What has changed is on each product: here there is only room to say which ones. -->
+      <template v-else>
+        <strong class="shrink-0">{{ changes.length }} prodotti<span class="max-sm:sr-only"> cambiati</span>:</strong>
+        <span class="min-w-0 truncate">{{ changes.map(({ name }) => name).join(', ') }}</span>
+      </template>
     </template>
   </p>
 </template>

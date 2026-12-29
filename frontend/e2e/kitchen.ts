@@ -65,9 +65,14 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
         lines: [{ product_id: 1, name: products[0], price_cents: 500, quantity: 1 }],
       }),
     )
-  const load = (productId: number, quantity: number, sequence = 5) =>
-    arrive(operation(crypto.randomUUID(), 'stock.movement', 'operator', Date.now(), { product_id: productId, kind: 'load', quantity, sequence }))
-  const kitchen = { offline: false, sent: [] as { type: string; data: Record<string, unknown> }[], status, create, load }
+  const load = (productId: number, quantity: number, { sequence = 5, at = Date.now() } = {}) =>
+    arrive(operation(crypto.randomUUID(), 'stock.movement', 'operator', at, { product_id: productId, kind: 'load', quantity, sequence }))
+  const mark = (productId: number, status: string, { sequence = 5, at = Date.now(), ...more }: { sequence?: number; at?: number; expected?: number } = {}) =>
+    arrive(operation(crypto.randomUUID(), 'product.status', 'operator', at, { product_id: productId, status, sequence, ...more }))
+  /** As another device of the operator would do with a load this one has sent. */
+  const correct = (loadId: string, quantity: number) =>
+    arrive(operation(crypto.randomUUID(), 'stock.movement', 'operator', Date.now(), { product_id: 1, kind: 'correction', quantity, corrects: loadId }))
+  const kitchen = { offline: false, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, create, load, mark, correct }
   await page.route('**/api/sync', (route) => {
     if (kitchen.offline) return route.abort()
     const { cursor, operations = [] } = route.request().postDataJSON()

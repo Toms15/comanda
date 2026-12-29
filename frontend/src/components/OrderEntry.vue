@@ -18,7 +18,7 @@ import { formatPrice } from '../money'
 import type { ProductOnSale } from '../on-sale'
 import { sameNameOrders } from '../open-orders'
 import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH } from '../operations'
-import { availability, notEnough, shortageOf, type Shortage } from '../stock'
+import { availability, changesOf, notEnough, shortageOf, type Shortage } from '../stock'
 import { useStockNews } from '../stock-news'
 import CartChanges from './CartChanges.vue'
 import ChangeCalculator from './ChangeCalculator.vue'
@@ -37,7 +37,6 @@ const store = useLocalStore()
 const sync = useSync()
 const priceList = useLive(store.priceList)
 const orders = useLive(store.orders)
-const { news, fresh } = useStockNews()
 
 /** The order being prepared. Its id does not change until it is saved: that is why confirming twice creates one order. */
 const id = ref(crypto.randomUUID() as string)
@@ -113,6 +112,8 @@ const hidden = useHiddenRows(list, () => lines.value)
 /** Up to the middle of the screen. */
 const cartReached = useElementVisibility(cart, { rootMargin: '0px 0px -50% 0px' })
 const keyboard = useKeyboardArea()
+const { items: news, at: newsAt, fresh } = useStockNews(() => !confirmed.value && !keyboard.value)
+const newsChanges = computed(() => changesOf(news.value, priceList.value ?? []))
 /** The room the cart had: it is kept while the cart moves above the keyboard. */
 const room = ref({ width: 0, height: 0 })
 /** With the keyboard open there is room for the name and the note, or for the amount: for those last used, until it closes. */
@@ -234,13 +235,13 @@ function next() {
     <!-- `relative` wherever something scrolls: text for screen readers is positioned, and would otherwise stretch the page. -->
     <div class="flex min-w-0 flex-col lg:min-h-0">
       <div ref="products" class="relative min-w-0 lg:-m-1 lg:min-h-0 lg:grow lg:basis-0 lg:overflow-y-auto lg:p-1">
-        <ProductGrid :categories="priceList" :lines="lines" :loaded="fresh && news?.kind === 'load' ? news : null" @add="add" />
+        <ProductGrid :categories="priceList" :lines="lines" :changes="fresh ? newsChanges : []" @add="add" />
       </div>
       <!-- On a small screen above the products, and always in sight. -->
       <StockNews
-        :news="news ?? null"
+        :changes="newsChanges"
+        :at="newsAt"
         :fresh="fresh"
-        :price-list="priceList"
         class="max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:order-first max-lg:-mt-3 max-lg:mb-2"
       />
     </div>

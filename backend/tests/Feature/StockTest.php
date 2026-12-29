@@ -195,3 +195,16 @@ test('the changes of the admin leave the state of the product as the operator sa
         expect(changeStock($id, $fields))->toMatchArray(['status' => 'sold_out']);
     }
 });
+
+test('two devices correcting the same load take the pieces away once', function (array $case) {
+    $id = Product::factory()->create(['id' => 1])->id;
+    changeStock($id, ['initial_quantity' => 5]);
+    foreach ([1, 2] as $_) {
+        foreach ($case['operations'] as $operation) {
+            send([$operation], Role::Operator)->assertOk()->assertJson(['accepted' => [$operation['id']], 'refused' => []]);
+        }
+    }
+
+    expect(shownStock())->toBe([$id => 5 + $case['expected']['left']]);
+    expect(array_column(anomalies(), 0))->toBe(array_fill(0, $case['expected']['anomalies'], 'content-mismatch'));
+})->with(fn () => array_map(fn (array $case) => [$case], array_column(shared('correction-cases'), null, 'name')));

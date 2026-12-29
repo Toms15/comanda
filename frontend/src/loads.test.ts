@@ -1,11 +1,14 @@
 import { Dexie } from 'dexie'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { describe, expect, test } from 'vitest'
+import correctionCases from '../../shared/correction-cases.json'
 import mergeCases from '../../shared/merge-cases.json'
 import { openDatabase, type LocalStore } from './local-store'
 import { OPERATION_TYPES, type Operation } from './operations'
-import { movementsOf } from './stock'
+import { changesOf, movementsOf } from './stock'
+import type { SyncRequest } from './sync'
 import { category, createDatabase, createDevice, createServer, news, openApp, product } from './sync-fakes'
+import { nameUuid } from './uuid'
 
 const entry = (data: unknown) => ({ type: 'operation', data })
 const uuid = () => crypto.randomUUID() as string
@@ -119,7 +122,8 @@ describe('correcting a load', () => {
     await store.loadStock(1, 30)
     const { id } = (await store.loads(1))[0]!
     const otherTab = createDevice('operator', db)
-    await Promise.all([store.correctLoad(id, 30, 0), otherTab.correctLoad(id, 30, 0), store.correctLoad(id, 30, 20)])
+    const answers = await Promise.all([store.correctLoad(id, 30, 0), otherTab.correctLoad(id, 30, 0), store.correctLoad(id, 30, 20)])
+    expect(answers).toEqual([{ saved: true, left: 0 }, { saved: false, left: 0 }, { saved: false, left: 0 }])
     expect(await shown()).toEqual([5, 'available', null])
   })
 
@@ -144,6 +148,52 @@ describe('correcting a load', () => {
     await store.correctLoad(first!.id, 30, 29)
     expect((await store.loads(1)).map(({ quantity, actual }) => [quantity, actual])).toEqual([[10, 10], [30, 29]])
     expect(await store.loads(2)).toHaveLength(1)
+  })
+})
+
+describe('a load corrected on two devices', () => {
+  test.each(correctionCases)('$name: the same everywhere, and nothing waits in the queue', async ({ offline, later, operations, expected }) => {
+    // As the real one: it keeps the first version of each operation.
+    const log: unknown[] = [...list, entry(operations[0])]
+    const sent: Operation[] = []
+    const reply = ({ cursor, operations: added = [] }: SyncRequest) => {
+      sent.push(...added)
+      for (const operation of added) if (!log.some((known) => (known as { data: { id: unknown } }).data.id === operation.id)) log.push(entry(operation))
+      return news(log.length, log.slice(cursor))
+    }
+    const online = async (store: LocalStore) => {
+      const app = openApp(createServer(...Array(8).fill(reply)), store)
+      await app.idleFor(3000)
+      app.sync.stop()
+    }
+    const stores = [createDevice('operator'), createDevice('operator')]
+    const correct = async (store: LocalStore, steps: number[][]) => {
+      for (const [from, to] of steps) expect(await store.correctLoad(operations[0]!.id, from!, to!)).toEqual({ saved: true, left: to })
+    }
+    for (const store of stores) await online(store)
+    for (const [index, store] of stores.entries()) await correct(store, offline[index]!)
+    for (const store of stores) await online(store)
+    await correct(stores[1]!, later)
+    for (const store of [...stores].reverse()) await online(store)
+
+    expect(sent.map(({ id, data }) => ({ id, data }))).toEqual(operations.slice(1).map(({ id, data }) => ({ id, data })))
+    for (const store of stores) {
+      expect((await store.loads(1))[0]!.actual).toBe(expected.left)
+      expect((await store.priceList())[0]!.products[0]!.stock!.quantity).toBe(5 + expected.left)
+      expect([await store.queued(), await store.refused()]).toEqual([0, 0])
+    }
+  })
+
+  test('one that comes back to a quantity already corrected elsewhere can still be corrected', async () => {
+    const { store, shown } = await openKitchen()
+    const load = said('stock.movement', { kind: 'load', quantity: 30, sequence: 1 })
+    const correction = (from: number, quantity: number) => ({
+      ...said('stock.movement', { kind: 'correction', quantity, corrects: load.id }), id: nameUuid(load.id, `correction:${from}`),
+    })
+    // The other device had corrected from 30 to 25, then from 25 to 24: of the first, the server has kept another version.
+    await receive(store, 3, entry(load), entry(correction(30, -4)), entry(correction(25, -1)))
+    expect(await store.correctLoad(load.id, 25, 20)).toEqual({ saved: true, left: 20 })
+    expect(await shown()).toEqual([25, 'available', null])
   })
 })
 
@@ -205,17 +255,84 @@ test('the server is told which operations this version understands', async () =>
   expect(OPERATION_TYPES).toEqual(['evening.open', 'order.create', 'order.received', 'order.status', 'stock.movement', 'product.status'])
 })
 
-test('the cashier reads the latest thing the operator has said', async () => {
-  const { store } = await openKitchen()
-  expect(await store.stockNews()).toBeNull()
-  await store.setProductStatus(2, 'reworking', 20)
-  expect(await store.stockNews()).toMatchObject({ kind: 'state', productId: 2, status: 'reworking', expected: 20 })
-  await store.loadStock(1, 30)
-  expect(await store.stockNews()).toMatchObject({ kind: 'load', productId: 1, quantity: 30 })
-  await store.correctLoad((await store.loads(1))[0]!.id, 30, 20)
-  expect(await store.stockNews()).toMatchObject({ kind: 'correction', productId: 1, quantity: -10 })
-  await store.setProductStatus(2, 'available')
-  expect(await store.stockNews()).toMatchObject({ kind: 'state', productId: 2, status: 'available' })
+describe('the news for the cashier', () => {
+  const load = (quantity: number, sequence: number, more: object = {}, at?: number) => said('stock.movement', { kind: 'load', quantity, sequence, ...more }, at)
+  const state = (status: string, sequence: number, more: object = {}) => said('product.status', { status, sequence, ...more })
+  const ids = async (store: LocalStore) => (await store.stockNews())?.items.map(({ id }) => id)
+
+  async function openCashier() {
+    const db = createDatabase()
+    const store = createDevice('cashier', db)
+    await receive(store, 0, ...list, entry(load(1, 1)))
+    return { db, store }
+  }
+
+  test('are not what a new device finds, however many pages it takes', async () => {
+    const store = createDevice()
+    const app = openApp(createServer(news(3, list, true), news(4, [entry(load(30, 1))], true), news(5, [entry(load(10, 2))])), store)
+    await app.idleFor(3000)
+    expect(await store.stockNews()).toBeNull()
+  })
+
+  test('are all those that arrive, whatever the clock of the operator says, until they are seen', async () => {
+    const { store } = await openCashier()
+    const all = [load(30, 2, {}, 5), load(10, 1, { product_id: 2 }, 3), state('sold_out', 3)]
+    await receive(store, 4, entry(all[0]), entry(all[1]))
+    await receive(store, 6, entry(all[2]))
+    expect(await ids(store)).toEqual(all.map(({ id }) => id))
+    expect(await store.stockNews()).toMatchObject({ seen: false })
+
+    // One more arrives while the screen is showing the others.
+    const next = load(5, 4, {}, 1)
+    await receive(store, 7, entry(next))
+    await store.seeNews(all[2]!.id)
+    expect(await ids(store)).toEqual([next.id])
+    expect(await store.stockNews()).toMatchObject({ seen: false })
+    await store.seeNews(next.id)
+    expect(await store.stockNews()).toMatchObject({ seen: true, items: [{ id: next.id }] })
+
+    // Then the seen ones make room.
+    const last = state('reworking', 5, { expected: 20 })
+    await receive(store, 8, entry(last))
+    expect(await ids(store)).toEqual([last.id])
+  })
+
+  test('are not what comes back, nor an old state arriving late', async () => {
+    const { store } = await openCashier()
+    const first = load(30, 5)
+    await receive(store, 4, entry(first))
+    await store.seeNews(first.id)
+    await receive(store, 5, entry(first), entry(state('sold_out', 2)))
+    expect(await store.stockNews()).toMatchObject({ seen: true, items: [{ id: first.id }] })
+  })
+
+  test('do not come back when everything is received again', async () => {
+    const { store } = await openCashier()
+    const other = load(30, 5)
+    const server = createServer({ status: 409 }, news(5, [...list, entry(other)]))
+    await openApp(server, store).idleFor(3000)
+    expect((await store.priceList())[0]!.products[0]!.stock!.quantity).toBe(36)
+    expect(await store.stockNews()).toBeNull()
+  })
+
+  test('are summed up by product, the latest first', async () => {
+    const { store } = await openCashier()
+    const first = load(30, 2)
+    const told = async (...said: unknown[]) => {
+      const before = await store.syncState()
+      await receive(store, before.cursor, ...said.map(entry))
+      const { items } = (await store.stockNews())!
+      const changes = changesOf(items, await store.priceList()).map(({ name, text }) => `${name}: ${text}`)
+      await store.seeNews(items.at(-1)!.id)
+      return changes
+    }
+    expect(await told(first)).toEqual(['Salamella: 30 pezzi pronti'])
+    expect(await told(state('reworking', 3), load(10, 4), load(1, 1, { product_id: 2 }))).toEqual(['Acqua: 1 pezzo pronto', 'Salamella: 10 pezzi pronti'])
+    expect(await told(load(20, 5), state('reworking', 6, { expected: 30 }))).toEqual(['Salamella: 20 pezzi pronti, in rifacimento, previsti 30'])
+    expect(await told(said('stock.movement', { kind: 'correction', quantity: -10, corrects: first.id }))).toEqual(['Salamella: carico corretto, 10 in meno'])
+    expect(await told(state('sold_out', 7))).toEqual(['Salamella: esaurito'])
+    expect(await told(state('available', 8), load(5, 1, { product_id: 99 }))).toEqual(['Salamella: di nuovo disponibile'])
+  })
 })
 
 test('after an update everything already on the device is still there, and what the server left out is received', async () => {

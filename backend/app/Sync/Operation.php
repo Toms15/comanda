@@ -86,7 +86,8 @@ final readonly class Operation
 
     /**
      * What makes two operations with the same id the same operation. Without the customer's name and the note, which can be
-     * removed after the event, and without the device, which is not what was sold.
+     * removed after the event, and without the device, which is not what was sold. Two devices may make the same correction,
+     * with the same id: when is not what they disagree on.
      *
      * @return array<string, mixed>
      */
@@ -94,7 +95,7 @@ final readonly class Operation
     {
         return self::sortFields([
             'type' => $this->type->value,
-            'at' => $this->at,
+            ...(($this->data['kind'] ?? null) === 'correction' ? [] : ['at' => $this->at]),
             'data' => Arr::except($this->data, ['customer', 'note']),
         ]);
     }

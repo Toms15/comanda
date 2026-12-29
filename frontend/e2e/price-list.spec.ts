@@ -133,7 +133,7 @@ test('a move that fails with no network is undone and explained, even far down t
   await expect(dialog(page)).toBeHidden()
   await context.setOffline(false)
   // It tries every 3 seconds, and a busy computer takes a while to answer.
-  await expect(page.getByRole('alert')).toBeHidden({ timeout: 15_000 })
+  await expect(page.getByRole('alert')).toBeHidden({ timeout: 10_000 })
   await button(page, 'Modifica Verdure').click()
   await expect(dialog(page)).toBeVisible()
 })

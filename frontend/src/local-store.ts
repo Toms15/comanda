@@ -7,8 +7,9 @@ import { nextNumber } from './numbering'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
 import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, operation as operationSchema, type Operation, type OrderStatus, type ProductStatus } from './operations'
 import type { Role } from './session'
-import { latestNews, loadsOf, movementOf, movementsOf, stateOf, sumOf, type Load, type Movement, type StockNews } from './stock'
+import { loadsOf, movementOf, movementsOf, newsOf, stateOf, sumOf, type Load, type Movement, type StockNews } from './stock'
 import type { Answers, SyncPage } from './sync-page'
+import { nameUuid } from './uuid'
 
 export type SyncState = {
   /** Position in the server's log up to which this device has received everything. */
@@ -31,6 +32,9 @@ type OrderRow = OrderRecord & {
   /** Set while the operator has not confirmed it yet. */
   unconfirmed?: 1
 }
+
+/** What the operator has said since the cashier last looked, or the last things seen. `at` is when they got here. */
+export type NewsBatch = { at: number; items: StockNews[]; seen: boolean }
 
 export type Refused = { id: string; reason: string; operation: Operation }
 
@@ -75,14 +79,19 @@ export type LocalStore = {
   undoMove: (id: string) => Promise<void>
   /** Pieces ready to be sold: they add up to the stock, and the product is back on sale. */
   loadStock: (productId: number, quantity: number) => Promise<void>
-  /** Leaves `to` pieces of a load that has `from`, or does nothing if it no longer has as many: so it is never corrected twice. */
-  correctLoad: (loadId: string, from: number, to: number) => Promise<void>
+  /**
+   * Leaves `to` pieces of a load that has `from`, or saves nothing if it no longer has as many: so it is never corrected twice.
+   * `left` is how many it has in the end.
+   */
+  correctLoad: (loadId: string, from: number, to: number) => Promise<{ saved: boolean; left: number }>
   /** The loads of a product, the latest first. */
   loads: (productId: number) => Promise<Load[]>
   /** Does nothing if it is already so. `expected` is only for what is being remade. */
   setProductStatus: (productId: number, status: ProductStatus, expected?: number | null) => Promise<void>
-  /** The latest load or state said by the operator, whatever the product. */
-  stockNews: () => Promise<StockNews | null>
+  /** Null when nothing has arrived yet. Only for the cashier. */
+  stockNews: () => Promise<NewsBatch | null>
+  /** The cashier has been shown the news up to this one. */
+  seeNews: (lastId: string) => Promise<void>
 
   queued: () => Promise<number>
   refused: () => Promise<number>
@@ -141,11 +150,13 @@ export function openDatabase(options?: DexieOptions): Database {
 
 export function createLocalStore(db: Database, { role, now }: Options): LocalStore {
   const readSyncState = async () => ((await db.meta.get('sync')) as SyncState | undefined) ?? { cursor: 0, syncedAt: null }
+  const readNews = async () => ((await db.meta.get('stockNews')) as NewsBatch | undefined) ?? null
   const readCurrentEvening = async () => currentEvening(await db.evenings.toArray())
 
   // From here on, only inside a transaction.
 
-  const apply = async (operation: Operation, fromServer: boolean) => {
+  /** Tells whether it is something the operator has said now about a product: not what was known, nor an old state arriving late. */
+  const apply = async (operation: Operation, fromServer: boolean): Promise<boolean> => {
     const ids = subjects(operation)
     const known = {
       evening: ids.evening === undefined ? undefined : await db.evenings.get(ids.evening),
@@ -162,6 +173,8 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
       await db.orders.put({ ...order, evening: order.create?.data.evening_id, unconfirmed })
       await replaceMovements(known.order ? movementsOf(known.order) : [], movementsOf(order))
     }
+    if (operation.type === 'stock.movement') return known.movement === undefined
+    return operation.type === 'product.status' && product!.last === operation && known.product?.last?.id !== operation.id
   }
 
   /** Usually nothing changes: the server sends back what this device has made. */
@@ -220,12 +233,18 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     await db.queue.bulkAdd([...evenings, ...others].filter(({ id, author }) => author === role() && !known.has(id)))
   }
 
-  const save = async (page: SyncPage, at: number) => {
+  /** `tell`: what the operator says is news for the cashier. */
+  const save = async (page: SyncPage, at: number, tell: boolean) => {
+    const news: StockNews[] = []
     // In order: the latest entry about the same item wins.
     for (const { type, data } of page.entries) {
       if (type === 'category') await db.categories.put(data)
       else if (type === 'product') await db.products.put(data)
-      else await apply(data, true)
+      else if ((await apply(data, true)) && (data.type === 'stock.movement' || data.type === 'product.status')) news.push(newsOf(data))
+    }
+    if (tell && news.length > 0 && role() === 'cashier') {
+      const before = await readNews()
+      await db.meta.put({ at, items: [...(before && !before.seen ? before.items : []), ...news], seen: false } satisfies NewsBatch, 'stockNews')
     }
     const { syncedAt } = await readSyncState()
     await db.meta.put({ cursor: page.cursor, syncedAt: page.more ? syncedAt : at }, 'sync')
@@ -307,11 +326,15 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
       }),
     correctLoad: (loadId, from, to) =>
       db.transaction('rw', [db.movements, db.productStates, db.queue, db.meta], async () => {
-        const productId = (await db.movements.get(loadId))?.productId
-        if (productId === undefined) return
-        const load = loadsOf(await db.movements.where('productId').equals(productId).toArray()).find(({ id }) => id === loadId)
-        if (load?.actual !== from || to < 0) return
-        await perform('stock.movement', 'operator', { product_id: productId, kind: 'correction', quantity: to - from, corrects: loadId })
+        const productId = (await db.movements.get(loadId))!.productId
+        const load = loadsOf(await db.movements.where('productId').equals(productId).toArray()).find(({ id }) => id === loadId)!
+        if (load.actual !== from || to < 0) return { saved: false, left: load.actual }
+        // The same on every device: if another one is correcting the same pieces, the server keeps only one of the two. It may
+        // already be taken, when a version different from ours was kept of an earlier correction.
+        const id = nameUuid(loadId, `correction:${from}`)
+        const data = { product_id: productId, kind: 'correction', quantity: to - from, corrects: loadId }
+        await perform('stock.movement', 'operator', data, (await db.movements.get(id)) ? undefined : id)
+        return { saved: true, left: to }
       }),
     loads: async (productId) => loadsOf(await db.movements.where('productId').equals(productId).toArray()),
     setProductStatus: (productId, status, expected = null) =>
@@ -322,11 +345,15 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         const data = { product_id: productId, status, sequence: sequenceOf(record?.last) + 1, ...(expected !== null && { expected }) }
         await perform('product.status', 'operator', data)
       }),
-    stockNews: () =>
-      db.transaction('r', db.movements, db.productStates, async () => {
-        // Those of the orders are not in this index.
-        const last = await db.movements.orderBy('operation.at').last()
-        return latestNews(last ? [last] : [], await db.productStates.toArray())
+    stockNews: readNews,
+    seeNews: (lastId) =>
+      db.transaction('rw', db.meta, async () => {
+        const news = await readNews()
+        const last = news?.items.findIndex(({ id }) => id === lastId) ?? -1
+        if (!news || last < 0) return
+        // More may have arrived in the meantime.
+        const others = news.items.slice(last + 1)
+        await db.meta.put(others.length > 0 ? { ...news, items: others } : { ...news, seen: true }, 'stockNews')
       }),
 
     queued: () => db.queue.count(),
@@ -354,7 +381,9 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     applyPage: (after, page, at) =>
       db.transaction('rw', db.tables, async () => {
         // Another tab has moved on in the meantime: this page would bring old data back.
-        if ((await readSyncState()).cursor === after) await save(page, at)
+        const { cursor, syncedAt } = await readSyncState()
+        // On a device that is receiving everything for the first time nothing is newer than the rest.
+        if (cursor === after) await save(page, at, syncedAt !== null)
       }),
     rebuild: (after, page, at) =>
       db.transaction('rw', db.tables, async () => {
@@ -363,7 +392,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         if (!page.entries.some(({ type }) => type !== 'operation')) return false
         await db.categories.clear()
         await db.products.clear()
-        await save(page, at)
+        await save(page, at, false)
         return true
       }),
   }

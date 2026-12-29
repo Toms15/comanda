@@ -1,0 +1,352 @@
+[
+  {
+    "name": "both say the same",
+    "offline": [
+      [
+        [
+          30,
+          20
+        ]
+      ],
+      [
+        [
+          30,
+          20
+        ]
+      ]
+    ],
+    "later": [],
+    "operations": [
+      {
+        "id": "b0000000-0000-4000-8000-000000000001",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "product_id": 1,
+          "kind": "load",
+          "quantity": 30,
+          "sequence": 1
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460001,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -10,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730460002,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -10,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      }
+    ],
+    "expected": {
+      "left": 20,
+      "anomalies": 0
+    }
+  },
+  {
+    "name": "the second says less",
+    "offline": [
+      [
+        [
+          30,
+          20
+        ]
+      ],
+      [
+        [
+          30,
+          10
+        ]
+      ]
+    ],
+    "later": [],
+    "operations": [
+      {
+        "id": "b0000000-0000-4000-8000-000000000001",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "product_id": 1,
+          "kind": "load",
+          "quantity": 30,
+          "sequence": 1
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460001,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -10,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730460002,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -20,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      }
+    ],
+    "expected": {
+      "left": 20,
+      "anomalies": 1
+    }
+  },
+  {
+    "name": "the second says more",
+    "offline": [
+      [
+        [
+          30,
+          10
+        ]
+      ],
+      [
+        [
+          30,
+          20
+        ]
+      ]
+    ],
+    "later": [],
+    "operations": [
+      {
+        "id": "b0000000-0000-4000-8000-000000000001",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "product_id": 1,
+          "kind": "load",
+          "quantity": 30,
+          "sequence": 1
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460001,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -20,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730460002,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -10,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      }
+    ],
+    "expected": {
+      "left": 10,
+      "anomalies": 1
+    }
+  },
+  {
+    "name": "they differ, and it is corrected again once they agree",
+    "offline": [
+      [
+        [
+          30,
+          20
+        ]
+      ],
+      [
+        [
+          30,
+          10
+        ]
+      ]
+    ],
+    "later": [
+      [
+        20,
+        5
+      ]
+    ],
+    "operations": [
+      {
+        "id": "b0000000-0000-4000-8000-000000000001",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "product_id": 1,
+          "kind": "load",
+          "quantity": 30,
+          "sequence": 1
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460001,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -10,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730460002,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -20,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      },
+      {
+        "id": "aec0b527-abbc-55dc-b82d-fd4ef59f81eb",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730460003,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -15,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      }
+    ],
+    "expected": {
+      "left": 5,
+      "anomalies": 1
+    }
+  },
+  {
+    "name": "the second has corrected twice: what follows the correction left out still counts",
+    "offline": [
+      [
+        [
+          30,
+          10
+        ]
+      ],
+      [
+        [
+          30,
+          20
+        ],
+        [
+          20,
+          15
+        ]
+      ]
+    ],
+    "later": [],
+    "operations": [
+      {
+        "id": "b0000000-0000-4000-8000-000000000001",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "product_id": 1,
+          "kind": "load",
+          "quantity": 30,
+          "sequence": 1
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460001,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -20,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      },
+      {
+        "id": "dd71390e-8cca-54a6-b82f-4e9220d2a3da",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730460002,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -10,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      },
+      {
+        "id": "aec0b527-abbc-55dc-b82d-fd4ef59f81eb",
+        "type": "stock.movement",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730460003,
+        "data": {
+          "product_id": 1,
+          "kind": "correction",
+          "quantity": -5,
+          "corrects": "b0000000-0000-4000-8000-000000000001"
+        }
+      }
+    ],
+    "expected": {
+      "left": 5,
+      "anomalies": 1
+    }
+  }
+]

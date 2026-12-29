@@ -6,20 +6,22 @@ import { useLocalStore } from '../injection'
 import { useLive } from '../live'
 import { formatPrice } from '../money'
 import type { CategoryOnSale, ProductOnSale } from '../on-sale'
+import type { Change } from '../stock'
 import StockLabel from './StockLabel.vue'
 
 /**
- * The price list comes from the same place as the prices in the cart, so the two never disagree. `loaded` is what the operator
- * has just made ready.
+ * The price list comes from the same place as the prices in the cart, so the two never disagree. `changes` is what the
+ * operator has just said.
  */
-defineProps<{ categories: CategoryOnSale[] | undefined; lines: Line[]; loaded: { productId: number; quantity?: number } | null }>()
+const props = defineProps<{ categories: CategoryOnSale[] | undefined; lines: Line[]; changes: Change[] }>()
+const changeOf = (id: number) => props.changes.find(({ productId }) => productId === id)
 const emit = defineEmits<{ add: [product: ProductOnSale] }>()
 
 const store = useLocalStore()
 const state = useLive(store.syncState)
 const received = computed(() => state.value && state.value.syncedAt !== null)
 
-const MARK = 'absolute -top-3 left-1.5 max-sm:-left-0.5 h-6 rounded-full border px-2 text-base leading-5.5 font-bold whitespace-nowrap tabular-nums'
+const MARK = 'absolute -top-3 left-1.5 max-sm:-left-0.5 h-6 rounded-full border px-2 text-base leading-5.5 font-bold whitespace-nowrap tabular-nums max-[23rem]:px-1.5 max-[23rem]:text-sm max-[23rem]:leading-5.5 max-[23rem]:tracking-tight'
 </script>
 
 <template>
@@ -54,8 +56,12 @@ const MARK = 'absolute -top-3 left-1.5 max-sm:-left-0.5 h-6 rounded-full border 
             <span v-if="product.status === 'reworking'" data-mark :class="[MARK, 'border-foreground bg-note']">
               In rifacimento<template v-if="product.expected !== null">: {{ product.expected }}<span class="sr-only"> previsti</span></template>
             </span>
-            <span v-else-if="loaded?.productId === product.id" data-mark :class="[MARK, 'border-success bg-success text-white']">
-              +{{ loaded.quantity }} pronti
+            <span
+              v-else-if="changeOf(product.id)?.mark"
+              data-mark
+              :class="[MARK, changeOf(product.id)!.less ? 'border-foreground bg-note' : 'border-success bg-success text-white']"
+            >
+              {{ changeOf(product.id)!.mark }}
             </span>
           </button>
         </li>
