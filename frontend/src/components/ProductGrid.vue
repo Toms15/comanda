@@ -8,13 +8,18 @@ import { formatPrice } from '../money'
 import type { CategoryOnSale, ProductOnSale } from '../on-sale'
 import StockLabel from './StockLabel.vue'
 
-/** The price list comes from the same place as the prices in the cart, so the two never disagree. */
-defineProps<{ categories: CategoryOnSale[] | undefined; lines: Line[] }>()
+/**
+ * The price list comes from the same place as the prices in the cart, so the two never disagree. `loaded` is what the operator
+ * has just made ready.
+ */
+defineProps<{ categories: CategoryOnSale[] | undefined; lines: Line[]; loaded: { productId: number; quantity?: number } | null }>()
 const emit = defineEmits<{ add: [product: ProductOnSale] }>()
 
 const store = useLocalStore()
 const state = useLive(store.syncState)
 const received = computed(() => state.value && state.value.syncedAt !== null)
+
+const MARK = 'absolute -top-3 left-1.5 max-sm:-left-0.5 h-6 rounded-full border px-2 text-base leading-5.5 font-bold whitespace-nowrap tabular-nums'
 </script>
 
 <template>
@@ -26,7 +31,7 @@ const received = computed(() => state.value && state.value.syncedAt !== null)
           <button
             type="button"
             :class="[
-              'flex h-full min-h-28 w-full touch-manipulation flex-col justify-between gap-2 rounded-xl border-2 bg-card px-2.5 py-3 text-left shadow-sm outline-none select-none',
+              'relative flex h-full min-h-28 w-full touch-manipulation flex-col justify-between gap-2 rounded-xl border-2 bg-card px-2.5 py-3 text-left shadow-sm outline-none select-none',
               'focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 active:bg-muted',
               countOf(lines, product.id) > 0 ? 'border-primary' : 'border-input',
             ]"
@@ -43,7 +48,14 @@ const received = computed(() => state.value && state.value.syncedAt !== null)
             </span>
             <span class="flex w-full flex-wrap items-center justify-between gap-x-1">
               <strong class="text-xl tabular-nums sm:text-2xl">{{ formatPrice(product.priceCents) }} €</strong>
-              <StockLabel :stock="product.stock" :in-cart="countOf(lines, product.id)" />
+              <StockLabel :product="product" :in-cart="countOf(lines, product.id)" />
+            </span>
+            <!-- On the edge, in the gap between the products: it covers nothing, and nothing moves when it comes and goes. -->
+            <span v-if="product.status === 'reworking'" data-mark :class="[MARK, 'border-foreground bg-note']">
+              In rifacimento<template v-if="product.expected !== null">: {{ product.expected }}<span class="sr-only"> previsti</span></template>
+            </span>
+            <span v-else-if="loaded?.productId === product.id" data-mark :class="[MARK, 'border-success bg-success text-white']">
+              +{{ loaded.quantity }} pronti
             </span>
           </button>
         </li>

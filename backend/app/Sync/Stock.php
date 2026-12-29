@@ -50,6 +50,17 @@ final class Stock
         ], array_keys($sold), $sold));
     }
 
+    /** A load, or its correction, with the id its device gave it: so it can only count once. */
+    public static function move(Operation $operation): void
+    {
+        DB::table('stock_movements')->insertOrIgnore([
+            'id' => $operation->id,
+            'product_id' => $operation->data['product_id'],
+            'type' => $operation->data['kind'],
+            'quantity' => $operation->data['quantity'],
+        ]);
+    }
+
     /**
      * @param  list<int>|null  $productIds  All of them when null.
      * @return array<int, int> By product id. Those without movements are missing.
@@ -69,8 +80,27 @@ final class Stock
      */
     public static function sold(): array
     {
-        return DB::table('stock_movements')->where('type', 'sale')
-            ->groupBy('product_id')->selectRaw('product_id, -sum(quantity) as quantity')
+        return array_map(fn (int $quantity) => -$quantity, self::sumOf(['sale']));
+    }
+
+    /**
+     * How many the operator has loaded, less those corrected.
+     *
+     * @return array<int, int> By product id. Those never loaded are missing.
+     */
+    public static function loaded(): array
+    {
+        return self::sumOf(['load', 'correction']);
+    }
+
+    /**
+     * @param  list<string>  $types
+     * @return array<int, int> By product id.
+     */
+    private static function sumOf(array $types): array
+    {
+        return DB::table('stock_movements')->whereIn('type', $types)
+            ->groupBy('product_id')->selectRaw('product_id, sum(quantity) as quantity')
             ->pluck('quantity', 'product_id')->map(fn ($quantity) => (int) $quantity)->all();
     }
 

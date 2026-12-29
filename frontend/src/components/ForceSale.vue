@@ -23,7 +23,10 @@ watch(
 )
 
 const wantedText = ({ wanted }: Shortage) => (wanted === 1 ? 'ne serve 1' : `ne servono ${wanted}`)
-const leftText = ({ left }: Shortage) => (left === 0 ? 'non ne resta nessuno' : left === 1 ? 'ne resta 1' : `ne restano ${left}`)
+const leftText = ({ left, state }: Shortage) =>
+  state.status === 'sold_out' ? "l'operatore dice che è esaurito" : (left === 0 ? 'non ne resta nessuno' : left === 1 ? 'ne resta 1' : `ne restano ${left}`)
+const comingText = ({ state: { status, expected } }: Shortage) =>
+  status !== 'reworking' ? '' : expected === null ? ' È in rifacimento.' : ` È in rifacimento, ${expected === 1 ? 'previsto 1 pezzo' : `previsti ${expected} pezzi`}.`
 </script>
 
 <template>
@@ -34,7 +37,7 @@ const leftText = ({ left }: Shortage) => (left === 0 ? 'non ne resta nessuno' : 
       </DialogHeader>
       <ul class="flex flex-col gap-1 text-xl leading-tight">
         <li v-for="shortage in shortages" :key="shortage.productId" class="wrap-anywhere">
-          <strong>{{ shortage.name }}</strong>: {{ wantedText(shortage) }}, {{ leftText(shortage) }}.
+          <strong>{{ shortage.name }}</strong>: {{ wantedText(shortage) }}, {{ leftText(shortage) }}.{{ comingText(shortage) }}
         </li>
       </ul>
       <p>Avvisa il cliente che dovrà aspettare.</p>

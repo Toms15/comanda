@@ -75,6 +75,16 @@ La quantità sotto la quale la cassa è avvisata che un prodotto sta finendo.
 Il movimento che aggiunge pezzi pronti alla vendita.
 _Avoid_: Rifornimento
 
+**Correzione**:
+Il movimento opposto che riporta un carico sbagliato alla quantità vera. Riguarda un solo carico, non la giacenza contata.
+_Avoid_: Modifica, annullamento
+
+**In rifacimento** (`reworking`):
+Lo stato di un prodotto di cui l'operatore sta preparando altri pezzi. Si vende ancora, se ne restano.
+
+**Esaurito** (`sold out`):
+Il prodotto che la cassa non dovrebbe più vendere, perché la giacenza è finita o perché l'operatore lo ha dichiarato.
+
 **Rettifica**:
 Il movimento che porta la giacenza alla quantità contata realmente.
 _Avoid_: Azzeramento, reset

@@ -4,6 +4,7 @@ namespace App\Sync;
 
 use App\Enums\OperationType;
 use App\Enums\OrderStatus;
+use App\Enums\ProductStatus;
 use App\Enums\Role;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -103,6 +104,8 @@ final class OperationIntake
             OperationType::OrderCreate => $this->createOrder($operation),
             OperationType::OrderReceived => $this->markReceived($operation),
             OperationType::OrderStatus => $this->changeStatus($operation),
+            OperationType::StockMovement => $this->moveStock($operation),
+            OperationType::ProductStatus => $this->changeProductState($operation, $operation->data['status'], $operation->data['expected'] ?? null),
         };
     }
 
@@ -154,15 +157,11 @@ final class OperationIntake
         ]);
     }
 
-    /**
-     * The highest sequence counts, whatever the order of arrival. Two devices of the operator may use the same one: then the
-     * later by their clocks, then the higher id. Any rule would do, as long as every device follows the same one.
-     */
     private function changeStatus(Operation $operation): void
     {
         ['order_id' => $orderId, 'status' => $status, 'sequence' => $sequence] = $operation->data;
         $known = DB::table('orders')->where('id', $orderId)->first(['status_sequence', 'status_at', 'status_operation_id']);
-        if ($known && [$known->status_sequence, $known->status_at, $known->status_operation_id] > [$sequence, $operation->at, $operation->id]) {
+        if ($known && ! $this->comesAfter($operation, $known->status_sequence, $known->status_at, $known->status_operation_id)) {
             return;
         }
         DB::table('orders')->updateOrInsert(['id' => $orderId], [
@@ -171,6 +170,41 @@ final class OperationIntake
             'status_at' => $operation->at,
             'status_operation_id' => $operation->id,
         ]);
+    }
+
+    /** A load also puts the product back on sale. A correction only changes the quantity. */
+    private function moveStock(Operation $operation): void
+    {
+        Stock::move($operation);
+        if ($operation->data['kind'] === 'load') {
+            $this->changeProductState($operation, ProductStatus::Available->value);
+        }
+    }
+
+    /** States and loads of a product share one sequence: that is how an old state never hides a newer load. */
+    private function changeProductState(Operation $operation, string $status, ?int $expected = null): void
+    {
+        ['product_id' => $productId, 'sequence' => $sequence] = $operation->data;
+        $known = DB::table('product_states')->where('product_id', $productId)->first();
+        if ($known && ! $this->comesAfter($operation, $known->sequence, $known->at, $known->operation_id)) {
+            return;
+        }
+        DB::table('product_states')->updateOrInsert(['product_id' => $productId], [
+            'status' => $status,
+            'expected' => $expected,
+            'sequence' => $sequence,
+            'at' => $operation->at,
+            'operation_id' => $operation->id,
+        ]);
+    }
+
+    /**
+     * The highest sequence counts, whatever the order of arrival. Two devices of the operator may use the same one: then the
+     * later by their clocks, then the higher id. Any rule would do, as long as every device follows the same one.
+     */
+    private function comesAfter(Operation $operation, int $sequence, ?int $at, ?string $id): bool
+    {
+        return [$operation->data['sequence'], $operation->at, $operation->id] >= [$sequence, $at, $id];
     }
 
     /** Only while both customers are waiting: once an order is delivered its number can come back, with a new block of slips. */

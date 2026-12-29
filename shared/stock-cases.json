@@ -116,5 +116,140 @@
       {"id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460001, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 1, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 1}]}}
     ],
     "expected": {"stock": {"1": 4, "2": null}, "sales": [{"id": "5508d259-3a15-5e0d-8cc1-191172f8322b", "order_id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "product_id": 1, "quantity": -1}]}
+  },
+  {
+    "name": "30 pieces, 28 sold, 30 loaded and 2 more sold",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 30}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000001", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460001, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 1, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 28}]}},
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}},
+      {"id": "a0000000-0000-4000-8000-000000000002", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460002, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 2, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 2}]}}
+    ],
+    "expected": {"stock": {"1": 30, "2": null}, "sales": [{"id": "b04c52a0-04f8-5a40-a9f9-86b7552577ab", "order_id": "a0000000-0000-4000-8000-000000000001", "product_id": 1, "quantity": -28}, {"id": "e11ca837-88b7-5964-a144-65901f511b35", "order_id": "a0000000-0000-4000-8000-000000000002", "product_id": 1, "quantity": -2}], "states": {"1": {"status": "available", "expected": null}}}
+  },
+  {
+    "name": "the same load more than once",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 10}
+    ],
+    "operations": [
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}},
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}}
+    ],
+    "expected": {"stock": {"1": 40, "2": null}, "sales": [], "states": {"1": {"status": "available", "expected": null}}}
+  },
+  {
+    "name": "a load corrected, even before it arrives",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 10}
+    ],
+    "operations": [
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}},
+      {"id": "b1000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460501, "data": {"product_id": 1, "kind": "correction", "quantity": -10, "corrects": "b0000000-0000-4000-8000-000000000001"}}
+    ],
+    "expected": {"stock": {"1": 30, "2": null}, "sales": [], "states": {"1": {"status": "available", "expected": null}}}
+  },
+  {
+    "name": "a load puts back on sale what was being remade, however late the old state arrives",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 5}
+    ],
+    "operations": [
+      {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "status": "reworking", "sequence": 1, "expected": 30}},
+      {"id": "b0000000-0000-4000-8000-000000000002", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460020, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 2}}
+    ],
+    "expected": {"stock": {"1": 35, "2": null}, "sales": [], "states": {"1": {"status": "available", "expected": null}}}
+  },
+  {
+    "name": "a load puts back on sale what was sold out",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 0}
+    ],
+    "operations": [
+      {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "status": "sold_out", "sequence": 1}},
+      {"id": "b0000000-0000-4000-8000-000000000002", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460020, "data": {"product_id": 1, "kind": "load", "quantity": 10, "sequence": 2}}
+    ],
+    "expected": {"stock": {"1": 10, "2": null}, "sales": [], "states": {"1": {"status": "available", "expected": null}}}
+  },
+  {
+    "name": "being remade again after a load, whose correction changes nothing else",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 5}
+    ],
+    "operations": [
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}},
+      {"id": "f1000000-0000-4000-8000-000000000002", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460020, "data": {"product_id": 1, "status": "reworking", "sequence": 2, "expected": 20}},
+      {"id": "b1000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460501, "data": {"product_id": 1, "kind": "correction", "quantity": -30, "corrects": "b0000000-0000-4000-8000-000000000001"}}
+    ],
+    "expected": {"stock": {"1": 5, "2": null}, "sales": [], "states": {"1": {"status": "reworking", "expected": 20}}}
+  },
+  {
+    "name": "a state counts for its sequence, not for its clock",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 5}
+    ],
+    "operations": [
+      {"id": "f1000000-0000-4000-8000-000000000002", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460020, "data": {"product_id": 1, "status": "reworking", "sequence": 1}},
+      {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "status": "sold_out", "sequence": 2}}
+    ],
+    "expected": {"stock": {"1": 5, "2": null}, "sales": [], "states": {"1": {"status": "sold_out", "expected": null}}}
+  },
+  {
+    "name": "two devices with the same sequence: the later one counts, a load like a state",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 5}
+    ],
+    "operations": [
+      {"id": "b0000000-0000-4000-8000-000000000002", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460020, "data": {"product_id": 1, "kind": "load", "quantity": 10, "sequence": 1}},
+      {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000003", "at": 1786730460030, "data": {"product_id": 1, "status": "sold_out", "sequence": 1}}
+    ],
+    "expected": {"stock": {"1": 15, "2": null}, "sales": [], "states": {"1": {"status": "sold_out", "expected": null}}}
+  },
+  {
+    "name": "two devices with the same sequence at the same moment: the higher id counts",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 5}
+    ],
+    "operations": [
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460020, "data": {"product_id": 1, "kind": "load", "quantity": 10, "sequence": 1}},
+      {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000003", "at": 1786730460020, "data": {"product_id": 1, "status": "reworking", "sequence": 1}}
+    ],
+    "expected": {"stock": {"1": 15, "2": null}, "sales": [], "states": {"1": {"status": "reworking", "expected": null}}}
+  },
+  {
+    "name": "the admin changes the quantity, never the state",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 5},
+      {"product_id": 1, "initial_quantity": 50},
+      {"product_id": 1, "initial_quantity": null},
+      {"product_id": 1, "initial_quantity": 20}
+    ],
+    "operations": [
+      {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "status": "reworking", "sequence": 1, "expected": 30}}
+    ],
+    "expected": {"stock": {"1": 20, "2": null}, "sales": [], "states": {"1": {"status": "reworking", "expected": 30}}}
+  },
+  {
+    "name": "loaded and sold while unlimited, then given a quantity",
+    "settings": [
+      {"product_id": 1, "initial_quantity": null},
+      {"product_id": 1, "initial_quantity": 10}
+    ],
+    "operations": [
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}},
+      {"id": "a0000000-0000-4000-8000-000000000003", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460003, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 3, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 4}]}}
+    ],
+    "expected": {"stock": {"1": 36, "2": null}, "sales": [{"id": "3b790729-443c-5fce-be49-ccb26d37e484", "order_id": "a0000000-0000-4000-8000-000000000003", "product_id": 1, "quantity": -4}], "states": {"1": {"status": "available", "expected": null}}}
+  },
+  {
+    "name": "the state of an unlimited product",
+    "settings": [],
+    "operations": [
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}},
+      {"id": "f1000000-0000-4000-8000-000000000002", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460020, "data": {"product_id": 1, "status": "sold_out", "sequence": 2}}
+    ],
+    "expected": {"stock": {"1": null, "2": null}, "sales": [], "states": {"1": {"status": "sold_out", "expected": null}}}
   }
 ]

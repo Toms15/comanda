@@ -98,6 +98,8 @@ test('each role can only send its own types of operation', function (array $oper
     'order.create' => fn () => [order((string) Str::uuid()), Role::Cashier],
     'order.received' => fn () => [operation('order.received', ['order_id' => (string) Str::uuid()]), Role::Operator],
     'order.status' => fn () => [status((string) Str::uuid(), 'preparing', 1), Role::Operator],
+    'stock.movement' => fn () => [load(1, 10), Role::Operator],
+    'product.status' => fn () => [productStatus(1, 'reworking', 1), Role::Operator],
 ]);
 
 test('operations of a device that has not noticed a change of user are not even looked at', function () {

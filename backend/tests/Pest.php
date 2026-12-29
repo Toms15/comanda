@@ -61,7 +61,7 @@ function operation(string $type, array $data, array $more = []): array
     return [
         'id' => (string) Str::uuid(),
         'type' => $type,
-        'author' => in_array($type, ['order.received', 'order.status'], true) ? 'operator' : 'cashier',
+        'author' => in_array($type, ['evening.open', 'order.create'], true) ? 'cashier' : 'operator',
         'device' => 'd0000000-0000-4000-8000-000000000001',
         'at' => 1786730400000,
         'data' => $data,
@@ -90,6 +90,23 @@ function order(string $evening, array $data = [], array $more = []): array
 function status(string $order, string $status, int $sequence, array $more = []): array
 {
     return operation('order.status', ['order_id' => $order, 'status' => $status, 'sequence' => $sequence], $more);
+}
+
+function load(int $productId, int $quantity, int $sequence = 1, array $more = []): array
+{
+    return operation('stock.movement', ['product_id' => $productId, 'kind' => 'load', 'quantity' => $quantity, 'sequence' => $sequence], $more);
+}
+
+function correction(array $load, int $quantity): array
+{
+    $data = ['product_id' => $load['data']['product_id'], 'kind' => 'correction', 'quantity' => $quantity, 'corrects' => $load['id']];
+
+    return operation('stock.movement', $data);
+}
+
+function productStatus(int $productId, string $status, int $sequence, array $more = []): array
+{
+    return operation('product.status', ['product_id' => $productId, 'status' => $status, 'sequence' => $sequence, ...$more]);
 }
 
 function send(array $operations, Role $role = Role::Cashier, int $cursor = 0): TestResponse

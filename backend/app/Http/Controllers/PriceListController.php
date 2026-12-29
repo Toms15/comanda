@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\ProductStatus;
 use App\Models\Category;
 use App\Models\Product;
 use App\Sync\Stock;
@@ -12,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -40,14 +42,18 @@ class PriceListController extends Controller
         $categories = Category::with('products')->orderBy('position')->orderBy('id')->get();
         $stock = Stock::quantities();
         $sold = Stock::sold();
+        $loaded = Stock::loaded();
+        $statuses = DB::table('product_states')->pluck('status', 'product_id');
 
         return response()->json(['categories' => $categories->map(fn (Category $category) => [
             ...$category->only('id', 'name', 'active'),
             'products' => $category->products->map(fn (Product $product) => [
                 ...$product->only('id', 'name', 'price_cents', 'active', 'initial_quantity', 'low_stock_threshold'),
                 'stock' => $stock[$product->id] ?? 0,
-                // Also when it is unlimited: the admin needs it to choose a quantity.
+                // These two also when it is unlimited: the admin needs them to choose a quantity.
                 'sold' => $sold[$product->id] ?? 0,
+                'loaded' => $loaded[$product->id] ?? 0,
+                'status' => $statuses[$product->id] ?? ProductStatus::Available->value,
             ]),
         ])]);
     }

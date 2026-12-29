@@ -100,9 +100,9 @@ const editProduct = (event: Event, category: Category, product: Product | null) 
   })
 
 /** What the cashier sees about the stock, in words. */
-function stockNote({ initialQuantity, lowStockThreshold, stock }: Product): string | null {
-  if (initialQuantity === null) return null
-  const { state } = availability({ quantity: stock, threshold: lowStockThreshold }, 0)
+function stockNote({ initialQuantity, lowStockThreshold, stock, status }: Product): string | null {
+  if (status === 'reworking') return 'In rifacimento'
+  const { state } = availability({ stock: initialQuantity === null ? null : { quantity: stock, threshold: lowStockThreshold }, status }, 0)
   return state === 'sold-out' ? 'Esaurito' : state === 'low' ? 'Sotto soglia' : null
 }
 

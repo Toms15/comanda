@@ -1,11 +1,13 @@
 import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie'
 import type { Line } from './cart'
-import { currentEvening, merge, operationsOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord } from './merge'
+import {
+  currentEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
+} from './merge'
 import { nextNumber } from './numbering'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
-import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, operation as operationSchema, type Operation, type OrderStatus } from './operations'
+import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, operation as operationSchema, type Operation, type OrderStatus, type ProductStatus } from './operations'
 import type { Role } from './session'
-import { movementsOf, sumOf, type Movement } from './stock'
+import { latestNews, loadsOf, movementOf, movementsOf, stateOf, sumOf, type Load, type Movement, type StockNews } from './stock'
 import type { Answers, SyncPage } from './sync-page'
 
 export type SyncState = {
@@ -37,8 +39,10 @@ type Database = Dexie & {
   products: EntityTable<Product, 'id'>
   evenings: EntityTable<EveningRecord, 'id'>
   orders: EntityTable<OrderRow, 'id'>
-  /** The movements of the stock made by the orders above: always those of `movementsOf`. */
+  /** The movements of the stock: those made by the orders above, always as `movementsOf` says, and those of the operator. */
   movements: EntityTable<Movement, 'id'>
+  /** By the id of the product, which may not have arrived yet. */
+  productStates: EntityTable<ProductRecord, 'id'>
   /** Operations waiting to be sent, in the order they were made. Only the server's answer takes them out. */
   queue: Table<Operation, number>
   /** Operations the server will never accept, with the reason. */
@@ -69,6 +73,16 @@ export type LocalStore = {
   lastMove: () => Promise<LastMove | null>
   /** Puts the order back where it was before this move, or does nothing if that is no longer the last one. */
   undoMove: (id: string) => Promise<void>
+  /** Pieces ready to be sold: they add up to the stock, and the product is back on sale. */
+  loadStock: (productId: number, quantity: number) => Promise<void>
+  /** Leaves `to` pieces of a load that has `from`, or does nothing if it no longer has as many: so it is never corrected twice. */
+  correctLoad: (loadId: string, from: number, to: number) => Promise<void>
+  /** The loads of a product, the latest first. */
+  loads: (productId: number) => Promise<Load[]>
+  /** Does nothing if it is already so. `expected` is only for what is being remade. */
+  setProductStatus: (productId: number, status: ProductStatus, expected?: number | null) => Promise<void>
+  /** The latest load or state said by the operator, whatever the product. */
+  stockNews: () => Promise<StockNews | null>
 
   queued: () => Promise<number>
   refused: () => Promise<number>
@@ -114,6 +128,14 @@ export function openDatabase(options?: DexieOptions): Database {
       const sync = await meta.get('sync')
       if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
     })
+  // The server left out what the previous app did not know: the operator's loads and the states of the products.
+  db.version(6)
+    .stores({ productStates: 'id', movements: 'id, productId, operation.at' })
+    .upgrade(async (transaction) => {
+      const meta = transaction.table<SyncState, string>('meta')
+      const sync = await meta.get('sync')
+      if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
+    })
   return db
 }
 
@@ -128,9 +150,13 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     const known = {
       evening: ids.evening === undefined ? undefined : await db.evenings.get(ids.evening),
       order: ids.order === undefined ? undefined : await db.orders.get(ids.order),
+      product: ids.product === undefined ? undefined : await db.productStates.get(ids.product),
+      movement: ids.movement === undefined ? undefined : (await db.movements.get(ids.movement))?.operation,
     }
-    const { evening, order } = merge(operation, known, fromServer)
+    const { evening, order, product, movement } = merge(operation, known, fromServer)
     if (evening) await db.evenings.put(evening)
+    if (product) await db.productStates.put(product)
+    if (movement) await db.movements.put(movementOf(movement))
     if (order) {
       const unconfirmed = order.create && !order.received ? 1 : undefined
       await db.orders.put({ ...order, evening: order.create?.data.evening_id, unconfirmed })
@@ -159,7 +185,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
 
   /** Always with a higher sequence than any known: what was done before stays in the log. */
   const setStatus = (order: OrderRow, status: OrderStatus) => {
-    const sequence = (order.status?.data.sequence ?? 0) + 1
+    const sequence = sequenceOf(order.status) + 1
     return perform('order.status', 'operator', { order_id: order.id, status, sequence })
   }
 
@@ -187,8 +213,11 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     ])
     const evenings = (await db.evenings.toArray()).flatMap((evening) => operationsOf({ evening }))
     const orders = (await db.orders.toArray()).flatMap((order) => operationsOf({ order }))
-    const lost = [...evenings, ...orders.sort((a, b) => a.at - b.at)].filter(({ id, author }) => author === role() && !known.has(id))
-    await db.queue.bulkAdd(lost)
+    const movements = (await db.movements.orderBy('operation.at').toArray()).flatMap(({ operation }) => operation ?? [])
+    // A load can also be the last word on its product.
+    const states = (await db.productStates.toArray()).flatMap((product) => operationsOf({ product })).filter(({ type }) => type === 'product.status')
+    const others = [...orders, ...movements, ...states].sort((a, b) => a.at - b.at)
+    await db.queue.bulkAdd([...evenings, ...others].filter(({ id, author }) => author === role() && !known.has(id)))
   }
 
   const save = async (page: SyncPage, at: number) => {
@@ -206,14 +235,15 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
 
   return {
     priceList: () =>
-      db.transaction('r', db.categories, db.products, db.movements, async () => {
+      db.transaction('r', db.categories, db.products, db.movements, db.productStates, async () => {
         const products = await db.products.toArray()
         const moved = await Promise.all(
           products.filter(isLimited).map(async ({ id }) => {
             return [id, sumOf(await db.movements.where('productId').equals(id).toArray())] as const
           }),
         )
-        return onSale(await db.categories.toArray(), products, new Map(moved))
+        const states = new Map((await db.productStates.toArray()).map((record) => [record.id, record]))
+        return onSale(await db.categories.toArray(), products, new Map(moved), (id) => stateOf(states.get(id)))
       }),
     evening: () =>
       db.transaction('r', db.evenings, db.orders, db.meta, async () => {
@@ -268,6 +298,35 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         if (move?.id !== id) return
         await setStatus((await db.orders.get(move.orderId))!, move.from)
         await db.meta.delete('lastMove')
+      }),
+
+    loadStock: (productId, quantity) =>
+      db.transaction('rw', [db.movements, db.productStates, db.queue, db.meta], async () => {
+        const sequence = sequenceOf((await db.productStates.get(productId))?.last) + 1
+        await perform('stock.movement', 'operator', { product_id: productId, kind: 'load', quantity, sequence })
+      }),
+    correctLoad: (loadId, from, to) =>
+      db.transaction('rw', [db.movements, db.productStates, db.queue, db.meta], async () => {
+        const productId = (await db.movements.get(loadId))?.productId
+        if (productId === undefined) return
+        const load = loadsOf(await db.movements.where('productId').equals(productId).toArray()).find(({ id }) => id === loadId)
+        if (load?.actual !== from || to < 0) return
+        await perform('stock.movement', 'operator', { product_id: productId, kind: 'correction', quantity: to - from, corrects: loadId })
+      }),
+    loads: async (productId) => loadsOf(await db.movements.where('productId').equals(productId).toArray()),
+    setProductStatus: (productId, status, expected = null) =>
+      db.transaction('rw', [db.movements, db.productStates, db.queue, db.meta], async () => {
+        const record = await db.productStates.get(productId)
+        const known = stateOf(record)
+        if (known.status === status && known.expected === expected) return
+        const data = { product_id: productId, status, sequence: sequenceOf(record?.last) + 1, ...(expected !== null && { expected }) }
+        await perform('product.status', 'operator', data)
+      }),
+    stockNews: () =>
+      db.transaction('r', db.movements, db.productStates, async () => {
+        // Those of the orders are not in this index.
+        const last = await db.movements.orderBy('operation.at').last()
+        return latestNews(last ? [last] : [], await db.productStates.toArray())
       }),
 
     queued: () => db.queue.count(),

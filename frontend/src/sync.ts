@@ -2,7 +2,7 @@ import { readonly, shallowRef, type Ref } from 'vue'
 import type { ApiResult } from './api'
 import type { Clock } from './clock'
 import type { LocalStore } from './local-store'
-import type { Operation } from './operations'
+import { OPERATION_TYPES, type Operation } from './operations'
 import type { Role } from './session'
 import { readAnswers, readSyncPage, type SyncPage } from './sync-page'
 
@@ -33,8 +33,11 @@ export type Sync = {
   now: () => void
 }
 
-/** The role is that of the operations: the server refuses them all if another user has signed in meanwhile. */
-export type SyncRequest = { cursor: number; role?: Role; operations?: Operation[] }
+/**
+ * The role is that of the operations: the server refuses them all if another user has signed in meanwhile. `types` are the
+ * operations this version understands.
+ */
+export type SyncRequest = { cursor: number; types: readonly string[]; role?: Role; operations?: Operation[] }
 
 type Options = {
   /** Rejects when the server cannot be reached. */
@@ -76,7 +79,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       const operations = await store.pending(BLOCK)
       const [first] = operations
       blame = 'offline'
-      const { status, data } = await send({ cursor, ...(first && { role: first.author, operations }) }, attempt.signal)
+      const { status, data } = await send({ cursor, types: OPERATION_TYPES, ...(first && { role: first.author, operations }) }, attempt.signal)
       if (status === 401 || status === 403) return 'signed-out'
       // The server's log is not the one this cursor comes from. What is on the device stays until the new data is here.
       if (status === 409 && !rebuild) return { replaces: saved, page: { entries: [], cursor: 0, more: true } }

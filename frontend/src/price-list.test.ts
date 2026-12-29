@@ -5,7 +5,7 @@ import { createPriceList, explainStock } from './price-list'
 type Request = { method: string; path: string; body: unknown }
 type Reply = Partial<ApiResult> | 'offline'
 
-const unlimited = { initial_quantity: null as number | null, low_stock_threshold: 0, stock: 0, sold: 0 }
+const unlimited = { initial_quantity: null as number | null, low_stock_threshold: 0, stock: 0, sold: 0, loaded: 0, status: 'available' }
 const product = (id: number, name: string, price_cents = 100, stock = unlimited) => ({ id, name, price_cents, active: true, ...stock })
 const category = (id: number, name: string, products: unknown[] = []) => ({ id, name, active: true, products })
 const list = (...categories: unknown[]): Reply => ({ status: 200, data: { categories } })
@@ -37,7 +37,7 @@ async function openPriceList(...replies: (Reply | Promise<Reply>)[]) {
   }
 }
 
-const water = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: null, lowStockThreshold: 0, stock: 0, sold: 0 }
+const water = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: null, lowStockThreshold: 0, stock: 0, sold: 0, loaded: 0, status: 'available' as const }
 const noStock = { limited: false, initial: '', threshold: '' }
 const waterForm = { categoryId: 1, name: 'Acqua', price: '1,00', active: true, ...noStock }
 
@@ -152,7 +152,7 @@ describe('saving', () => {
 })
 
 describe('the quantity of a product', () => {
-  const counted = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: 30, lowStockThreshold: 5, stock: 20, sold: 10 }
+  const counted = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: 30, lowStockThreshold: 5, stock: 20, sold: 10, loaded: 0, status: 'available' as const }
   const countedForm = { ...waterForm, limited: true, initial: '30', threshold: '5' }
   const bodyOf = async (form: typeof waterForm, original: Parameters<ReturnType<typeof createPriceList>['saveProduct']>[1]) => {
     const priceList = await openPriceList(drinks, drinks)
@@ -191,7 +191,7 @@ describe('the quantity of a product', () => {
   })
 
   test('after a lost answer the same product is recognised with its quantity, and never created again', async () => {
-    const stock = { initial_quantity: 30, low_stock_threshold: 5, stock: 28, sold: 2 }
+    const stock = { initial_quantity: 30, low_stock_threshold: 5, stock: 28, sold: 2, loaded: 0, status: 'available' }
     const created = list(category(1, 'Bibite', [product(4, 'Tè', 250, stock)]))
     const form = { ...countedForm, name: 'Tè', price: '2,50' }
     for (const [again, outcome] of [[form, undefined], [{ ...form, initial: '40' }, expect.stringContaining('è già nel listino')]] as const) {
@@ -230,10 +230,23 @@ describe('the quantity of a product', () => {
     expect(explainStock('30', null)).toBeNull()
   })
 
-  test('what has been sold comes from the sales: a load of 15 pieces does not change it', () => {
-    expect(explainStock('40', { ...counted, stock: 35 })).toBe(
-      'Già venduti 10, in tutte le serate: ne restano 45. Se invece i pezzi rimasti sono 40, scrivi 35.',
+  test('the loads of the operator are told apart from what has been sold', () => {
+    const loaded = { ...counted, stock: 35, loaded: 15 }
+    expect(explainStock('40', loaded)).toBe(
+      'Già venduti 10 e caricati 15, in tutte le serate: ne restano 45. Se invece i pezzi rimasti sono 40, scrivi 35.',
     )
+    expect(explainStock('30', { ...loaded, stock: 31, sold: 0, loaded: 1 })).toBe('Già caricato 1, in tutte le serate: ne restano 31.')
+    // Loaded and then all corrected.
+    expect(explainStock('30', { ...counted, stock: 30, sold: 0, loaded: 0 })).toBeNull()
+  })
+
+  test('nobody is told to type a quantity below zero: then it is a load that is wrong', () => {
+    const loaded = { ...counted, initialQuantity: null, stock: 20, sold: 10, loaded: 30 }
+    expect(explainStock('5', loaded)).toBe(
+      "Già venduti 10 e caricati 30, in tutte le serate: ne restano 25. Se invece i pezzi rimasti sono 5, fai correggere un carico all'operatore.",
+    )
+    expect(explainStock('10', loaded)).toContain('Se invece i pezzi rimasti sono 10, fai correggere')
+    expect(explainStock('20', loaded)).toContain('Se invece i pezzi rimasti sono 20, scrivi 0.')
   })
 })
 

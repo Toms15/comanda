@@ -56,6 +56,11 @@ function permutations<T>(items: T[]): T[][] {
   return items.flatMap((item, index) => permutations(items.toSpliced(index, 1)).map((rest) => [item, ...rest]))
 }
 
+test.each(Object.entries(malformedExamples.bases))('the operation the malformed ones start from is understood: %s', async (_name, valid) => {
+  const { sync } = openApp(createServer(news(1, [entry(valid)])), createDevice())
+  await vi.waitFor(() => expect(sync.status.value).toBe('online'))
+})
+
 describe('evening', () => {
   test('is opened on the device alone, with the first slip', async () => {
     const { store, queue } = await openStand(41)
@@ -188,7 +193,7 @@ describe('confirming an order', () => {
 })
 
 describe('cart', () => {
-  const sold = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, position: 1, active: true, stock: null }
+  const sold = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, position: 1, active: true, stock: null, status: 'available' as const, expected: null }
   const beer = { ...sold, id: 2, name: 'Birra', priceCents: 450 }
   const priceList = (...products: (typeof sold)[]) => [{ id: 1, name: 'Bibite', position: 1, active: true, products }]
   const lines = addProduct(addProduct(addProduct([], sold), beer), sold)

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\OperationType;
 use App\Sync\OperationIntake;
 use App\Sync\SyncLog;
 use Illuminate\Http\JsonResponse;
@@ -15,23 +16,26 @@ class SyncController extends Controller
 {
     public function __invoke(Request $request): JsonResponse
     {
-        ['cursor' => $cursor, 'operations' => $operations] = $request->validate([
+        ['cursor' => $cursor, 'operations' => $operations, 'types' => $types] = $request->validate([
             'cursor' => ['required', 'integer:strict', 'min:0'],
             // Whose operations they are, according to the device.
             'role' => ['required_with:operations', 'string'],
             'operations' => ['sometimes', 'list', 'max:100'],
-        ]) + ['operations' => []];
+            // Of the operations this version of the app understands.
+            'types' => ['sometimes', 'list'],
+            'types.*' => ['string'],
+        ]) + ['operations' => [], 'types' => OperationType::FIRST];
         $role = $request->user()->role;
         // Another tab has changed user: refusing the operations one by one would take them out of the queue.
         abort_if($request->has('role') && $request->input('role') !== $role->value, 403);
 
-        $page = SyncLog::after($cursor);
+        $page = SyncLog::after($cursor, $types);
         abort_if($page === null, 409);
 
         $outcome = ['accepted' => [], 'refused' => []];
         if ($operations) {
             $outcome = OperationIntake::receive($operations, $role);
-            $page = SyncLog::after($cursor);
+            $page = SyncLog::after($cursor, $types);
         }
 
         return response()->json([...$page, ...$outcome]);

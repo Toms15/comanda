@@ -1,6 +1,7 @@
 import { readonly, shallowRef, type Ref } from 'vue'
 import type { Api, ApiResult } from './api'
 import { parsePrice } from './money'
+import { PRODUCT_STATUSES, type ProductStatus } from './operations'
 
 export type Product = {
   id: number
@@ -14,6 +15,9 @@ export type Product = {
   stock: number
   /** In all the evenings, also while it was unlimited. */
   sold: number
+  /** By the operator, less the corrections. As above, in all the evenings. */
+  loaded: number
+  status: ProductStatus
 }
 export type Category = { id: number; name: string; active: boolean; products: Product[] }
 
@@ -266,17 +270,21 @@ function parseQuantity(text: string, { missing, example, tooHigh }: typeof INITI
 
 /**
  * What the stock becomes with the initial quantity being typed, and what to type if those are instead the pieces left: during
- * an evening that is what one counts. Null when there is nothing to tell: nothing sold yet, or a quantity that is not valid.
+ * an evening that is what one counts. Null when there is nothing to tell: nothing sold or loaded yet, or a quantity that is not valid.
  */
 export function explainStock(initial: string, product: Product | null): string | null {
   const typed = parseQuantity(initial, INITIAL_WORDING)
-  if (!product || product.sold === 0 || 'problem' in typed) return null
+  if (!product || (product.sold === 0 && product.loaded === 0) || 'problem' in typed) return null
   const { quantity } = typed
   const left = product.stock + quantity - (product.initialQuantity ?? 0)
-  const outcome = `Già ${product.sold === 1 ? 'venduto 1' : `venduti ${product.sold}`}, in tutte le serate: ${countLeft(left)}.`
+  const { sold, loaded } = product
+  const done = [sold !== 0 && (sold === 1 ? 'venduto 1' : `venduti ${sold}`), loaded !== 0 && (loaded === 1 ? 'caricato 1' : `caricati ${loaded}`)]
+  const outcome = `Già ${done.filter(Boolean).join(' e ')}, in tutte le serate: ${countLeft(left)}.`
   if (quantity === product.initialQuantity || quantity === left) return outcome
   const counted = quantity === 1 ? 'il pezzo rimasto è 1' : quantity === 0 ? 'non è rimasto nulla' : `i pezzi rimasti sono ${quantity}`
-  return `${outcome} Se invece ${counted}, scrivi ${2 * quantity - left}.`
+  const right = 2 * quantity - left
+  // More have been loaded than there can have been.
+  return `${outcome} Se invece ${counted}, ${right < 0 ? "fai correggere un carico all'operatore" : `scrivi ${right}`}.`
 }
 
 function countLeft(left: number): string {
@@ -332,7 +340,7 @@ function readPriceList(data: unknown): Category[] | null {
     return categories.map((category) => ({
       ...readItem(category),
       products: (category.products as Record<string, unknown>[]).map((product) => {
-        const { price_cents: priceCents, initial_quantity: initialQuantity, low_stock_threshold: lowStockThreshold, stock, sold } = product
+        const { price_cents: priceCents, initial_quantity: initialQuantity, low_stock_threshold: lowStockThreshold, stock, sold, loaded, status } = product
         return {
           ...readItem(product),
           priceCents: readInteger(priceCents),
@@ -340,6 +348,8 @@ function readPriceList(data: unknown): Category[] | null {
           lowStockThreshold: readInteger(lowStockThreshold),
           stock: readInteger(stock),
           sold: readInteger(sold),
+          loaded: readInteger(loaded),
+          status: readStatus(status),
         }
       }),
     }))
@@ -351,6 +361,12 @@ function readPriceList(data: unknown): Category[] | null {
 function readInteger(value: unknown): number {
   if (!Number.isSafeInteger(value)) throw new TypeError('Not a whole number')
   return value as number
+}
+
+function readStatus(value: unknown): ProductStatus {
+  const status = PRODUCT_STATUSES.find((known) => known === value)
+  if (!status) throw new TypeError('Not a product status')
+  return status
 }
 
 function readItem({ id, name, active }: Record<string, unknown>) {

@@ -129,7 +129,7 @@ async function submit() {
                     :aria-describedby="refusal?.fields.initial ? 'item-initial-error' : 'item-initial-help'"
                   />
                   <FieldError v-if="refusal?.fields.initial" id="item-initial-error">{{ refusal.fields.initial }}</FieldError>
-                  <FieldDescription v-else id="item-initial-help">Tutti i pezzi, compresi quelli già venduti.</FieldDescription>
+                  <FieldDescription v-else id="item-initial-help">Tutti i pezzi di partenza, compresi quelli già venduti. I carichi dell'operatore si aggiungono da soli.</FieldDescription>
                 </Field>
                 <!-- On a phone right below what it is about: further down it would be out of sight. -->
                 <p class="font-semibold empty:hidden compact:text-sm sm:order-last sm:col-span-2" role="status">{{ outcome }}</p>

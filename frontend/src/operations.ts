@@ -4,6 +4,7 @@ import * as z from 'zod/mini'
 export const MAX_NUMBER = 999_999
 export const MAX_CUSTOMER_LENGTH = 40
 export const MAX_NOTE_LENGTH = 140
+/** Of one line of an order, or of one load. */
 export const MAX_QUANTITY = 999
 const MAX_SEQUENCE = 1_000_000
 
@@ -11,9 +12,16 @@ const MAX_SEQUENCE = 1_000_000
 export const ORDER_STATUSES = ['new', 'preparing', 'ready', 'delivered'] as const
 export type OrderStatus = (typeof ORDER_STATUSES)[number]
 
+/** What the operator says about a product, whatever its stock is. While it is being remade, what there is can still be sold. */
+export const PRODUCT_STATUSES = ['available', 'reworking', 'sold_out'] as const
+export type ProductStatus = (typeof PRODUCT_STATUSES)[number]
+
 const uuid = z.string().check(z.regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/))
 const integer = (min: number, max: number) => z.int().check(z.minimum(min), z.maximum(max))
 const slip = integer(1, MAX_NUMBER)
+const productId = integer(1, Number.MAX_SAFE_INTEGER)
+const quantity = integer(1, MAX_QUANTITY)
+const sequence = integer(1, MAX_SEQUENCE)
 /** Counted in characters, as the server does, and not in UTF-16 units. */
 const text = (max: number) => z.string().check(z.refine((value) => /[^ \t\n\r\0\x0B]/.test(value) && [...value].length <= max))
 
@@ -45,10 +53,10 @@ const orderCreate = z.object({
     lines: z
       .array(
         z.object({
-          product_id: integer(1, Number.MAX_SAFE_INTEGER),
+          product_id: productId,
           name: text(40),
           price_cents: integer(0, 99_999),
-          quantity: integer(1, MAX_QUANTITY),
+          quantity,
         }),
       )
       .check(z.minLength(1), z.maxLength(100)),
@@ -67,14 +75,48 @@ const orderStatus = z.object({
   ...base,
   type: z.literal('order.status'),
   author: operator,
-  data: z.object({ order_id: uuid, status: z.enum(ORDER_STATUSES), sequence: integer(1, MAX_SEQUENCE) }),
+  data: z.object({ order_id: uuid, status: z.enum(ORDER_STATUSES), sequence }),
 })
 
+/**
+ * A load also puts the product back on sale, so it has a place in the sequence of its states. A correction takes away some of
+ * the pieces of a load, and leaves the state as it is.
+ */
+const stockMovement = z.object({
+  ...base,
+  type: z.literal('stock.movement'),
+  author: operator,
+  data: z.discriminatedUnion('kind', [
+    z.object({ product_id: productId, kind: z.literal('load'), quantity, sequence }),
+    z.object({ product_id: productId, kind: z.literal('correction'), quantity: integer(-MAX_QUANTITY, -1), corrects: uuid }),
+  ]),
+})
+
+/** The highest sequence of a product counts, among its states and its loads. */
+const productStatus = z.object({
+  ...base,
+  type: z.literal('product.status'),
+  author: operator,
+  data: z.object({
+    product_id: productId,
+    status: z.enum(PRODUCT_STATUSES),
+    sequence,
+    /** How many are being made. Left out when nobody knows. */
+    expected: z.optional(quantity),
+  }),
+})
+
+const operations = [eveningOpen, orderCreate, orderReceived, orderStatus, stockMovement, productStatus] as const
+
 /** Something the cashier or the operator has done, exactly as it is saved, queued and sent. It never changes. */
-export const operation = z.discriminatedUnion('type', [eveningOpen, orderCreate, orderReceived, orderStatus])
+export const operation = z.discriminatedUnion('type', operations)
+/** What this version understands. The server leaves out the rest, which would make the whole page invalid. */
+export const OPERATION_TYPES = operations.map(({ shape }) => shape.type.def.values[0]!)
 
 export type EveningOpen = z.infer<typeof eveningOpen>
 export type OrderCreate = z.infer<typeof orderCreate>
 export type OrderReceived = z.infer<typeof orderReceived>
 export type OrderStatusChange = z.infer<typeof orderStatus>
+export type StockMovement = z.infer<typeof stockMovement>
+export type ProductStatusChange = z.infer<typeof productStatus>
 export type Operation = z.infer<typeof operation>

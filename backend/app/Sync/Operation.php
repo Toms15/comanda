@@ -4,6 +4,7 @@ namespace App\Sync;
 
 use App\Enums\OperationType;
 use App\Enums\OrderStatus;
+use App\Enums\ProductStatus;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -22,6 +23,9 @@ final readonly class Operation
     private const MAX_NUMBER = 999999;
 
     private const MAX_SEQUENCE = 1_000_000;
+
+    /** Of one line of an order, or of one load. */
+    private const MAX_QUANTITY = 999;
 
     /** The largest integer JavaScript can read exactly. */
     private const MAX_PRODUCT_ID = 9_007_199_254_740_991;
@@ -49,7 +53,7 @@ final readonly class Operation
             'device' => ['bail', 'required', 'string', self::UUID],
             'at' => ['required', 'integer:strict', 'min:0', 'max:'.self::MAX_TIME],
             'data' => ['required', 'array'],
-            ...Arr::prependKeysWith(self::dataRules($type), 'data.'),
+            ...Arr::prependKeysWith(self::dataRules($type, Arr::get($input, 'data.kind')), 'data.'),
         ]);
 
         return $validator->passes() ? self::fromLog($validator->validated()) : null;
@@ -111,9 +115,12 @@ final readonly class Operation
     }
 
     /** @return array<string, list<mixed>> */
-    private static function dataRules(OperationType $type): array
+    private static function dataRules(OperationType $type, mixed $kind): array
     {
         $number = ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_NUMBER];
+        $product = ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_PRODUCT_ID];
+        $quantity = ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_QUANTITY];
+        $sequence = ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_SEQUENCE];
 
         return match ($type) {
             OperationType::EveningOpen => ['first_number' => $number],
@@ -125,16 +132,35 @@ final readonly class Operation
                 'note' => ['sometimes', 'required', 'string', 'max:140'],
                 'lines' => ['bail', 'required', 'list', 'max:100'],
                 'lines.*' => ['array'],
-                'lines.*.product_id' => ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_PRODUCT_ID],
+                'lines.*.product_id' => $product,
                 'lines.*.name' => ['required', 'string', 'max:40'],
                 'lines.*.price_cents' => ['required', 'integer:strict', 'min:0', 'max:99999'],
-                'lines.*.quantity' => ['required', 'integer:strict', 'min:1', 'max:999'],
+                'lines.*.quantity' => $quantity,
             ],
             OperationType::OrderReceived => ['order_id' => ['bail', 'required', 'string', self::UUID]],
             OperationType::OrderStatus => [
                 'order_id' => ['bail', 'required', 'string', self::UUID],
                 'status' => ['bail', 'required', 'string', Rule::enum(OrderStatus::class)],
-                'sequence' => ['required', 'integer:strict', 'min:1', 'max:'.self::MAX_SEQUENCE],
+                'sequence' => $sequence,
+            ],
+            // A correction says which load it is about, and leaves the state of the product as it is: so it has no sequence.
+            OperationType::StockMovement => $kind === 'correction' ? [
+                'product_id' => $product,
+                'kind' => ['required'],
+                'quantity' => ['required', 'integer:strict', 'min:-'.self::MAX_QUANTITY, 'max:-1'],
+                'corrects' => ['bail', 'required', 'string', self::UUID],
+            ] : [
+                'product_id' => $product,
+                'kind' => ['bail', 'required', 'string', 'in:load'],
+                'quantity' => $quantity,
+                'sequence' => $sequence,
+            ],
+            OperationType::ProductStatus => [
+                'product_id' => $product,
+                'status' => ['bail', 'required', 'string', Rule::enum(ProductStatus::class)],
+                'sequence' => $sequence,
+                // How many are being made. Left out when nobody knows.
+                'expected' => ['sometimes', ...$quantity],
             ],
         };
     }

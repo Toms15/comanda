@@ -8,18 +8,32 @@ const idOf = (kind: string, number: number) => `${kind}0000000-0000-4000-8000-${
 
 export type Example = { number?: number; customer?: string; note?: string; status?: string; minutesAgo?: number; lines?: [name: string, quantity: number][] }
 
+/** A product on sale: without a quantity it is unlimited. */
+export type Stocked = { name: string; quantity?: number; threshold?: number; status?: string; expected?: number }
+
 /**
  * An operator's device whose server only has these orders, numbered from 1: so nothing arrives from the other tests.
  * It accepts what it is sent, until `offline` says otherwise.
  */
-export async function openKitchen(page: Page, examples: Example[]) {
-  const products = [...new Set(examples.flatMap(({ lines = [['Salamella', 1]] }) => lines.map(([name]) => name)))]
+export async function openKitchen(page: Page, examples: Example[], { stock = [], pageSize = Infinity, role = 'operator' }: { stock?: Stocked[]; pageSize?: number; role?: string } = {}) {
+  const products = [...new Set([...stock.map(({ name }) => name), ...examples.flatMap(({ lines = [['Salamella', 1]] }) => lines.map(([name]) => name))])]
   const now = Date.now()
   const operation = (id: string, type: string, author: string, at: number, data: object) => ({
     type: 'operation',
     data: { id, type, author, device: DEVICE, at, data },
   })
-  const entries = [
+  const entries: { type: string; data: object }[] = [
+    ...(stock.length > 0 ? [{ type: 'category', data: { id: 1, name: 'Panini', position: 1, active: true } }] : []),
+    ...stock.map(({ name, quantity = null, threshold = 0 }, index) => ({
+      type: 'product',
+      data: {
+        id: index + 1, category_id: 1, name, price_cents: 550, position: index + 1, active: true,
+        initial_quantity: quantity, low_stock_threshold: threshold,
+      },
+    })),
+    ...stock.flatMap(({ status, expected }, index) =>
+      status ? operation(idOf('9', index + 1), 'product.status', 'operator', START, { product_id: index + 1, status, sequence: 1, ...(expected && { expected }) }) : [],
+    ),
     operation(EVENING, 'evening.open', 'cashier', START, { first_number: 1 }),
     ...examples.flatMap(({ number: slip, customer, note, status, minutesAgo = 5, lines = [['Salamella', 1]] }, index) => {
       const number = index + 1
@@ -51,15 +65,18 @@ export async function openKitchen(page: Page, examples: Example[]) {
         lines: [{ product_id: 1, name: products[0], price_cents: 500, quantity: 1 }],
       }),
     )
-  const kitchen = { offline: false, sent: [] as { type: string; data: Record<string, unknown> }[], status, create }
+  const load = (productId: number, quantity: number, sequence = 5) =>
+    arrive(operation(crypto.randomUUID(), 'stock.movement', 'operator', Date.now(), { product_id: productId, kind: 'load', quantity, sequence }))
+  const kitchen = { offline: false, sent: [] as { type: string; data: Record<string, unknown> }[], status, create, load }
   await page.route('**/api/sync', (route) => {
     if (kitchen.offline) return route.abort()
     const { cursor, operations = [] } = route.request().postDataJSON()
     kitchen.sent.push(...operations)
     const accepted = operations.map(({ id }: { id: string }) => id)
-    const news = entries.slice(cursor)
-    return route.fulfill({ json: { accepted, refused: [], entries: news, cursor: entries.length, more: false } })
+    const news = entries.slice(cursor, cursor + pageSize)
+    const next = cursor + news.length
+    return route.fulfill({ json: { accepted, refused: [], entries: news, cursor: next, more: next < entries.length } })
   })
-  await login(page, 'operator')
+  await login(page, role)
   return kitchen
 }

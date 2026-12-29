@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest'
 import mergeCases from '../../shared/merge-cases.json'
 import stockCases from '../../shared/stock-cases.json'
 import { openDatabase, type LocalStore } from './local-store'
-import type { Operation } from './operations'
+import type { Operation, ProductStatus } from './operations'
 import { availability, notEnough } from './stock'
 import { category, createDatabase, createDevice, createServer, news, openApp, product } from './sync-fakes'
 
@@ -57,10 +57,14 @@ describe('the stock', () => {
       await receive(store, [...oldList, ...arrival])
 
       expect(await stockOf(store)).toEqual(expected.stock)
-      const sales = (await db.movements.orderBy('id').toArray()).map(({ id, orderId, productId, quantity }) => ({
-        id, order_id: orderId, product_id: productId, quantity,
-      }))
+      const sales = (await db.movements.orderBy('id').toArray()).flatMap(({ id, orderId, productId, quantity }) =>
+        orderId ? { id, order_id: orderId, product_id: productId, quantity } : [],
+      )
       expect(sales).toEqual(expected.sales)
+      const states: Record<string, object> = 'states' in expected ? expected.states! : {}
+      for (const { id, status, expected } of (await store.priceList())[0]!.products) {
+        expect({ status, expected }).toEqual(states[id] ?? { status: 'available', expected: null })
+      }
     }
   })
 
@@ -143,20 +147,38 @@ describe('what the cashier sees', () => {
     ['all in the cart', { quantity: 3, threshold: 0 }, 3, { state: 'sold-out', left: 0 }],
     ['sold more than there were', { quantity: -2, threshold: 0 }, 1, { state: 'sold-out', left: -3 }],
   ])('%s', (_case, stock, inCart, expected) => {
-    expect(availability(stock, inCart)).toEqual(expected)
+    expect(availability({ stock, status: 'available' }, inCart)).toEqual(expected)
+    // More on the way change nothing: what there is can be sold.
+    expect(availability({ stock, status: 'reworking' }, inCart)).toEqual(expected)
+  })
+
+  test.each([
+    ['unlimited', null, 0],
+    ['plenty', { quantity: 30, threshold: 5 }, 0],
+    ['sold more than there were', { quantity: -2, threshold: 0 }, -2],
+  ])('marked as sold out by the operator, it can only be sold by forcing: %s', (_case, stock, left) => {
+    expect(availability({ stock, status: 'sold_out' }, 0)).toEqual({ state: 'sold-out', left })
   })
 
   test('the cart tells which products are not enough', () => {
     const line = (productId: number, quantity: number) => ({ productId, name: `P${productId}`, priceCents: 100, quantity })
-    const stock = (id: number, quantity: number | null) => ({
-      id, categoryId: 1, name: `P${id}`, priceCents: 100, position: id, active: true,
+    const stock = (id: number, quantity: number | null, status: ProductStatus = 'available', expected: number | null = null) => ({
+      id, categoryId: 1, name: `P${id}`, priceCents: 100, position: id, active: true, status, expected,
       stock: quantity === null ? null : { quantity, threshold: 0 },
     })
-    const products = [stock(1, 2), stock(2, 2), stock(3, null), stock(4, -1), stock(5, -1)]
-    const lines = [line(1, 2), line(2, 3), line(3, 99), line(4, 1), line(5, 0)]
+    const products = [
+      stock(1, 2), stock(2, 2), stock(3, null), stock(4, -1), stock(5, -1),
+      stock(6, 50, 'sold_out'), stock(7, null, 'sold_out'), stock(8, 1, 'reworking', 30), stock(9, 5, 'reworking'), stock(10, null, 'reworking'),
+    ]
+    const lines = [line(1, 2), line(2, 3), line(3, 99), line(4, 1), line(5, 0), line(6, 1), line(7, 2), line(8, 2), line(9, 5), line(10, 9)]
+    const available = { status: 'available', expected: null }
+    const soldOut = { status: 'sold_out', expected: null }
     expect(notEnough(lines, [{ id: 1, name: 'Bibite', position: 1, active: true, products }])).toEqual([
-      { productId: 2, name: 'P2', wanted: 3, left: 2 },
-      { productId: 4, name: 'P4', wanted: 1, left: 0 },
+      { productId: 2, name: 'P2', wanted: 3, left: 2, state: available },
+      { productId: 4, name: 'P4', wanted: 1, left: 0, state: available },
+      { productId: 6, name: 'P6', wanted: 1, left: 0, state: soldOut },
+      { productId: 7, name: 'P7', wanted: 2, left: 0, state: soldOut },
+      { productId: 8, name: 'P8', wanted: 2, left: 1, state: { status: 'reworking', expected: 30 } },
     ])
   })
 })

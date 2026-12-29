@@ -1,7 +1,9 @@
 import type { Line } from './cart'
-import type { EveningOpen, Operation, OrderCreate, OrderReceived, OrderStatus, OrderStatusChange } from './operations'
+import type {
+  EveningOpen, Operation, OrderCreate, OrderReceived, OrderStatus, OrderStatusChange, ProductStatusChange, StockMovement,
+} from './operations'
 
-// A record is what is known so far about one evening or one order: each operation fills in its own part. So nothing
+// A record is what is known so far about one evening, order or product: each operation fills in its own part. So nothing
 // depends on the order of arrival, and what arrives before the thing it refers to simply waits in its record.
 // The server does the same in backend/app/Sync/OperationIntake.php: both are tested on shared/merge-cases.json.
 
@@ -15,7 +17,9 @@ export type OrderRecord = {
   /** The one that counts. Without it the order is new. */
   status?: OrderStatusChange
 }
-export type Records = { evening?: EveningRecord; order?: OrderRecord }
+/** The last word of the operator on a product: a state, or a load, which puts it back on sale. Without it, it is available. */
+export type ProductRecord = { id: number; last?: ProductStatusChange | StockMovement }
+export type Records = { evening?: EveningRecord; order?: OrderRecord; product?: ProductRecord; movement?: StockMovement }
 
 export type Order = {
   id: string
@@ -34,7 +38,7 @@ export type Order = {
 }
 
 /** The ids of the records an operation is about. */
-export function subjects(operation: Operation): { evening?: string; order?: string } {
+export function subjects(operation: Operation): { evening?: string; order?: string; product?: number; movement?: string } {
   switch (operation.type) {
     case 'evening.open':
       return { evening: operation.id }
@@ -43,6 +47,10 @@ export function subjects(operation: Operation): { evening?: string; order?: stri
     case 'order.received':
     case 'order.status':
       return { order: operation.data.order_id }
+    case 'stock.movement':
+      return { product: operation.data.product_id, movement: operation.id }
+    case 'product.status':
+      return { product: operation.data.product_id }
   }
 }
 
@@ -71,6 +79,16 @@ export function merge(operation: Operation, known: Records, fromServer: boolean)
       const id = operation.data.order_id
       return { order: { ...known.order, id, status: highest(known.order?.status, operation) } }
     }
+    case 'stock.movement': {
+      const movement = fromServer ? operation : (known.movement ?? operation)
+      if (movement.data.kind === 'correction') return { movement }
+      const id = operation.data.product_id
+      return { movement, product: { id, last: highest(known.product?.last, movement) } }
+    }
+    case 'product.status': {
+      const id = operation.data.product_id
+      return { product: { id, last: highest(known.product?.last, operation) } }
+    }
   }
 }
 
@@ -84,15 +102,19 @@ function earliest(known: OrderReceived | undefined, other: OrderReceived): Order
  * The highest sequence counts. Two devices of the operator may use the same one: then the later by their clocks, then the
  * higher id. Any rule would do, as long as everybody follows the same one.
  */
-function highest(known: OrderStatusChange | undefined, other: OrderStatusChange): OrderStatusChange {
+function highest<T extends OrderStatusChange | ProductStatusChange | StockMovement>(known: T | undefined, other: T): T {
   if (!known) return other
-  const difference = other.data.sequence - known.data.sequence || other.at - known.at
+  const difference = sequenceOf(other) - sequenceOf(known) || other.at - known.at
   return difference > 0 || (difference === 0 && other.id >= known.id) ? other : known
 }
 
+/** The place of a state or of a load among those of its order or product: the next one takes the following. Corrections have none. */
+export const sequenceOf = (operation: OrderStatusChange | ProductStatusChange | StockMovement | undefined): number =>
+  operation && 'sequence' in operation.data ? operation.data.sequence : 0
+
 /** The operations a record is made of. */
-export const operationsOf = ({ evening, order }: Records): Operation[] =>
-  [evening?.open, order?.create, order?.received, order?.status].filter((operation) => operation !== undefined)
+export const operationsOf = ({ evening, order, product, movement }: Records): Operation[] =>
+  [evening?.open, order?.create, order?.received, order?.status, movement, product?.last].filter((operation) => operation !== undefined)
 
 /** Oldest first. */
 export function toOrders(records: OrderRecord[]): Order[] {

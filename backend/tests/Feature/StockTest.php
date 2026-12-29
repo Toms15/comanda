@@ -61,6 +61,8 @@ test('the stock is the same in every order of arrival', function (array $arrival
     expect(shownStock())->toBe($expected['stock']);
     $sales = DB::table('stock_movements')->where('type', 'sale')->orderBy('id')->get(['id', 'order_id', 'product_id', 'quantity']);
     expect($sales->map(fn ($row) => (array) $row)->all())->toEqual($expected['sales']);
+    $states = DB::table('product_states')->get()->mapWithKeys(fn ($row) => [$row->product_id => ['status' => $row->status, 'expected' => $row->expected]]);
+    expect($states->all())->toEqual($expected['states'] ?? []);
 })->with(function () {
     foreach (shared('stock-cases') as $case) {
         foreach (arrivals($case['settings'], $case['operations']) as $index => $arrival) {
@@ -93,10 +95,10 @@ test('what has been sold comes from the sales alone, whatever else moves the sto
     $id = Product::factory()->create()->id;
     send([sale([$id => 10])])->assertOk();
     changeStock($id, ['initial_quantity' => 30]);
-    // A kind of movement that does not exist yet.
-    DB::table('stock_movements')->insert(['id' => (string) Str::uuid(), 'product_id' => $id, 'type' => 'initial', 'quantity' => 15]);
+    $load = load($id, 20);
+    send([$load, correction($load, -5)], Role::Operator)->assertOk();
 
-    expect(changeStock($id, ['low_stock_threshold' => 5]))->toMatchArray(['stock' => 35, 'sold' => 10]);
+    expect(changeStock($id, ['low_stock_threshold' => 5]))->toMatchArray(['stock' => 35, 'sold' => 10, 'loaded' => 15]);
 });
 
 test('a new product can have a quantity from the start, counted once even if it is sent again', function () {
@@ -106,7 +108,7 @@ test('a new product can have a quantity from the start, counted once even if it 
 
     $this->postJson('/api/admin/products', $product)->assertOk()->assertJsonPath('categories.0.products.1', [
         'id' => Product::max('id'), 'name' => 'Salamella', 'price_cents' => 550, 'active' => true,
-        'initial_quantity' => 30, 'low_stock_threshold' => 5, 'stock' => 30, 'sold' => 0,
+        'initial_quantity' => 30, 'low_stock_threshold' => 5, 'stock' => 30, 'sold' => 0, 'loaded' => 0, 'status' => 'available',
     ]);
     $this->postJson('/api/admin/products', $product)->assertUnprocessable();
 
@@ -172,4 +174,24 @@ test('the quantity reaches the devices inside the product, with no new type of e
     $entries = send([])->json('entries');
     expect(array_column($entries, 'type'))->toBe(['product', 'operation']);
     expect($entries[0]['data'])->toMatchArray(['initial_quantity' => 30, 'low_stock_threshold' => 5]);
+});
+
+test('loads and states of a product the server does not know, or no longer sold, still count', function () {
+    $id = Product::factory()->create(['active' => false])->id;
+    changeStock($id, ['initial_quantity' => 1]);
+    $operations = [load($id, 10), productStatus($id, 'reworking', 2, ['expected' => 20]), load(999_999, 5)];
+
+    send($operations, Role::Operator)->assertOk()->assertJson(['accepted' => array_column($operations, 'id'), 'refused' => []]);
+
+    expect(changeStock($id, ['low_stock_threshold' => 5]))->toMatchArray(['stock' => 11, 'loaded' => 10, 'status' => 'reworking']);
+    expect((int) DB::table('stock_movements')->where('product_id', 999_999)->sum('quantity'))->toBe(5);
+});
+
+test('the changes of the admin leave the state of the product as the operator said', function () {
+    $id = Product::factory()->create()->id;
+    send([productStatus($id, 'sold_out', 1)], Role::Operator)->assertOk();
+
+    foreach ([['initial_quantity' => 50], ['active' => false], ['active' => true], ['initial_quantity' => null]] as $fields) {
+        expect(changeStock($id, $fields))->toMatchArray(['status' => 'sold_out']);
+    }
 });

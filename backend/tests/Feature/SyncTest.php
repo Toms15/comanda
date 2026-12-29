@@ -5,6 +5,7 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 function changePriceList(string $method, string $path, array $body): void
 {
@@ -119,4 +120,42 @@ test('only cashier and operator synchronise', function () {
     $this->postJson('/api/sync', ['cursor' => 0])->assertUnauthorized();
     $this->actingAs(User::factory()->create(['role' => Role::Admin]))
         ->postJson('/api/sync', ['cursor' => 0])->assertForbidden();
+});
+
+/** What a device receives in one request, saying which types of operation it understands, or nothing as the first apps. */
+function pageFor(int $cursor, ?array $types = null): array
+{
+    return test()->actingAs(User::factory()->create(['role' => Role::Cashier]))
+        ->postJson('/api/sync', ['cursor' => $cursor, ...($types ? ['types' => $types] : [])])->assertOk()->json();
+}
+
+test('an app made before loads and product states receives everything else, and is never stopped by them', function () {
+    $order = order((string) Str::uuid());
+    $sold = $order['data']['lines'][0]['product_id'];
+    $types = ['order.create', 'stock.movement', 'product.status'];
+    send([load($sold, 10), productStatus($sold, 'reworking', 2)], Role::Operator)->assertOk();
+    $whole = pageFor(0, $types);
+    expect($whole['entries'])->toHaveCount(2);
+
+    // Nothing it can understand: for it, nothing has happened.
+    expect(pageFor(0))->toMatchArray(['entries' => [], 'cursor' => 0, 'more' => false]);
+
+    send([$order])->assertOk();
+    $page = pageFor(0);
+    expect(array_column($page['entries'], 'data'))->toEqual([$order]);
+    expect($page['cursor'])->toBe(pageFor(0, $types)['cursor'])->toBeGreaterThan($whole['cursor']);
+    expect(pageFor($page['cursor']))->toMatchArray(['entries' => [], 'cursor' => $page['cursor']]);
+});
+
+test('an app made before loads goes past a whole page of them', function () {
+    foreach ([100, 100, 1] as $count) {
+        send(array_map(fn () => load(1, 1), range(1, $count)), Role::Operator)->assertOk();
+    }
+    $order = order((string) Str::uuid());
+    send([$order])->assertOk();
+
+    $first = pageFor(0);
+    expect($first)->toMatchArray(['entries' => [], 'more' => true]);
+    expect($first['cursor'])->toBeGreaterThan(0);
+    expect(array_column(pageFor($first['cursor'])['entries'], 'data'))->toEqual([$order]);
 });

@@ -236,7 +236,9 @@ test('the change stays on the screen until the next order, and nowhere else', as
   await expect(confirmed).toContainText('Resto 8,50 €')
 
   expect(Object.keys((await stored(page, customer))[0]!.data)).toEqual(['evening_id', 'number', 'customer', 'lines'])
-  expect(bodies.filter((body) => body.includes(customer)).join()).not.toMatch(/received|change|resto/i)
+  const sent = bodies.filter((body) => body.includes(customer)).map((body) => JSON.stringify(JSON.parse(body).operations))
+  expect(sent).not.toEqual([])
+  expect(sent.join()).not.toMatch(/received|change|resto/i)
   await page.getByRole('button', { name: 'Nuovo ordine' }).click()
   await expect(change).toContainText('Quanti euro ha dato il cliente?')
   await expectTotal(page, '0,00', 0)

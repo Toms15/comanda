@@ -18,13 +18,15 @@ import { formatPrice } from '../money'
 import type { ProductOnSale } from '../on-sale'
 import { sameNameOrders } from '../open-orders'
 import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH } from '../operations'
-import { availability, notEnough, type Shortage } from '../stock'
+import { availability, notEnough, shortageOf, type Shortage } from '../stock'
+import { useStockNews } from '../stock-news'
 import CartChanges from './CartChanges.vue'
 import ChangeCalculator from './ChangeCalculator.vue'
 import ForceSale from './ForceSale.vue'
 import HiddenRows from './HiddenRows.vue'
 import OrderConfirmation from './OrderConfirmation.vue'
 import ProductGrid from './ProductGrid.vue'
+import StockNews from './StockNews.vue'
 
 const SLOW_MS = 4000
 /** After a change of screen, the second tap of a nervous finger must not press what has come under it. */
@@ -35,6 +37,7 @@ const store = useLocalStore()
 const sync = useSync()
 const priceList = useLive(store.priceList)
 const orders = useLive(store.orders)
+const { news, fresh } = useStockNews()
 
 /** The order being prepared. Its id does not change until it is saved: that is why confirming twice creates one order. */
 const id = ref(crypto.randomUUID() as string)
@@ -125,9 +128,8 @@ function whenAvailable(productId: number, go: (product: ProductOnSale) => void) 
   const product = priceList.value?.flatMap(({ products }) => products).find(({ id }) => id === productId)
   if (!product) return
   const quantity = countOf(lines.value, productId)
-  if (availability(product.stock, quantity).state !== 'sold-out' || forced.value.includes(productId)) return go(product)
-  const shortage = { productId, name: product.name, wanted: quantity + 1, left: Math.max(product.stock!.quantity, 0) }
-  ask([shortage], () => whenAvailable(productId, go))
+  if (availability(product, quantity).state !== 'sold-out' || forced.value.includes(productId)) return go(product)
+  ask([shortageOf(product, quantity + 1)], () => whenAvailable(productId, go))
 }
 
 const more = (productId: number) => whenAvailable(productId, () => (lines.value = addOne(lines.value, productId)))
@@ -230,8 +232,17 @@ function next() {
 
   <div v-show="!confirmed" :inert="settling" class="mb-6 lg:mb-0 lg:grid lg:min-h-0 lg:grow lg:grid-cols-[1fr_26rem] lg:grid-rows-[minmax(0,1fr)_auto] lg:gap-x-6">
     <!-- `relative` wherever something scrolls: text for screen readers is positioned, and would otherwise stretch the page. -->
-    <div ref="products" class="relative min-w-0 lg:-m-1 lg:overflow-y-auto lg:p-1">
-      <ProductGrid :categories="priceList" :lines="lines" @add="add" />
+    <div class="flex min-w-0 flex-col lg:min-h-0">
+      <div ref="products" class="relative min-w-0 lg:-m-1 lg:min-h-0 lg:grow lg:basis-0 lg:overflow-y-auto lg:p-1">
+        <ProductGrid :categories="priceList" :lines="lines" :loaded="fresh && news?.kind === 'load' ? news : null" @add="add" />
+      </div>
+      <!-- On a small screen above the products, and always in sight. -->
+      <StockNews
+        :news="news ?? null"
+        :fresh="fresh"
+        :price-list="priceList"
+        class="max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:order-first max-lg:-mt-3 max-lg:mb-2"
+      />
     </div>
 
     <section

@@ -4,13 +4,34 @@ import type { Order } from './merge'
 /** Behind the buttons at the bottom of a small screen, nothing can be read. */
 const COVERED = 90
 
-/** The new orders that have arrived while the app is open and have not been on the screen yet. `drawn` changes whenever the lists do. */
-export function useUnseen(orders: Readonly<Ref<Order[] | undefined>>, cardOf: (id: string) => HTMLElement | null, drawn: () => unknown) {
+type Options = {
+  /** Undefined until read. */
+  orders: Readonly<Ref<Order[] | undefined>>
+  cardOf: (id: string) => HTMLElement | null
+  /** Changes whenever the lists do. */
+  drawn: () => unknown
+  /** False while this device receives everything for the first time, one page after the other: nothing is newer than the rest. */
+  complete: Readonly<Ref<boolean | undefined>>
+  /** All the orders of now, which `orders` may be about to show. */
+  read: () => Promise<Order[]>
+  /** While something hides the orders, none of them is seen. */
+  covered: () => boolean
+}
+
+/** The new orders that have arrived while the app is open and have not been on the screen yet. */
+export function useUnseen({ orders, cardOf, drawn, complete, read, covered }: Options) {
   const unseen = ref<ReadonlySet<string>>(new Set())
   /** Not known yet whether they are on the screen, or known not to be. */
   const waiting = new Set<string>()
-  /** Empty also on a device that is receiving everything for the first time: there, nothing is newer than the rest. */
-  let known = new Set<string>()
+  /** Null until everything has been received once. */
+  let known: Set<string> | null = null
+  watch(
+    complete,
+    async (now) => {
+      if (now && !known) known = new Set((await read()).map(({ id }) => id))
+    },
+    { immediate: true },
+  )
 
   const observer = new IntersectionObserver(
     (entries) => {
@@ -19,7 +40,7 @@ export function useUnseen(orders: Readonly<Ref<Order[] | undefined>>, cardOf: (i
         const id = [...waiting].find((candidate) => cardOf(candidate) === target)
         // It has been redrawn in the meantime, or has already been seen.
         if (!id) continue
-        if (!isIntersecting) next.add(id)
+        if (!isIntersecting || covered()) next.add(id)
         else {
           next.delete(id)
           waiting.delete(id)
@@ -35,8 +56,10 @@ export function useUnseen(orders: Readonly<Ref<Order[] | undefined>>, cardOf: (i
     [orders, drawn],
     ([list]) => {
       if (!list) return
-      for (const { id } of known.size > 0 ? list.filter(({ id, status }) => status === 'new' && !known.has(id)) : []) waiting.add(id)
-      known = new Set(list.map(({ id }) => id))
+      for (const { id, status } of known ? list : []) {
+        if (status === 'new' && !known!.has(id)) waiting.add(id)
+        known!.add(id)
+      }
       if (waiting.size === 0) return
       const still = new Set(list.filter(({ status }) => status === 'new').map(({ id }) => id))
       const next = new Set(unseen.value)
@@ -52,6 +75,19 @@ export function useUnseen(orders: Readonly<Ref<Order[] | undefined>>, cardOf: (i
       unseen.value = next
     },
     { flush: 'post', immediate: true },
+  )
+  // Observed again from the start, so it tells at once which ones are on the screen.
+  watch(
+    covered,
+    (hidden) => {
+      if (hidden) return
+      for (const card of [...waiting].map(cardOf)) {
+        if (!card) continue
+        observer.unobserve(card)
+        observer.observe(card)
+      }
+    },
+    { flush: 'post' },
   )
   onScopeDispose(() => observer.disconnect())
   return readonly(unseen)

@@ -72,3 +72,48 @@ test('two admins changing the quantity at the same time leave the last one, not 
     expect(Product::find($id)->initial_quantity)->toBe(50);
     expect((int) DB::table('stock_movements')->sum('quantity'))->toBe(50);
 });
+
+/** As a device does: with its own session, and expecting every operation to be accepted. */
+function sendAs(Role $role, array $operations): Closure
+{
+    User::where('role', $role)->first() ?? User::factory()->create(['role' => $role]);
+
+    return fn () => test()->actingAs(User::where('role', $role)->first())
+        ->postJson('/api/sync', ['cursor' => 0, 'role' => $role->value, 'operations' => $operations])
+        ->assertOk()->assertJson(['accepted' => array_column($operations, 'id')]);
+}
+
+test('a load and a sale at the same time both count', function () {
+    $id = limited(30);
+    $sale = order('e0000000-0000-4000-8000-000000000001', [
+        'lines' => [['product_id' => $id, 'name' => 'Panino', 'price_cents' => 550, 'quantity' => 28]],
+    ]);
+
+    whileUncommitted(sendAs(Role::Operator, [load($id, 30)]), sendAs(Role::Cashier, [$sale]));
+
+    expect((int) DB::table('stock_movements')->sum('quantity'))->toBe(32);
+    expect(DB::table('orders')->count())->toBe(1);
+});
+
+test('the same load sent twice at the same time counts once', function () {
+    $id = limited(30);
+    $send = sendAs(Role::Operator, [load($id, 30)]);
+
+    whileUncommitted($send, $send);
+
+    expect((int) DB::table('stock_movements')->sum('quantity'))->toBe(60);
+    expect(DB::table('sync_log')->where('type', 'operation')->count())->toBe(1);
+    expect(DB::table('anomalies')->count())->toBe(0);
+});
+
+test('an old state arriving at the same time as a newer load does not hide it', function (bool $loadFirst) {
+    $id = limited(30);
+    $load = sendAs(Role::Operator, [load($id, 30, 2)]);
+    $old = sendAs(Role::Operator, [productStatus($id, 'reworking', 1), load($id, 1, 1)]);
+
+    $loadFirst ? whileUncommitted($load, $old) : whileUncommitted($old, $load);
+
+    expect(DB::table('product_states')->get(['status', 'sequence'])->map(fn ($row) => (array) $row)->all())
+        ->toBe([['status' => 'available', 'sequence' => 2]]);
+    expect((int) DB::table('stock_movements')->sum('quantity'))->toBe(61);
+})->with(['the load first' => true, 'the old state first' => false]);

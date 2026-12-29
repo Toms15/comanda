@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue'
-import { Undo2 } from '@lucide/vue'
+import { Boxes, Undo2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useLocalStore, useSync } from '../injection'
 import { useLive } from '../live'
 import type { Order } from '../merge'
@@ -14,6 +14,7 @@ import { createSteady, OWN_MOVE_MS, slidUnder, SURPRISE_MS, type Place } from '.
 import { formatSyncTime } from '../sync-text'
 import { useUnseen } from '../unseen'
 import OrderColumn from './OrderColumn.vue'
+import StockDialog from './StockDialog.vue'
 import StorageProblem from './StorageProblem.vue'
 import ToPrepare from './ToPrepare.vue'
 import UnseenCount from './UnseenCount.vue'
@@ -21,6 +22,8 @@ import UnseenCount from './UnseenCount.vue'
 /** Delivered orders on the screen at first, and added each time: there can be hundreds. */
 const DELIVERED = 30
 const SLOW_MS = 4000
+/** The second tap on what closes the stock must not press the order behind it. */
+const SETTLE_MS = 500
 const OPEN = ['new', 'preparing', 'ready'] as const
 
 const store = useLocalStore()
@@ -47,7 +50,22 @@ const deliveredAt = (order: Order): Time => {
   return { text, spoken: text }
 }
 const cardOf = (id: string) => document.getElementById(`order-${id}`)
-const unseen = useUnseen(orders, cardOf, () => view.value)
+
+const stockOpen = ref(false)
+const settling = ref(false)
+watch(stockOpen, (open) => {
+  if (open) return
+  settling.value = true
+  setTimeout(() => (settling.value = false), SETTLE_MS)
+})
+const unseen = useUnseen({
+  orders,
+  cardOf,
+  drawn: () => view.value,
+  complete: useLive(async () => (await store.syncState()).syncedAt !== null),
+  read: store.orders,
+  covered: () => stockOpen.value,
+})
 
 const board = useTemplateRef<HTMLElement>('board')
 const steady = createSteady()
@@ -167,10 +185,14 @@ async function show(next: typeof view.value) {
       <EmptyTitle>Nessun ordine</EmptyTitle>
       <EmptyDescription>Gli ordini confermati dalla cassa arrivano qui da soli.</EmptyDescription>
     </EmptyHeader>
+    <EmptyContent>
+      <Button type="button" variant="outline" class="min-h-14 touch-manipulation" @click="stockOpen = true"><Boxes aria-hidden="true" />Scorte</Button>
+    </EmptyContent>
   </Empty>
   <section
     v-else
     ref="board"
+    :inert="settling"
     aria-labelledby="orders-title"
     class="mb-4 flex flex-col gap-3 lg:mb-0 lg:grid lg:min-h-0 lg:grow lg:grid-cols-[auto_1fr] lg:grid-rows-[auto_minmax(0,1fr)]"
     @pointerdown.capture="touched"
@@ -213,11 +235,20 @@ async function show(next: typeof view.value) {
       <Button
         type="button"
         :variant="view === 'delivered' ? 'default' : 'outline'"
-        class="col-span-2 min-h-14 touch-manipulation px-3 max-lg:text-base lg:w-48"
+        class="min-h-14 min-w-0 touch-manipulation px-1 max-lg:flex-col-reverse max-lg:gap-0 max-lg:text-base max-lg:leading-tight lg:w-44 lg:px-3"
         :aria-pressed="view === 'delivered'"
         @click="show('delivered')"
       >
-        Consegnati <span class="tabular-nums">{{ byStatus.delivered.length }}</span>
+        Consegnati <span class="tabular-nums max-lg:text-xl max-lg:leading-none">{{ byStatus.delivered.length }}</span>
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        class="min-h-14 min-w-0 touch-manipulation px-1 max-lg:flex-col max-lg:gap-0 max-lg:text-base max-lg:leading-tight lg:px-4"
+        aria-haspopup="dialog"
+        @click="stockOpen = true"
+      >
+        <Boxes aria-hidden="true" />Scorte
       </Button>
     </div>
 
@@ -277,4 +308,6 @@ async function show(next: typeof view.value) {
       />
     </div>
   </section>
+
+  <StockDialog v-model:open="stockOpen" :arrived="unseen.size" />
 </template>

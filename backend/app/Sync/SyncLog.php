@@ -73,9 +73,13 @@ final class SyncLog
      * Null when the log does not hold the entry at the cursor. Entries are never deleted, so the device received it from
      * a log that is no longer this one, for example before a backup was restored.
      *
+     * Operations of a type the app does not know are left out: it would refuse the whole page, and with it every order. Once
+     * updated it receives everything again: see `openDatabase` in frontend/src/local-store.ts.
+     *
+     * @param  list<string>  $types
      * @return array{entries: list<array{type: string, data: mixed}>, cursor: int, more: bool}|null
      */
-    public static function after(int $cursor): ?array
+    public static function after(int $cursor, array $types): ?array
     {
         $rows = DB::table('sync_log')->where('id', '>=', $cursor)->orderBy('id')
             ->limit(self::PAGE_SIZE + 2)->get(['id', 'type', 'data']);
@@ -84,13 +88,16 @@ final class SyncLog
         }
         $page = $rows->take(self::PAGE_SIZE);
 
+        $more = $rows->count() > self::PAGE_SIZE;
+        $entries = $page->map(fn (object $row) => ['type' => $row->type, 'data' => json_decode($row->data, flags: JSON_THROW_ON_ERROR)])
+            ->filter(fn (array $entry) => $entry['type'] !== 'operation' || in_array($entry['data']->type, $types, true))
+            ->values()->all();
+
         return [
-            'entries' => $page->map(fn (object $row) => [
-                'type' => $row->type,
-                'data' => json_decode($row->data, flags: JSON_THROW_ON_ERROR),
-            ])->all(),
-            'cursor' => $page->last()->id ?? $cursor,
-            'more' => $rows->count() > self::PAGE_SIZE,
+            'entries' => $entries,
+            // An app accepts a new cursor only with some news, or with another page to come.
+            'cursor' => $entries || $more ? $page->last()->id : $cursor,
+            'more' => $more,
         ];
     }
 }

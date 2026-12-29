@@ -3,7 +3,10 @@
     "opening": {"id": "e0000000-0000-4000-8000-000000000001", "type": "evening.open", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730400000, "data": {"first_number": 41}},
     "order": {"id": "a0000000-0000-4000-8000-000000000001", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460000, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 41, "customer": "Zoë 🍺", "lines": [{"product_id": 1, "name": "Acqua", "price_cents": 100, "quantity": 2}, {"product_id": 2, "name": "Salamella", "price_cents": 550, "quantity": 1}]}},
     "received": {"id": "c0000000-0000-4000-8000-000000000001", "type": "order.received", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730461000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001"}},
-    "status": {"id": "f0000000-0000-4000-8000-000000000001", "type": "order.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730470000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "status": "preparing", "sequence": 1}}
+    "status": {"id": "f0000000-0000-4000-8000-000000000001", "type": "order.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730470000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "status": "preparing", "sequence": 1}},
+    "load": {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}},
+    "correction": {"id": "b1000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460501, "data": {"product_id": 1, "kind": "correction", "quantity": -10, "corrects": "b0000000-0000-4000-8000-000000000001"}},
+    "productStatus": {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "status": "reworking", "sequence": 1, "expected": 30}}
   },
   "cases": [
     {"name": "unknown type", "base": "opening", "set": {"type": "order.discount"}},
@@ -46,6 +49,26 @@
     {"name": "status without a sequence", "base": "status", "unset": ["data.sequence"]},
     {"name": "sequence zero", "base": "status", "set": {"data.sequence": 0}},
     {"name": "sequence as text", "base": "status", "set": {"data.sequence": "1"}},
-    {"name": "sequence too high", "base": "status", "set": {"data.sequence": 1000001}}
+    {"name": "sequence too high", "base": "status", "set": {"data.sequence": 1000001}},
+    {"name": "load made by the cashier", "base": "load", "set": {"author": "cashier"}},
+    {"name": "load without its product", "base": "load", "unset": ["data.product_id"]},
+    {"name": "load of nothing", "base": "load", "set": {"data.quantity": 0}},
+    {"name": "load that takes away", "base": "load", "set": {"data.quantity": -1}},
+    {"name": "load too large", "base": "load", "set": {"data.quantity": 1000}},
+    {"name": "load not in whole pieces", "base": "load", "set": {"data.quantity": 1.5}},
+    {"name": "load without a sequence", "base": "load", "unset": ["data.sequence"]},
+    {"name": "movement of an unknown kind", "base": "load", "set": {"data.kind": "gift"}},
+    {"name": "movement without a kind", "base": "load", "unset": ["data.kind"]},
+    {"name": "correction that adds", "base": "correction", "set": {"data.quantity": 1}},
+    {"name": "correction too large", "base": "correction", "set": {"data.quantity": -1000}},
+    {"name": "correction of no load", "base": "correction", "unset": ["data.corrects"]},
+    {"name": "correction of something that is not a UUID", "base": "correction", "set": {"data.corrects": "1"}},
+    {"name": "product status set by the cashier", "base": "productStatus", "set": {"author": "cashier"}},
+    {"name": "product status without its product", "base": "productStatus", "unset": ["data.product_id"]},
+    {"name": "unknown product status", "base": "productStatus", "set": {"data.status": "finished"}},
+    {"name": "product status without a sequence", "base": "productStatus", "unset": ["data.sequence"]},
+    {"name": "nothing expected", "base": "productStatus", "set": {"data.expected": 0}},
+    {"name": "expected quantity set to null", "base": "productStatus", "set": {"data.expected": null}},
+    {"name": "expected quantity too large", "base": "productStatus", "set": {"data.expected": 1000}}
   ]
 }
