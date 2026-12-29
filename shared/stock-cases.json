@@ -1,0 +1,120 @@
+[
+  {
+    "name": "30 pieces, sold in two orders",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 30}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000001", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460001, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 1, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 28}]}},
+      {"id": "a0000000-0000-4000-8000-000000000002", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460002, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 2, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 2}]}}
+    ],
+    "expected": {"stock": {"1": 0, "2": null}, "sales": [{"id": "b04c52a0-04f8-5a40-a9f9-86b7552577ab", "order_id": "a0000000-0000-4000-8000-000000000001", "product_id": 1, "quantity": -28}, {"id": "e11ca837-88b7-5964-a144-65901f511b35", "order_id": "a0000000-0000-4000-8000-000000000002", "product_id": 1, "quantity": -2}]}
+  },
+  {
+    "name": "the same product on two lines of an order",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 30},
+      {"product_id": 2, "initial_quantity": 10}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000001", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460001, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 1, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 2}, {"product_id": 2, "name": "Acqua", "price_cents": 100, "quantity": 1}, {"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 3}]}}
+    ],
+    "expected": {"stock": {"1": 25, "2": 9}, "sales": [{"id": "b04c52a0-04f8-5a40-a9f9-86b7552577ab", "order_id": "a0000000-0000-4000-8000-000000000001", "product_id": 1, "quantity": -5}, {"id": "c2663028-d898-5f93-ae40-86ab7e5bfab6", "order_id": "a0000000-0000-4000-8000-000000000001", "product_id": 2, "quantity": -1}]}
+  },
+  {
+    "name": "more sold than there were",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 1}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000003", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460003, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 3, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 1}]}},
+      {"id": "a0000000-0000-4000-8000-000000000004", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460004, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 4, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 2}]}}
+    ],
+    "expected": {"stock": {"1": -2, "2": null}, "sales": [{"id": "3b790729-443c-5fce-be49-ccb26d37e484", "order_id": "a0000000-0000-4000-8000-000000000003", "product_id": 1, "quantity": -1}, {"id": "48efc309-85d6-5df8-bfe4-b83e79aa9ca3", "order_id": "a0000000-0000-4000-8000-000000000004", "product_id": 1, "quantity": -2}]}
+  },
+  {
+    "name": "the same order more than once",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 10}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000001", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460001, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 1, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 2}, {"product_id": 2, "name": "Acqua", "price_cents": 100, "quantity": 1}, {"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 3}]}},
+      {"id": "a0000000-0000-4000-8000-000000000001", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460001, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 1, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 2}, {"product_id": 2, "name": "Acqua", "price_cents": 100, "quantity": 1}, {"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 3}]}}
+    ],
+    "expected": {"stock": {"1": 5, "2": null}, "sales": [{"id": "b04c52a0-04f8-5a40-a9f9-86b7552577ab", "order_id": "a0000000-0000-4000-8000-000000000001", "product_id": 1, "quantity": -5}, {"id": "c2663028-d898-5f93-ae40-86ab7e5bfab6", "order_id": "a0000000-0000-4000-8000-000000000001", "product_id": 2, "quantity": -1}]}
+  },
+  {
+    "name": "the initial quantity corrected by the admin",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 30},
+      {"product_id": 1, "initial_quantity": 50}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000003", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460003, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 3, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 4}]}}
+    ],
+    "expected": {"stock": {"1": 46, "2": null}, "sales": [{"id": "3b790729-443c-5fce-be49-ccb26d37e484", "order_id": "a0000000-0000-4000-8000-000000000003", "product_id": 1, "quantity": -4}]}
+  },
+  {
+    "name": "sold while unlimited, then given a quantity",
+    "settings": [
+      {"product_id": 1, "initial_quantity": null},
+      {"product_id": 1, "initial_quantity": 10}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000003", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460003, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 3, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 3}]}}
+    ],
+    "expected": {"stock": {"1": 7, "2": null}, "sales": [{"id": "3b790729-443c-5fce-be49-ccb26d37e484", "order_id": "a0000000-0000-4000-8000-000000000003", "product_id": 1, "quantity": -3}]}
+  },
+  {
+    "name": "back to unlimited",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 10},
+      {"product_id": 1, "initial_quantity": null}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000003", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460003, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 3, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 3}]}}
+    ],
+    "expected": {"stock": {"1": null, "2": null}, "sales": [{"id": "3b790729-443c-5fce-be49-ccb26d37e484", "order_id": "a0000000-0000-4000-8000-000000000003", "product_id": 1, "quantity": -3}]}
+  },
+  {
+    "name": "unlimited for a while",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 10},
+      {"product_id": 1, "initial_quantity": null},
+      {"product_id": 1, "initial_quantity": 20}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000003", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460003, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 3, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 5}]}}
+    ],
+    "expected": {"stock": {"1": 15, "2": null}, "sales": [{"id": "3b790729-443c-5fce-be49-ccb26d37e484", "order_id": "a0000000-0000-4000-8000-000000000003", "product_id": 1, "quantity": -5}]}
+  },
+  {
+    "name": "orders of two evenings",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 10}
+    ],
+    "operations": [
+      {"id": "a0000000-0000-4000-8000-000000000003", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460003, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 3, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 2}]}},
+      {"id": "a0000000-0000-4000-8000-000000000005", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460005, "data": {"evening_id": "e0000000-0000-4000-8000-000000000002", "number": 5, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 3}]}}
+    ],
+    "expected": {"stock": {"1": 5, "2": null}, "sales": [{"id": "3b790729-443c-5fce-be49-ccb26d37e484", "order_id": "a0000000-0000-4000-8000-000000000003", "product_id": 1, "quantity": -2}, {"id": "e3b4d4f5-ab2f-5db3-b96c-86d28b79421f", "order_id": "a0000000-0000-4000-8000-000000000005", "product_id": 1, "quantity": -3}]}
+  },
+  {
+    "name": "a quantity of zero",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 0}
+    ],
+    "operations": [],
+    "expected": {"stock": {"1": 0, "2": null}, "sales": []}
+  },
+  {
+    "name": "an id that is not a standard UUID",
+    "settings": [
+      {"product_id": 1, "initial_quantity": 5}
+    ],
+    "operations": [
+      {"id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "type": "order.create", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730460001, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "number": 1, "customer": "Mario", "lines": [{"product_id": 1, "name": "Salamella", "price_cents": 550, "quantity": 1}]}}
+    ],
+    "expected": {"stock": {"1": 4, "2": null}, "sales": [{"id": "5508d259-3a15-5e0d-8cc1-191172f8322b", "order_id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "product_id": 1, "quantity": -1}]}
+  }
+]

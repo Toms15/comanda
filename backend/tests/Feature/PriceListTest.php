@@ -32,10 +32,11 @@ describe('for the admin', function () {
         ]);
 
         [$salamella, $vegetariano] = Product::orderBy('id')->pluck('id')->all();
+        $unlimited = ['initial_quantity' => null, 'low_stock_threshold' => 0, 'stock' => 0];
         $response->assertOk()->assertExactJson(['categories' => [
             ['id' => $panini, 'name' => 'Panini', 'active' => true, 'products' => [
-                ['id' => $salamella, 'name' => 'Salamella', 'price_cents' => 550, 'active' => true],
-                ['id' => $vegetariano, 'name' => 'Vegetariano', 'price_cents' => 0, 'active' => false],
+                ['id' => $salamella, 'name' => 'Salamella', 'price_cents' => 550, 'active' => true, ...$unlimited],
+                ['id' => $vegetariano, 'name' => 'Vegetariano', 'price_cents' => 0, 'active' => false, ...$unlimited],
             ]],
             ['id' => $bibite, 'name' => 'Bibite', 'active' => false, 'products' => []],
         ]]);
@@ -48,6 +49,7 @@ describe('for the admin', function () {
         $this->patchJson("/api/admin/products/{$product->id}", ['name' => 'Acqua naturale'])->assertOk()
             ->assertJsonPath('categories.0.products.0', [
                 'id' => $product->id, 'name' => 'Acqua naturale', 'price_cents' => 150, 'active' => true,
+                'initial_quantity' => null, 'low_stock_threshold' => 0, 'stock' => 0,
             ]);
 
         $this->patchJson("/api/admin/categories/{$product->category_id}", ['active' => false])->assertOk();

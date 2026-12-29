@@ -39,7 +39,7 @@ test('cashier and operator receive the price list from the beginning', function 
         ['type' => 'category', 'data' => ['id' => $category, 'name' => 'Panini', 'position' => 1, 'active' => true]],
         ['type' => 'product', 'data' => [
             'id' => Product::sole()->id, 'category_id' => $category, 'name' => 'Salamella',
-            'price_cents' => 550, 'position' => 1, 'active' => true,
+            'price_cents' => 550, 'position' => 1, 'active' => true, 'initial_quantity' => null, 'low_stock_threshold' => 0,
         ]],
     ]);
 })->with([Role::Cashier, Role::Operator]);

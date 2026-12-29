@@ -1,9 +1,14 @@
 <?php
 
+use App\Enums\Role;
+use App\Models\Product;
+use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 pest()->extend(TestCase::class)->use(RefreshDatabase::class)->in('Feature');
@@ -43,4 +48,78 @@ function logFileOf(Closure $task): string
     Log::forgetChannel('single');
 
     return tap(file_get_contents($file), fn () => unlink($file));
+}
+
+/** Examples that the client's tests read too: see frontend/src/orders.test.ts. */
+function shared(string $file): array
+{
+    return json_decode(file_get_contents(__DIR__."/../../shared/$file.json"), true, flags: JSON_THROW_ON_ERROR);
+}
+
+function operation(string $type, array $data, array $more = []): array
+{
+    return [
+        'id' => (string) Str::uuid(),
+        'type' => $type,
+        'author' => $type === 'order.received' ? 'operator' : 'cashier',
+        'device' => 'd0000000-0000-4000-8000-000000000001',
+        'at' => 1786730400000,
+        'data' => $data,
+        ...$more,
+    ];
+}
+
+function opening(int $first = 1): array
+{
+    return operation('evening.open', ['first_number' => $first]);
+}
+
+function order(string $evening, array $data = [], array $more = []): array
+{
+    $product = Product::value('id') ?? Product::factory()->create()->id;
+
+    return operation('order.create', [
+        'evening_id' => $evening,
+        'number' => 1,
+        'customer' => 'Mario',
+        'lines' => [['product_id' => $product, 'name' => 'Acqua', 'price_cents' => 100, 'quantity' => 2]],
+        ...$data,
+    ], $more);
+}
+
+function send(array $operations, Role $role = Role::Cashier, int $cursor = 0): TestResponse
+{
+    return test()->actingAs(User::factory()->create(['role' => $role]))
+        ->postJson('/api/sync', ['cursor' => $cursor, 'role' => $role->value, 'operations' => $operations]);
+}
+
+/** Sends one operation at a time, each from its author's device. */
+function sendEach(array $operations): void
+{
+    foreach ($operations as $operation) {
+        send([$operation], Role::from($operation['author']))->assertOk()->assertJson(['accepted' => [$operation['id']], 'refused' => []]);
+    }
+}
+
+function anomalies(): array
+{
+    return DB::table('anomalies')->orderBy('id')->get()
+        ->map(fn ($row) => [$row->type, json_decode($row->data, true)])->all();
+}
+
+function permutations(array $items): array
+{
+    if (count($items) < 2) {
+        return [$items];
+    }
+    $all = [];
+    foreach ($items as $index => $item) {
+        $others = $items;
+        unset($others[$index]);
+        foreach (permutations(array_values($others)) as $rest) {
+            $all[] = [$item, ...$rest];
+        }
+    }
+
+    return $all;
 }

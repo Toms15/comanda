@@ -142,6 +142,8 @@ final class OperationIntake
             'price_cents' => $line['price_cents'],
             'quantity' => $line['quantity'],
         ], $lines, array_keys($lines)));
+        Stock::sell($operation->id, $lines);
+        $this->flagBelowZero($operation->id, array_column($lines, 'product_id'));
     }
 
     /** The operator may say it more than once: the first time counts. */
@@ -163,6 +165,17 @@ final class OperationIntake
         $missing = array_values(array_unique(array_diff($productIds, $onSale)));
         if ($missing) {
             $this->flag('not-on-sale', ['order_id' => $orderId, 'product_ids' => $missing]);
+        }
+    }
+
+    /** @param list<int> $productIds */
+    private function flagBelowZero(string $orderId, array $productIds): void
+    {
+        $limited = DB::table('products')->whereIn('id', $productIds)->whereNotNull('initial_quantity')->orderBy('id')->pluck('id')->all();
+        $stock = Stock::quantities($limited);
+        $below = array_values(array_filter($limited, fn (int $id) => $stock[$id] < 0));
+        if ($below) {
+            $this->flag('stock-below-zero', ['order_id' => $orderId, 'product_ids' => $below]);
         }
     }
 

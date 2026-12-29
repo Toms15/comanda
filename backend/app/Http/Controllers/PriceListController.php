@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Category;
 use App\Models\Product;
+use App\Sync\Stock;
 use App\Sync\SyncLog;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
@@ -32,13 +33,20 @@ class PriceListController extends Controller
 
     private const MAX_PRICE_CENTS = 99999;
 
+    private const MAX_QUANTITY = 99999;
+
     public function show(): JsonResponse
     {
         $categories = Category::with('products')->orderBy('position')->orderBy('id')->get();
+        $stock = Stock::quantities();
 
         return response()->json(['categories' => $categories->map(fn (Category $category) => [
             ...$category->only('id', 'name', 'active'),
-            'products' => $category->products->map->only('id', 'name', 'price_cents', 'active'),
+            'products' => $category->products->map(fn (Product $product) => [
+                ...$product->only('id', 'name', 'price_cents', 'active', 'initial_quantity', 'low_stock_threshold'),
+                // Also when it is unlimited: it tells how many have been sold.
+                'stock' => $stock[$product->id] ?? 0,
+            ]),
         ])]);
     }
 
@@ -115,15 +123,22 @@ class PriceListController extends Controller
     {
         // The database has the same default, but the entry needs it too.
         $item->active ??= true;
+        if ($item instanceof Product) {
+            $item->low_stock_threshold ??= 0;
+        }
         if (! $item->isDirty()) {
             return;
         }
+        $initialBefore = $item->getOriginal('initial_quantity');
         $item->save();
 
         if ($item instanceof Category) {
             $log->append('category', $item->only('id', 'name', 'position', 'active'));
         } else {
-            $log->append('product', $item->only('id', 'category_id', 'name', 'price_cents', 'position', 'active'));
+            Stock::changeInitial($item->id, $initialBefore, $item->initial_quantity);
+            $log->append('product', $item->only(
+                'id', 'category_id', 'name', 'price_cents', 'position', 'active', 'initial_quantity', 'low_stock_threshold',
+            ));
         }
     }
 
@@ -183,6 +198,9 @@ class PriceListController extends Controller
             'name' => $this->nameRules(Product::class, $product),
             'price_cents' => [...$this->presence($product), 'integer:strict', 'min:0', 'max:'.self::MAX_PRICE_CENTS],
             'active' => ['sometimes', 'required', 'boolean:strict'],
+            // Null when unlimited.
+            'initial_quantity' => ['bail', 'sometimes', 'nullable', 'integer:strict', 'min:0', 'max:'.self::MAX_QUANTITY],
+            'low_stock_threshold' => ['bail', 'sometimes', 'required', 'integer:strict', 'min:0', 'max:'.self::MAX_QUANTITY],
         ], [
             ...$this->messages(),
             'name.unique' => self::PRODUCT_NAME_TAKEN,
@@ -231,6 +249,13 @@ class PriceListController extends Controller
             'price_cents.min' => 'Il prezzo non può essere negativo.',
             'price_cents.max' => 'Il prezzo massimo è 999,99 €.',
             'active.*' => 'Lo stato non è valido.',
+            'initial_quantity.min' => 'La quantità non può essere negativa.',
+            'initial_quantity.max' => 'La quantità massima è '.self::MAX_QUANTITY.'.',
+            'initial_quantity.*' => 'La quantità non è valida.',
+            'low_stock_threshold.required' => 'Scrivi la soglia, oppure 0 per non avere avvisi.',
+            'low_stock_threshold.min' => 'La soglia non può essere negativa.',
+            'low_stock_threshold.max' => 'La soglia massima è '.self::MAX_QUANTITY.'.',
+            'low_stock_threshold.*' => 'La soglia non è valida.',
         ];
     }
 }
