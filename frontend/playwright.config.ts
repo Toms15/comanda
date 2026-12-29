@@ -12,7 +12,7 @@ export default defineConfig({
   globalTimeout: 5 * 60_000,
   use: {
     ...devices['iPad (gen 11) landscape'],
-    // Chromium with the iPad viewport: WebKit in Playwright does not support service workers.
+    // Chromium with the iPad viewport is the fastest: the engine of the real iPads has a project of its own below.
     defaultBrowserType: 'chromium',
     // A whole 10-inch iPad, as in the installed app: grid and cart are side by side.
     viewport: { width: 1080, height: 810 },
@@ -22,11 +22,13 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts'] },
+    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts', 'webkit.spec.ts'] },
     // Opens the evening in which the next ones work.
     { name: 'evening', testMatch: 'evening.spec.ts' },
     // After the admin's tests, which expect to find the price list empty and to change it alone.
     { name: 'sync', testMatch: ['sync.spec.ts', 'orders.spec.ts'], dependencies: ['app', 'evening'], fullyParallel: true },
+    // Service worker and local database in WebKit, which is what every iPad runs.
+    { name: 'webkit', testMatch: 'webkit.spec.ts', dependencies: ['app', 'evening'], use: { defaultBrowserType: 'webkit' } },
   ],
   webServer: {
     // Not `artisan serve`: it leaves orphan PHP processes behind and Playwright never exits.
