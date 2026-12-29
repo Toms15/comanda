@@ -1,54 +1,23 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { openAdmin } from './admin'
+import {
+  cards,
+  cart,
+  confirmation,
+  confirmButton,
+  confirmedNumber,
+  expectTotal,
+  nameField,
+  notice,
+  openOperator,
+  order,
+  setKeyboard,
+  simulateKeyboard,
+  stored,
+  tile,
+  unique,
+} from './cashier'
 import { login } from './login'
-
-/** Every test shares the server, so each one has names of its own. */
-const unique = (name: string) => `${name} ${Math.random().toString(36).slice(2, 7)}`
-
-async function openOperator(browser: Browser) {
-  const page = await (await browser.newContext()).newPage()
-  await login(page, 'operator')
-  await expect(page.getByRole('heading', { name: 'Ordini' })).toBeVisible()
-  return page
-}
-
-/** The cards of the orders with this customer. */
-const cards = (page: Page, customer: string) => page.locator('ol > li').filter({ hasText: customer })
-const tile = (page: Page, product: string) => page.getByRole('button', { name: product }).and(page.locator('ul button.text-left'))
-const cart = (page: Page) => page.getByRole('region', { name: 'Foglietto' })
-const confirmButton = (page: Page) => page.getByRole('button', { name: 'Conferma ordine' })
-const confirmation = (page: Page) => page.getByRole('region', { name: 'Ordine confermato' })
-/** Known only once confirmed: before, the orders of the other tests arriving on this new device may move it on. */
-const confirmedNumber = async (page: Page) => /n\. (\d+)/.exec((await confirmation(page).textContent())!)![1]!
-const nameField = (page: Page) => page.getByLabel('Nome del cliente')
-
-async function order(page: Page, product: string, customer: string) {
-  await tile(page, product).click()
-  await nameField(page).fill(customer)
-  await confirmButton(page).click()
-  await expect(confirmation(page)).toContainText(customer)
-  const number = await confirmedNumber(page)
-  await page.getByRole('button', { name: 'Nuovo ordine' }).click()
-  return number
-}
-
-/** What the orders of this customer say in the database of this device. */
-const stored = (page: Page, customer: string) =>
-  page.evaluate(
-    (customer) =>
-      new Promise<{ data: { note?: string; lines: object[] } }[]>((resolve) => {
-        const opening = indexedDB.open('comanda')
-        opening.onsuccess = () => {
-          const reading = opening.result.transaction('orders').objectStore('orders').getAll()
-          reading.onsuccess = () => {
-            opening.result.close()
-            const orders = reading.result.flatMap(({ create }) => (create?.data.customer === customer ? create : []))
-            resolve(orders.sort((a, b) => a.at - b.at))
-          }
-        }
-      }),
-    customer,
-  )
 
 test('an order reaches the operator within 5 seconds, and the cashier sees what was confirmed', async ({ page, browser }) => {
   const product = unique('Panino')
@@ -65,7 +34,7 @@ test('an order reaches the operator within 5 seconds, and the cashier sees what 
   await tile(page, product).click()
   await expect(tile(page, product)).toContainText('3')
   await page.getByRole('button', { name: `Togli un ${product}` }).click()
-  await expect(cart(page)).toContainText('Totale11,00 €')
+  await expectTotal(page, '11,00', 2)
 
   await confirmButton(page).click()
   await expect(page.getByRole('alert')).toHaveText('Scrivi il nome del cliente.')
@@ -177,16 +146,15 @@ test('a price changed by the admin counts for the new orders, and never for the 
     }).observe(watched, { subtree: true, childList: true, characterData: true })
   })
   await change({ price_cents: 500 })
-  const notice = cart(page).getByRole('alert')
-  await expect(notice).toContainText(`${product}: ora 5,00 €, prima 4,50 €.`)
+  await expect(notice(page)).toContainText(`${product}: ora 5,00 €, prima 4,50 €.`)
   await expect(page).toHaveTitle('toccato')
   await expect(tile(page, product)).toContainText('5,00 €')
-  await expect(cart(page)).toContainText('Totale5,00 €')
+  await expectTotal(page, '5,00', 1)
   await expect(confirmation(page)).toHaveCount(0)
-  await expect(confirmButton(page)).toBeDisabled()
+  await expect(confirmButton(page)).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Ho visto' }).click()
-  await expect(notice).toHaveCount(0)
+  await expect(notice(page)).toHaveCount(0)
   await confirmButton(page).click()
   await expect(confirmation(page)).toContainText('5,00 €')
 
@@ -210,12 +178,11 @@ test('a product renamed or no longer on sale changes the open cart only with a n
 
   await rename({ name: renamed })
   await remove({ active: false })
-  const notice = cart(page).getByRole('alert')
-  await expect(notice).toContainText(`${kept} ora si chiama ${renamed}.`)
-  await expect(notice).toContainText(`${gone}: tolto, non è più in vendita.`)
-  await expect(cart(page)).toContainText('Totale3,00 €')
+  await expect(notice(page)).toContainText(`${kept} ora si chiama ${renamed}.`)
+  await expect(notice(page)).toContainText(`${gone}: tolto, non è più in vendita.`)
+  await expectTotal(page, '3,00', 1)
   await expect(cart(page).getByRole('list', { name: 'Carrello' })).toContainText('3,00 €')
-  await expect(confirmButton(page)).toBeDisabled()
+  await expect(confirmButton(page)).toHaveCount(0)
 })
 
 test('a note reaches the operator, well in sight', async ({ page, browser }) => {
@@ -255,6 +222,8 @@ test('the change stays on the screen until the next order, and nowhere else', as
   await page.getByLabel('Importo ricevuto in euro').fill('77,77')
   await page.keyboard.press('Enter')
   await expect(change).toContainText('Resto 66,27 €')
+  await change.getByRole('button', { name: 'Banconote' }).click()
+  await expect(change).toContainText('Resto 66,27 €')
   await change.getByRole('button', { name: '5 €', exact: true }).click()
 
   // What is missing never stops the cashier.
@@ -273,7 +242,7 @@ test('the change stays on the screen until the next order, and nowhere else', as
   expect(bodies.filter((body) => body.includes(customer)).join()).not.toMatch(/received|change|resto/i)
   await page.getByRole('button', { name: 'Nuovo ordine' }).click()
   await expect(change).toContainText('Quanti euro ha dato il cliente?')
-  await expect(cart(page)).toContainText('Totale0,00 €')
+  await expectTotal(page, '0,00', 0)
 })
 
 test('an open order with the same name is only a notice', async ({ page, browser }) => {
@@ -301,7 +270,7 @@ test('the cart is changed line by line, and emptied only after asking', async ({
   await tile(page, first).click()
   await tile(page, second).click()
   await page.getByRole('button', { name: `Aggiungi un ${first}` }).click()
-  await expect(cart(page)).toContainText('Totale4,00 €')
+  await expectTotal(page, '4,00', 3)
 
   // Tapping too many times never reaches the line below.
   const less = page.getByRole('button', { name: `Togli un ${first}` })
@@ -310,15 +279,15 @@ test('the cart is changed line by line, and emptied only after asking', async ({
   await less.click()
   expect(await less.boundingBox()).toEqual(place)
   await expect(less).toBeDisabled()
-  await expect(cart(page)).toContainText('Totale2,00 €')
+  await expectTotal(page, '2,00', 1)
 
   await nameField(page).fill('Mario')
   await cart(page).getByRole('button', { name: 'Svuota carrello' }).click()
   await page.getByRole('button', { name: "Continua l'ordine" }).click()
-  await expect(cart(page)).toContainText('Totale2,00 €')
+  await expectTotal(page, '2,00', 1)
   await cart(page).getByRole('button', { name: 'Svuota carrello' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Svuota carrello' }).click()
-  await expect(cart(page)).toContainText('Totale0,00 €')
+  await expectTotal(page, '0,00', 0)
   await expect(nameField(page)).toHaveValue('')
   await expect(confirmButton(page)).toBeDisabled()
 })
@@ -330,19 +299,13 @@ for (const [device, width, height, left] of [
   test(`with the keyboard open on an ${device}, name, total and confirmation stay in sight`, async ({ page, browser }) => {
     const product = unique('Spiedino')
     await (await openAdmin(browser)).addProduct(product, 250)
-    // As on iOS: the keyboard covers the page and only the visual viewport gets smaller, moved to show the field.
-    await page.addInitScript(() => {
-      const viewport = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 })
-      Object.defineProperty(window, 'visualViewport', { value: viewport })
-    })
+    await simulateKeyboard(page)
     await page.setViewportSize({ width, height })
     await login(page, 'cashier')
     await tile(page, product).click()
     const before = await cart(page).boundingBox()
     const top = height - left - 60
-    const setKeyboard = (height: number, offsetTop: number) =>
-      page.evaluate((change) => Object.assign(window.visualViewport!, change).dispatchEvent(new Event('resize')), { height, offsetTop })
-    await setKeyboard(left, top)
+    await setKeyboard(page, left, top)
 
     for (const item of [nameField(page), page.getByLabel('Nota'), cart(page).getByText('Totale'), confirmButton(page)]) {
       await expect(async () => {
@@ -351,7 +314,7 @@ for (const [device, width, height, left] of [
         expect(box.y + box.height).toBeLessThanOrEqual(top + left)
       }).toPass({ timeout: 2000 })
     }
-    await setKeyboard(height, 0)
+    await setKeyboard(page, height, 0)
     expect(await cart(page).boundingBox()).toEqual(before)
   })
 }
@@ -416,7 +379,7 @@ test('when the device is slow to save, the cashier knows what to do and cannot c
   const bottom = async (item: Locator) => (await item.boundingBox())!.y + (await item.boundingBox())!.height
   expect(await bottom(confirmButton(page))).toBeLessThan(await bottom(page.locator('[data-slot=card]')))
   await tile(page, product).click()
-  await expect(cart(page)).toContainText('Totale3,50 €')
+  await expectTotal(page, '3,50', 1)
 
   await page.evaluate(() => (document.title = 'libero'))
   await expect(confirmation(page)).toContainText(customer)

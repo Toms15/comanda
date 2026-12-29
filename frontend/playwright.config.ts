@@ -4,7 +4,9 @@ import { defineConfig, devices } from '@playwright/test'
 // Generated on every run so no credentials live in the repo; workers inherit it from the environment.
 process.env.E2E_PASSWORD ??= randomUUID()
 
-const baseURL = 'http://127.0.0.1:8123'
+// Another project may be using the port.
+const port = Number(process.env.E2E_PORT ?? 8123)
+const baseURL = `http://127.0.0.1:${port}`
 
 export default defineConfig({
   testDir: 'e2e',
@@ -22,11 +24,11 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts', 'webkit.spec.ts'] },
+    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'webkit.spec.ts'] },
     // Opens the evening in which the next ones work.
     { name: 'evening', testMatch: 'evening.spec.ts' },
     // After the admin's tests, which expect to find the price list empty and to change it alone.
-    { name: 'sync', testMatch: ['sync.spec.ts', 'orders.spec.ts'], dependencies: ['app', 'evening'], fullyParallel: true },
+    { name: 'sync', testMatch: ['sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts'], dependencies: ['app', 'evening'], fullyParallel: true },
     // Service worker and local database in WebKit, which is what every iPad runs.
     { name: 'webkit', testMatch: 'webkit.spec.ts', dependencies: ['app', 'evening'], use: { defaultBrowserType: 'webkit' } },
   ],
@@ -35,7 +37,7 @@ export default defineConfig({
     command: [
       'php artisan migrate:fresh --force --seeder=E2eSeeder',
       'cd public',
-      'exec php -S 127.0.0.1:8123 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php 2>/dev/null',
+      `exec php -S 127.0.0.1:${port} ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php 2>/dev/null`,
     ].join(' && '),
     cwd: '../backend',
     url: `${baseURL}/up`,

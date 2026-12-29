@@ -1,12 +1,15 @@
 import { expect, type Browser } from '@playwright/test'
 import { login } from './login'
 
+/** The test server answers one request at a time: on a busy machine it can stay still for some seconds. */
+export const FROM_SERVER = { timeout: 15_000 }
+
 /** Changes the price list as the admin's device does, from a session of its own. */
 export async function openAdmin(browser: Browser) {
   const context = await browser.newContext()
   const page = await context.newPage()
   await login(page, 'admin')
-  await expect(page.getByRole('heading', { name: 'Listino' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Listino' })).toBeVisible(FROM_SERVER)
 
   const send = async (method: string, path: string, data: unknown) => {
     const token = (await context.cookies()).find(({ name }) => name === 'XSRF-TOKEN')!.value

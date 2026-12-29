@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useElementVisibility } from '@vueuse/core'
-import { CircleAlert, Hourglass, Minus, Plus, TriangleAlert, Users } from '@lucide/vue'
+import { CircleAlert, Hourglass, Minus, Plus, Users } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardTitle } from '@/components/ui/card'
@@ -10,6 +10,7 @@ import { FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { addOne, addProduct, countAll, followPriceList, inCart, removeOne, totalCents, type CartChange, type Line } from '../cart'
 import { useLocalStore, useSync } from '../injection'
+import { useHiddenRows } from '../hidden-rows'
 import { useKeyboardArea } from '../keyboard-area'
 import { useLive } from '../live'
 import type { Evening, NewOrder } from '../local-store'
@@ -17,7 +18,9 @@ import { formatPrice } from '../money'
 import type { Product } from '../on-sale'
 import { sameNameOrders } from '../open-orders'
 import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH } from '../operations'
+import CartChanges from './CartChanges.vue'
 import ChangeCalculator from './ChangeCalculator.vue'
+import HiddenRows from './HiddenRows.vue'
 import OrderConfirmation from './OrderConfirmation.vue'
 import ProductGrid from './ProductGrid.vue'
 
@@ -59,22 +62,26 @@ const clearing = ref(false)
 const settling = ref(false)
 
 /** What the cashier has not yet said to have seen. Until then nothing can be confirmed, not even by a tap already on its way. */
-const changes = ref<CartChange[]>([])
+const changes = shallowRef<CartChange[]>([])
 // Before the screen is drawn, so the cart and the products always show the same prices. What is being saved is left alone.
 watch([priceList, busy], () => {
   if (!priceList.value || busy.value) return
   const followed = followPriceList(lines.value, priceList.value)
   lines.value = followed.lines
-  changes.value.push(...followed.changes)
+  if (followed.changes.length > 0) changes.value = [...changes.value, ...followed.changes]
 })
 
 const cart = useTemplateRef<HTMLElement>('cart')
 const list = useTemplateRef<HTMLElement>('list')
+const products = useTemplateRef<HTMLElement>('products')
+const hidden = useHiddenRows(list, () => lines.value)
 /** Up to the middle of the screen. */
 const cartReached = useElementVisibility(cart, { rootMargin: '0px 0px -50% 0px' })
 const keyboard = useKeyboardArea()
 /** The room the cart had: it is kept while the cart moves above the keyboard. */
 const room = ref({ width: 0, height: 0 })
+/** With the keyboard open there is room for the name and the note, or for the amount: for those last used, until it closes. */
+const typingAmount = ref(false)
 watch(keyboard, (_area, before) => {
   if (!before && cart.value) room.value = { width: cart.value.offsetWidth, height: cart.value.offsetHeight }
 })
@@ -105,13 +112,29 @@ function startOver() {
 function settle() {
   settling.value = true
   setTimeout(() => (settling.value = false), SETTLE_MS)
-  window.scrollTo({ top: 0 })
 }
+
+/** From the top, wherever the previous screen was. */
+async function scrollToTop() {
+  await nextTick()
+  window.scrollTo({ top: 0 })
+  products.value?.scrollTo({ top: 0 })
+}
+
+function acknowledge(seen: CartChange[]) {
+  changes.value = changes.value.filter((change) => !seen.includes(change))
+  // The second tap must not press what was behind the notice.
+  settle()
+}
+
+/** Closes the keyboard, if open: the notice needs the whole screen. */
+const showChanges = () => (document.activeElement as HTMLElement | null)?.blur()
 
 async function confirm() {
   if (busy.value || count.value === 0 || changes.value.length > 0) return
   nameMissing.value = !customer.value.trim()
   if (nameMissing.value) {
+    typingAmount.value = false
     await nextTick()
     document.getElementById('customer')?.focus()
     return
@@ -133,6 +156,7 @@ async function confirm() {
     received.value = given
     confirmed.value = order
     settle()
+    void scrollToTop()
     sync.now()
   } catch (error) {
     console.error('Order not saved', error)
@@ -148,27 +172,30 @@ function next() {
   confirmed.value = null
   received.value = null
   settle()
+  void scrollToTop()
 }
 </script>
 
 <template>
   <OrderConfirmation v-if="confirmed" v-model:received="received" :order="confirmed" :settling="settling" @next="next" />
 
-  <div v-show="!confirmed" :inert="settling" class="mb-6 gap-6 lg:flex lg:items-start">
-    <ProductGrid :categories="priceList" :lines="lines" class="min-w-0 grow" @add="add" />
+  <div v-show="!confirmed" :inert="settling" class="mb-6 lg:mb-0 lg:grid lg:min-h-0 lg:grow lg:grid-cols-[1fr_26rem] lg:grid-rows-[minmax(0,1fr)_auto] lg:gap-x-6">
+    <div ref="products" class="min-w-0 lg:-m-1 lg:overflow-y-auto lg:p-1">
+      <ProductGrid :categories="priceList" :lines="lines" @add="add" />
+    </div>
 
     <section
       ref="cart"
       aria-labelledby="cart-title"
-      class="shrink-0 scroll-mb-4 lg:sticky lg:top-4 lg:w-[26rem]"
+      class="scroll-mb-4 lg:row-span-2 lg:min-h-0"
       :style="keyboard && { height: `${room.height}px` }"
     >
-      <!-- As tall as the screen allows, so the button stays still while the cart fills up. With the keyboard open, only what is
+      <!-- As tall as the screen, so the button stays still while the cart fills up. With the keyboard open, only what is
            needed to type and confirm, in the part of the screen left free. -->
       <Card
         :class="[
-          'gap-3 p-4',
-          keyboard ? 'fixed z-20 overflow-y-auto py-3 shadow-xl' : 'lg:h-[calc(100dvh-13rem)] lg:min-h-[32rem]',
+          'gap-2.5 px-4 py-3',
+          keyboard ? 'fixed z-20 overflow-y-auto shadow-xl' : 'lg:h-full',
         ]"
         :style="keyboard && { top: `${keyboard.top + 8}px`, height: `${keyboard.height - 16}px`, width: `${room.width}px` }"
       >
@@ -184,7 +211,7 @@ function next() {
 
         <div v-show="!keyboard" ref="list" class="relative min-h-16 shrink-0 grow border-y lg:shrink lg:basis-0 lg:overflow-y-auto">
           <ul v-if="lines.length > 0" aria-label="Carrello" class="divide-y">
-            <li v-for="line in lines" :key="line.productId" :data-product="line.productId" class="flex items-center gap-2 py-1">
+            <li v-for="line in lines" :key="line.productId" :data-product="line.productId" class="flex items-center gap-2 py-0.5">
               <span :class="['min-w-0 grow', line.quantity === 0 && 'text-muted-foreground line-through']">
                 <span class="block leading-tight font-semibold wrap-anywhere">{{ line.name }}</span>
                 <span class="tabular-nums">{{ formatPrice(line.priceCents * line.quantity) }} €</span>
@@ -217,6 +244,9 @@ function next() {
           <p v-else class="py-4 text-muted-foreground">Tocca i prodotti per aggiungerli.</p>
         </div>
 
+        <!-- Always there, so that nothing moves when it has something to say. -->
+        <HiddenRows v-show="!keyboard" v-bind="hidden" class="-my-2 hidden h-6 shrink-0 lg:flex" />
+
         <!-- Above the fields, so what appears here takes room from the list and moves nothing below. -->
         <div class="flex min-h-0 flex-col gap-2 overflow-y-auto empty:hidden">
           <Alert v-if="slow" class="shrink-0">
@@ -230,21 +260,7 @@ function next() {
             <CircleAlert aria-hidden="true" />
             <AlertDescription>L'ordine non è stato salvato. Il carrello è ancora qui: tocca di nuovo «Conferma ordine».</AlertDescription>
           </Alert>
-          <div v-if="changes.length > 0" role="alert" class="flex shrink-0 items-center gap-3 rounded-lg border-2 border-foreground bg-note px-2 py-1 text-base">
-            <TriangleAlert aria-hidden="true" class="size-7 shrink-0" />
-            <ul class="min-w-0 grow leading-tight font-semibold wrap-anywhere">
-              <li v-for="(change, index) in changes" :key="index">
-                <template v-if="change.kind === 'price'">
-                  {{ change.name }}: ora {{ formatPrice(change.to) }}&nbsp;€, prima {{ formatPrice(change.from) }}&nbsp;€.
-                </template>
-                <template v-else-if="change.kind === 'name'">{{ change.from }} ora si chiama {{ change.to }}.</template>
-                <template v-else>{{ change.name }}: tolto, non è più in vendita.</template>
-              </li>
-            </ul>
-            <Button type="button" class="px-3" @click="changes = []">Ho visto</Button>
-          </div>
-          <!-- One thing at a time: there may be no room for both. -->
-          <p v-if="sameName.length > 0 && changes.length === 0" role="status" class="flex shrink-0 items-center gap-2 leading-tight font-semibold">
+          <p v-if="sameName.length > 0" role="status" class="flex shrink-0 items-center gap-2 leading-tight font-semibold">
             <Users aria-hidden="true" class="size-6 shrink-0" />
             <span v-if="sameName.length === 1">C'è già un ordine aperto con questo nome: n. {{ sameName[0]!.number }}. Conta il numero.</span>
             <span v-else>
@@ -258,7 +274,11 @@ function next() {
           <FieldError v-if="nameMissing" id="customer-problem" class="shrink-0">Scrivi il nome del cliente.</FieldError>
         </div>
 
-        <div class="grid shrink-0 grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
+        <div
+          v-show="!keyboard || !typingAmount"
+          class="grid shrink-0 grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2"
+          @focusin="typingAmount = false"
+        >
           <FieldLabel for="customer">Nome<span class="sr-only"> del cliente</span></FieldLabel>
           <Input
             id="customer"
@@ -290,20 +310,29 @@ function next() {
         </div>
 
         <p class="flex shrink-0 items-baseline justify-between gap-4 text-xl font-semibold" aria-live="polite">
-          <span>Totale</span>
+          <span>Totale<template v-if="count > 0"> · {{ count }} {{ count === 1 ? 'pezzo' : 'pezzi' }}</template></span>
           <strong class="text-4xl leading-none tabular-nums">{{ formatPrice(total) }} €</strong>
         </p>
+        <!-- One for each order, so nothing typed for a customer is left for the next. -->
         <ChangeCalculator
+          v-show="!keyboard || typingAmount"
+          :key="id"
           v-model="received"
           :total="total"
           :disabled="busy"
-          :class="['shrink-0', keyboard && '[&:not(:focus-within)]:hidden']"
+          class="shrink-0"
+          @focusin="typingAmount = true"
         />
+        <!-- In its place, so a tap meant to confirm does nothing worse than close the keyboard. -->
+        <Button v-if="changes.length > 0" type="button" size="lg" variant="outline" class="touch-manipulation border-2 bg-note" @click="showChanges">
+          Prima leggi l'avviso
+        </Button>
         <Button
+          v-else
           type="button"
           size="lg"
           class="touch-manipulation"
-          :disabled="busy || count === 0 || changes.length > 0"
+          :disabled="busy || count === 0"
           @click="confirm"
         >
           Conferma ordine
@@ -311,8 +340,19 @@ function next() {
       </Card>
     </section>
 
+    <!-- Below the products and never over the cart, where the buttons in use are. On a small screen, at the bottom. -->
+    <CartChanges
+      v-if="changes.length > 0 && !keyboard"
+      :changes="changes"
+      class="sticky bottom-2 z-10 mt-4 lg:static lg:col-start-1 lg:mt-3"
+      @seen="acknowledge"
+    />
+
     <!-- On a small screen the cart is below the products. Once it is there, the bar would only cover it. -->
-    <div v-if="count > 0" :class="['sticky bottom-0 -mx-6 mt-4 border-t bg-background px-6 py-3 lg:hidden', cartReached && 'invisible']">
+    <div
+      v-else-if="count > 0"
+      :class="['sticky bottom-0 -mx-6 mt-4 border-t bg-background px-6 py-3 lg:hidden', cartReached && 'invisible']"
+    >
       <Button type="button" size="lg" class="w-full justify-between" @click="cart?.scrollIntoView({ block: 'end' })">
         <span>Carrello ({{ count }})</span>
         <span class="tabular-nums">{{ formatPrice(total) }} €</span>

@@ -1,0 +1,252 @@
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { FROM_SERVER, openAdmin } from './admin'
+import {
+  cart,
+  confirmation,
+  confirmButton,
+  confirmedNumber,
+  expectTotal,
+  nameField,
+  notice,
+  simulateKeyboard,
+  tile,
+  unique,
+} from './cashier'
+import { login } from './login'
+
+const SCREENS = {
+  'iPad 10.2': { width: 1080, height: 810, keyboard: 400 },
+  'iPad 11': { width: 1180, height: 820, keyboard: 410 },
+  iPhone: { width: 390, height: 844, keyboard: 430 },
+}
+type Screen = (typeof SCREENS)[keyof typeof SCREENS]
+
+// Many products to create, one request at a time.
+test.describe.configure({ timeout: 60_000 })
+
+/** A cashier with these many different products in the cart, and how the admin changes them. */
+async function fillCart(page: Page, browser: Browser, screen: Screen, count: number) {
+  const admin = await openAdmin(browser)
+  const products = Array.from({ length: count }, (_, index) => unique(`Voce${index + 1}`))
+  const changes = []
+  for (const product of products) changes.push(await admin.addProduct(product, 550))
+  await page.setViewportSize(screen)
+  await login(page, 'cashier')
+  for (const product of products) await tile(page, product).click()
+  return { products, changes }
+}
+
+const boxes = (items: Locator) => items.evaluateAll((all) => all.map((item) => item.getBoundingClientRect().toJSON() as DOMRect))
+const overlap = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+/** Nothing covers it, not even in part. */
+const whole = (item: Locator) =>
+  item.evaluate((element) => {
+    const { left, right, top, bottom } = element.getBoundingClientRect()
+    const corners = [[left + 6, top + 6], [right - 6, top + 6], [left + 6, bottom - 6], [right - 6, bottom - 6]] as const
+    return corners.every(([x, y]) => element.contains(document.elementFromPoint(x, y)))
+  })
+
+test('a change that arrives just before the tap on «Ho visto» is not taken as seen', async ({ page, browser }) => {
+  const { products, changes } = await fillCart(page, browser, SCREENS['iPad 10.2'], 2)
+  await nameField(page).fill('Mario')
+  await changes[0]!({ price_cents: 600 })
+  await expect(notice(page)).toContainText(`${products[0]}: ora 6,00 €`, FROM_SERVER)
+  await expect(page.getByRole('button', { name: 'Ho visto' })).toBeEnabled()
+
+  // The finger comes down in the very moment the second one appears.
+  await page.evaluate((second) => {
+    new MutationObserver((_, observer) => {
+      const alert = [...document.querySelectorAll('[role=alert]')].find((item) => item.textContent!.includes(second))
+      if (!alert) return
+      observer.disconnect()
+      ;[...alert.querySelectorAll('button')].at(-1)!.click()
+      document.title = 'toccato'
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })
+  }, `${products[1]}: ora`)
+  await changes[1]!({ price_cents: 700 })
+  await expect(page).toHaveTitle('toccato', FROM_SERVER)
+  await expect(notice(page)).toContainText('2 modifiche al listino')
+  await expect(notice(page)).toContainText(`${products[1]}: ora 7,00 €`)
+  await expect(confirmButton(page)).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Ho visto' }).click()
+  await expect(notice(page)).toHaveCount(0)
+  await confirmButton(page).click()
+  await expect(confirmation(page)).toContainText('13,00 €')
+})
+
+for (const [device, screen] of Object.entries(SCREENS)) {
+  test(`${device}: «Ho visto» is always whole and never where + or − were, and every change can be read`, async ({ page, browser }) => {
+    const { products, changes } = await fillCart(page, browser, screen, 8)
+    if (device === 'iPhone') await page.getByRole('button', { name: /^Carrello \(8\)/ }).click()
+    const steppers = page.getByRole('button', { name: /^(Togli|Aggiungi) un Voce/ })
+    const before = await boxes(steppers)
+
+    for (const change of changes) await change({ price_cents: 600 })
+    await expect(notice(page)).toContainText('8 modifiche al listino', FROM_SERVER)
+    const button = page.getByRole('button', { name: 'Ho visto' })
+    await expect(button).toBeEnabled()
+    expect(await whole(button)).toBe(true)
+    const [place] = await boxes(button)
+    for (const stepper of [...before, ...(await boxes(steppers))]) expect(overlap(place!, stepper)).toBe(false)
+
+    // They do not all fit: it says so, and they can all be reached.
+    const list = notice(page).getByRole('list')
+    await expect(notice(page)).toContainText(/\d altr[ae] sotto/)
+    await list.evaluate((box) => box.scrollTo(0, box.scrollHeight))
+    await expect(notice(page)).not.toContainText(/\d altr[ae] sotto/)
+    await expect(notice(page)).toContainText(/\d altr[ae] sopra/)
+    await expect(list.getByText(products[7]!)).toBeInViewport({ ratio: 1 })
+    expect(await whole(button)).toBe(true)
+  })
+}
+
+for (const device of ['iPad 10.2', 'iPad 11'] as const) {
+  test(`${device}: a long cart says how many lines are out of sight, and shows at least five`, async ({ page, browser }) => {
+    await fillCart(page, browser, SCREENS[device], 8)
+    await expectTotal(page, '44,00', 8)
+    const list = cart(page).getByRole('list', { name: 'Carrello' })
+    const inSight = () =>
+      list.evaluate((items) => {
+        const box = items.parentElement!.getBoundingClientRect()
+        return [...items.children].filter((item) => {
+          const { top, bottom } = item.getBoundingClientRect()
+          return top >= box.top - 2 && bottom <= box.bottom + 2
+        }).length
+      })
+    // At the end, where the last product was added.
+    const seen = await inSight()
+    expect(seen).toBeGreaterThanOrEqual(5)
+    await expect(cart(page)).toContainText(`${8 - seen} altre sopra`)
+    await list.evaluate((items) => items.parentElement!.scrollTo(0, 0))
+    await expect(cart(page)).toContainText(`${8 - (await inSight())} altre sotto`)
+    await expect(cart(page)).not.toContainText('sopra')
+    await expect(confirmButton(page)).toBeInViewport({ ratio: 1 })
+  })
+}
+
+test('an amount that makes no sense never reaches the next customer', async ({ page, browser }) => {
+  const { products } = await fillCart(page, browser, SCREENS['iPad 10.2'], 1)
+  const amount = page.getByLabel('Importo ricevuto in euro')
+  const problem = page.getByText('Scrivi al massimo due cifre dopo la virgola')
+  const typeNonsense = async () => {
+    await page.getByRole('button', { name: 'Altro importo' }).click()
+    await amount.fill('50.000')
+    await page.keyboard.press('Enter')
+    await expect(problem).toBeVisible()
+  }
+  const expectClean = async () => {
+    await expect(page.getByText('Quanti euro ha dato il cliente?')).toBeVisible()
+    await expect(amount).toHaveCount(0)
+    await expect(problem).toHaveCount(0)
+  }
+
+  await typeNonsense()
+  await cart(page).getByRole('button', { name: 'Svuota carrello' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Svuota carrello' }).click()
+  await expectClean()
+
+  await tile(page, products[0]!).click()
+  await nameField(page).fill('Mario')
+  await typeNonsense()
+  await confirmButton(page).click()
+  await expect(confirmation(page)).toBeVisible()
+  await typeNonsense()
+  await page.getByRole('button', { name: 'Nuovo ordine' }).click()
+  await expect(cart(page)).toBeVisible()
+  await expectClean()
+})
+
+for (const [device, screen] of Object.entries(SCREENS)) {
+  for (const withKeyboard of [false, true]) {
+    test(`${device}${withKeyboard ? ' with the keyboard open' : ''}: the first tap on «Conferma» counts, whatever was being typed`, async ({ page, browser }) => {
+      if (withKeyboard) await simulateKeyboard(page)
+      const { products } = await fillCart(page, browser, screen, 1)
+      if (withKeyboard) {
+        // It opens with a field, and closes as soon as the field is left: also halfway through a tap.
+        await page.evaluate((open) => {
+          const set = (height: number, offsetTop: number) =>
+            Object.assign(window.visualViewport!, { height, offsetTop }).dispatchEvent(new Event('resize'))
+          const isField = (event: Event) => (event.target as HTMLElement).matches('input')
+          addEventListener('focusin', (event) => isField(event) && set(open, innerHeight - open - 60))
+          addEventListener('focusout', (event) => isField(event) && set(innerHeight, 0))
+        }, screen.keyboard)
+      }
+
+      for (const last of ['Nome del cliente', 'Nota', 'Importo ricevuto in euro', 'nonsense']) {
+        await nameField(page).fill('Mario')
+        if (last === 'Nota') await page.getByLabel('Nota').fill('Senza sale')
+        if (last.startsWith('Importo') || last === 'nonsense') {
+          // «Fine» on the keyboard: with it open there is room only for name and note.
+          await page.keyboard.press('Enter')
+          await page.getByRole('button', { name: 'Altro importo' }).click()
+          await page.getByLabel('Importo ricevuto in euro').fill(last === 'nonsense' ? '50.000' : '37,50')
+        }
+        await expect(page.locator('input:focus')).toBeVisible()
+        if (withKeyboard) await expect(cart(page).locator('[data-slot=card]')).toHaveCSS('position', 'fixed')
+        await confirmButton(page).scrollIntoViewIfNeeded()
+        const [place] = await boxes(confirmButton(page))
+        const x = place!.x + place!.width / 2
+        // Near the edge, where the smallest movement is enough to miss.
+        const y = place!.y + 4
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.waitForTimeout(120)
+        expect((await boxes(confirmButton(page)))[0]).toEqual(place)
+        await page.mouse.up()
+        await expect(confirmation(page)).toBeVisible()
+        if (last.startsWith('Importo')) await expect(confirmation(page)).toContainText('Resto 32,00 €')
+        await page.getByRole('button', { name: 'Nuovo ordine' }).click()
+        await tile(page, products[0]!).click()
+      }
+    })
+  }
+}
+
+test('while saving, the number stays the one confirmed even if the next one changes', async ({ page, browser }) => {
+  await fillCart(page, browser, SCREENS['iPad 10.2'], 1)
+  await nameField(page).fill('Lento')
+  await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
+
+  // No news from the server, which would wait in the same line.
+  await page.route('**/api/sync', (route) => route.abort())
+  await expect(page.getByRole('region', { name: 'Sincronizzazione' }).getByRole('paragraph').first()).toHaveText('Offline')
+
+  // The order waits for the queue, which is busy. Just before it, though, the orders are read again with a new one among them.
+  await page.evaluate(
+    () =>
+      new Promise<void>((ready) => {
+        const opening = indexedDB.open('comanda')
+        opening.onsuccess = () => {
+          const db = opening.result
+          let confirmed = false
+          const hold = (store: IDBObjectStore, over: () => boolean) => {
+            if (!over()) store.count().onsuccess = () => hold(store, over)
+          }
+          const saving = db.transaction(['orders', 'evenings'], 'readwrite')
+          const orders = saving.objectStore('orders')
+          saving.objectStore('evenings').getAll().onsuccess = (event) => {
+            const [{ id: evening }] = (event.target as IDBRequest).result
+            const id = crypto.randomUUID()
+            const data = { evening_id: evening, number: 5000, customer: 'Altra cassa', lines: [] }
+            orders.put({ id, evening, create: { id, type: 'order.create', author: 'cashier', device: id, at: 1, data } })
+            hold(orders, () => confirmed)
+            hold(db.transaction('queue', 'readwrite').objectStore('queue'), () => document.title === 'libero')
+            // Dexie reads again whatever is on the screen: these reads come before the order in line.
+            dispatchEvent(new CustomEvent('x-storagemutated-1', { detail: { all: { d: 1, from: -Infinity, to: [[]] } } }))
+            addEventListener('click', () => setTimeout(() => (confirmed = true), 300), { once: true })
+            setTimeout(ready, 300)
+          }
+        }
+      }),
+  )
+  const number = await cart(page).getByRole('heading').locator('span').last().textContent()
+  expect(number).not.toBe('5001')
+  await confirmButton(page).click()
+  await expect(page.getByRole('alert')).toContainText(`foglietto n. ${number},`, { timeout: 6000 })
+  await expect(cart(page).getByRole('heading')).toContainText(number!)
+
+  await page.evaluate(() => (document.title = 'libero'))
+  await expect(confirmation(page)).toBeVisible()
+  expect(await confirmedNumber(page)).toBe(number)
+})

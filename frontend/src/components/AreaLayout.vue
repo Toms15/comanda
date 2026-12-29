@@ -5,7 +5,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useSession } from '../injection'
 
-defineProps<{ title: string }>()
+/** With `fill`, on a large screen the page is as tall as the screen and what is inside scrolls on its own. */
+defineProps<{ title: string; fill?: boolean }>()
 
 const session = useSession()
 const problem = ref<string | null>(null)
@@ -20,21 +21,27 @@ async function logout() {
 </script>
 
 <template>
-  <header class="flex flex-wrap items-center gap-4 border-b px-6 py-3">
-    <h1 class="text-2xl font-bold">{{ title }}</h1>
-    <span class="ml-auto">{{ session.user.value?.username }}</span>
-    <Button type="button" variant="outline" :disabled="busy" @click="logout">Esci</Button>
-  </header>
-  <slot name="status" />
+  <!-- With `fill`, header and status share one row: every line of height goes to the work. -->
+  <div :class="fill && 'lg:flex lg:items-center lg:gap-4 lg:border-b lg:bg-muted lg:px-6 lg:py-2'">
+    <header :class="['flex flex-wrap items-center gap-4 border-b px-6 py-3', fill && 'lg:contents']">
+      <h1 class="text-2xl font-bold">{{ title }}</h1>
+      <span class="ml-auto lg:order-3">{{ session.user.value?.username }}</span>
+      <Button v-if="fill" as-child variant="outline" class="hidden px-3 lg:order-3 lg:inline-flex">
+        <RouterLink to="/prova-qr"><span>Prova<span class="sr-only"> lettura</span> QR</span></RouterLink>
+      </Button>
+      <Button type="button" variant="outline" class="lg:order-3" :disabled="busy" @click="logout">Esci</Button>
+    </header>
+    <slot name="status" />
+  </div>
   <div v-if="problem" class="px-6 pt-6">
     <Alert variant="destructive">
       <CircleAlert aria-hidden="true" />
       <AlertDescription>{{ problem }}</AlertDescription>
     </Alert>
   </div>
-  <main class="grow p-6">
+  <main :class="['grow p-6', fill && 'lg:flex lg:min-h-[30rem] lg:basis-0 lg:flex-col lg:overflow-y-auto lg:py-3']">
     <slot />
-    <Button as-child variant="outline">
+    <Button as-child variant="outline" :class="fill && 'lg:hidden'">
       <RouterLink to="/prova-qr">Prova lettura QR</RouterLink>
     </Button>
   </main>

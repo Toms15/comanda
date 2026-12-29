@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { TriangleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -37,32 +37,33 @@ function read(typed: string | number) {
   received.value = 'cents' in amount ? amount.cents : null
 }
 
-/** Left empty, it only goes away. */
-function closeField() {
+/**
+ * Only says what is wrong. The field stays where it is: leaving it is often the start of a tap on something else, and
+ * nothing may move before that tap is over.
+ */
+function check() {
   const amount = parseAmount(text.value)
   problem.value = text.value.trim() && 'problem' in amount ? amount.problem : null
-  typing.value = problem.value !== null
 }
 
-// Emptied from outside, for a new order.
-watch(received, (cents) => {
-  if (cents !== null || document.activeElement?.id === id) return
+function backToBanknotes() {
   typing.value = false
+  if (problem.value !== null) received.value = null
   problem.value = null
-})
+}
 </script>
 
 <template>
   <div role="group" aria-label="Resto" class="flex flex-col gap-2">
     <!-- As tall with the answer as without: the buttons below stay still. -->
-    <p aria-live="polite" :class="['flex', large ? 'min-h-24 flex-col justify-center gap-2' : 'min-h-8 items-center justify-between gap-3']">
+    <p aria-live="polite" :class="['flex', large ? 'h-24 flex-col justify-center gap-2' : 'h-10 items-center justify-between gap-3 leading-tight']">
       <span v-if="problem" :id="`${id}-problem`" class="text-base leading-tight font-semibold text-destructive">{{ problem }}</span>
       <template v-else-if="outcome">
-        <span class="tabular-nums">Ricevuti {{ formatPrice(received!) }} €</span>
-        <strong v-if="'change' in outcome" :class="['tabular-nums', large ? 'text-3xl leading-none sm:text-5xl' : 'text-2xl']">
+        <span :class="['tabular-nums', !large && 'text-base leading-tight']">Ricevuti {{ formatPrice(received!) }} €</span>
+        <strong v-if="'change' in outcome" :class="['tabular-nums', large ? 'text-3xl leading-none sm:text-5xl' : 'text-xl whitespace-nowrap sm:text-2xl']">
           Resto {{ formatPrice(outcome.change) }} €
         </strong>
-        <strong v-else :class="['flex items-center gap-2 text-destructive tabular-nums', large ? 'text-3xl leading-none sm:text-5xl' : 'text-2xl']">
+        <strong v-else :class="['flex items-center gap-2 text-destructive tabular-nums', large ? 'text-3xl leading-none sm:text-5xl' : 'text-xl whitespace-nowrap sm:text-2xl']">
           <TriangleAlert aria-hidden="true" :class="['shrink-0', large ? 'size-7 sm:size-9' : 'size-6']" />
           Mancano {{ formatPrice(outcome.missing) }} €
         </strong>
@@ -70,24 +71,29 @@ watch(received, (cents) => {
       <span v-else>Quanti euro ha dato il cliente?</span>
     </p>
 
-    <Input
-      v-if="typing"
-      :id="id"
-      v-model="text"
-      inputmode="decimal"
-      autocomplete="off"
-      enterkeyhint="done"
-      maxlength="12"
-      aria-label="Importo ricevuto in euro"
-      placeholder="Per esempio 37,50"
-      :disabled="disabled"
-      :aria-invalid="problem !== null"
-      :aria-describedby="problem ? `${id}-problem` : undefined"
-      :class="['tabular-nums', large && 'h-14 text-2xl']"
-      @update:model-value="read"
-      @blur="closeField"
-      @keydown.enter="($event.target as HTMLElement).blur()"
-    />
+    <!-- As tall as the banknotes, which it takes the place of. -->
+    <div v-if="typing" :class="['flex flex-col gap-2', !large && 'lg:flex-row']">
+      <Input
+        :id="id"
+        v-model="text"
+        inputmode="decimal"
+        autocomplete="off"
+        enterkeyhint="done"
+        maxlength="12"
+        aria-label="Importo ricevuto in euro"
+        placeholder="Per esempio 37,50"
+        :disabled="disabled"
+        :aria-invalid="problem !== null"
+        :aria-describedby="problem ? `${id}-problem` : undefined"
+        :class="['tabular-nums', large && 'h-14 text-2xl']"
+        @update:model-value="read"
+        @blur="check"
+        @keydown.enter="($event.target as HTMLElement).blur()"
+      />
+      <Button type="button" variant="outline" :class="['touch-manipulation', large ? 'min-h-14' : 'px-3 text-base']" :disabled="disabled" @click="backToBanknotes">
+        Banconote
+      </Button>
+    </div>
     <div v-else :class="['grid grid-cols-4 gap-2', !large && 'lg:grid-cols-[1.35fr_repeat(5,minmax(0,1fr))_1.1fr] lg:gap-1']">
       <Button type="button" v-bind="look(received === total)" :disabled="disabled" @click="received = total">Esatto</Button>
       <Button
