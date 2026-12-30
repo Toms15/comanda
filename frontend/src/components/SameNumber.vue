@@ -16,7 +16,7 @@ const settling = useSettling(() => props.open, () => props.asked)
   <Dialog :open="open" @update:open="!settling && emit('close')">
     <DialogContent :aria-describedby="undefined" :show-close-button="false" @interact-outside.prevent>
       <DialogHeader>
-        <DialogTitle>Il n. {{ number }} è già di un altro ordine</DialogTitle>
+        <DialogTitle>Il n. {{ number }} è già di {{ asked.length > 1 ? `altri ${asked.length} ordini` : 'un altro ordine' }}</DialogTitle>
       </DialogHeader>
       <ul class="flex flex-col gap-1 text-xl leading-tight">
         <li v-for="order in orders" :key="order.id" class="flex items-center gap-2">
@@ -28,7 +28,7 @@ const settling = useSettling(() => props.open, () => props.asked)
           </span>
         </li>
       </ul>
-      <p>Confronta il numero con quello stampato sul foglietto. Se lo usi lo stesso, due clienti avranno lo stesso numero.</p>
+      <p>Confronta il numero con quello stampato sul foglietto. Se lo usi lo stesso, {{ asked.length > 1 ? 'più' : 'due' }} clienti avranno lo stesso numero.</p>
       <DialogFooter :inert="settling">
         <Button type="button" variant="outline" size="lg" class="touch-manipulation" @click="emit('accept')">Usa lo stesso</Button>
         <Button type="button" size="lg" class="touch-manipulation" @click="emit('correct')">Correggi il numero</Button>

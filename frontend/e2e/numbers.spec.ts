@@ -6,7 +6,7 @@ import { freeDatabase, keepDatabaseBusy } from './offline'
 const PRODUCT = 'Salamella'
 const slip = (page: Page) => cart(page).getByRole('button', { name: /Foglietto n\./ })
 const pad = (page: Page) => page.getByRole('dialog', { name: 'Numero del foglietto' })
-const question = (page: Page) => page.getByRole('dialog', { name: /è già di un altro ordine/ })
+const question = (page: Page) => page.getByRole('dialog', { name: /è già di/ })
 const useIt = (page: Page) => pad(page).getByRole('button', { name: 'Usa il numero' })
 const shareIt = (page: Page) => question(page).getByRole('button', { name: 'Usa lo stesso' })
 
@@ -170,6 +170,18 @@ test('an answer is only for one order: the next one with the same number asks ag
     await shareIt(page).click()
     await finish(page, '8')
   }
+})
+
+test('when more than one open order has the number, the question says how many', async ({ page }) => {
+  await openStand(page, [{ number: 8, customer: 'Mario' }, { number: 8, customer: 'Zoë' }])
+  await correct(page, '8')
+  await fill(page, 'Anna')
+  await confirmButton(page).click()
+  const both = page.getByRole('dialog', { name: 'Il n. 8 è già di altri 2 ordini' })
+  await expect(both).toContainText('più clienti avranno lo stesso numero')
+  await expect(both.getByRole('listitem')).toHaveCount(2)
+  await both.getByRole('button', { name: 'Usa lo stesso' }).click()
+  await finish(page, '8')
 })
 
 for (const [device, viewport] of Object.entries({ iPad: { width: 1080, height: 810 }, iPhone: { width: 390, height: 844 } })) {
