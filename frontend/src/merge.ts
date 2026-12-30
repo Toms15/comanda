@@ -1,6 +1,6 @@
 import type { Line } from './cart'
 import type {
-  EveningOpen, Operation, OrderCreate, OrderReceived, OrderStatus, OrderStatusChange, ProductStatusChange, StockMovement,
+  EveningOpen, Money, Operation, OrderCancel, OrderCreate, OrderReceived, OrderResolve, OrderStatus, OrderStatusChange, ProductStatusChange, StockMovement,
 } from './operations'
 
 // A record is what is known so far about one evening, order or product: each operation fills in its own part. So nothing
@@ -16,10 +16,27 @@ export type OrderRecord = {
   received?: OrderReceived
   /** The one that counts. Without it the order is new. */
   status?: OrderStatusChange
+  cancel?: OrderCancel
+  /** Counts only once the cancellation is here too. */
+  resolve?: OrderResolve
+  /** The operator has said on this device to have seen that it is cancelled. */
+  cancelSeen?: true
 }
 /** The last word of the operator on a product: a state, or a load, which puts it back on sale. Without it, it is available. */
 export type ProductRecord = { id: number; last?: ProductStatusChange | StockMovement }
 export type Records = { evening?: EveningRecord; order?: OrderRecord; product?: ProductRecord; movement?: StockMovement }
+
+/** Apart from the preparation, which goes on being what the operator says. It is never undone. */
+export type Cancellation = {
+  /** By the clock of the cashier's device. */
+  at: number
+  reason: string | null
+  restock: boolean
+  /** Null until the cashier says what became of it: needed only if the order has been delivered. */
+  money: Money | null
+  /** By the operator, on this device. */
+  seen: boolean
+}
 
 export type Order = {
   id: string
@@ -35,6 +52,8 @@ export type Order = {
   status: OrderStatus
   /** By the clock of the operator's device, or null if nothing has been done yet. */
   statusAt: number | null
+  /** Null unless it has been cancelled. */
+  cancellation: Cancellation | null
 }
 
 /** The ids of the records an operation is about. */
@@ -44,6 +63,8 @@ export function subjects(operation: Operation): { evening?: string; order?: stri
       return { evening: operation.id }
     case 'order.create':
       return { evening: operation.data.evening_id, order: operation.id }
+    case 'order.cancel':
+    case 'order.resolve':
     case 'order.received':
     case 'order.status':
       return { order: operation.data.order_id }
@@ -70,6 +91,14 @@ export function merge(operation: Operation, known: Records, fromServer: boolean)
         evening: known.evening ?? { id: operation.data.evening_id },
         order: { ...known.order, id: operation.id, create },
       }
+    }
+    case 'order.cancel': {
+      const id = operation.data.order_id
+      return { order: { ...known.order, id, cancel: fromServer ? operation : (known.order?.cancel ?? operation) } }
+    }
+    case 'order.resolve': {
+      const id = operation.data.order_id
+      return { order: { ...known.order, id, resolve: fromServer ? operation : (known.order?.resolve ?? operation) } }
     }
     case 'order.received': {
       const id = operation.data.order_id
@@ -114,12 +143,12 @@ export const sequenceOf = (operation: OrderStatusChange | ProductStatusChange | 
 
 /** The operations a record is made of. */
 export const operationsOf = ({ evening, order, product, movement }: Records): Operation[] =>
-  [evening?.open, order?.create, order?.received, order?.status, movement, product?.last].filter((operation) => operation !== undefined)
+  [evening?.open, order?.create, order?.cancel, order?.resolve, order?.received, order?.status, movement, product?.last].filter((operation) => operation !== undefined)
 
 /** Oldest first. */
 export function toOrders(records: OrderRecord[]): Order[] {
   return records
-    .flatMap(({ id, create, received, status }) => {
+    .flatMap(({ id, create, received, status, cancel, resolve, cancelSeen = false }) => {
       if (!create) return []
       const { evening_id: eveningId, number, customer, note = null, lines } = create.data
       return {
@@ -138,6 +167,16 @@ export function toOrders(records: OrderRecord[]): Order[] {
         receivedAt: received?.at ?? null,
         status: status?.data.status ?? 'new',
         statusAt: status?.at ?? null,
+        cancellation: cancel
+          ? {
+              at: cancel.at,
+              reason: cancel.data.reason ?? null,
+              restock: cancel.data.restock,
+              // The later word counts.
+              money: resolve?.data.money ?? cancel.data.money ?? null,
+              seen: cancelSeen,
+            }
+          : null,
       }
     })
     .sort((a, b) => a.confirmedAt - b.confirmedAt || a.number - b.number || (a.id < b.id ? -1 : 1))

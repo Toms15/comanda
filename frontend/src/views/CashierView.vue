@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { Button } from '@/components/ui/button'
 import AreaLayout from '../components/AreaLayout.vue'
 import OpenEvening from '../components/OpenEvening.vue'
@@ -8,10 +8,15 @@ import OrderEntry from '../components/OrderEntry.vue'
 import OrderList from '../components/OrderList.vue'
 import StorageProblem from '../components/StorageProblem.vue'
 import SyncStatusBar from '../components/SyncStatusBar.vue'
+import ToVerifyCount from '../components/ToVerifyCount.vue'
 import { useLocalStore } from '../injection'
 import { useLive } from '../live'
+import type { Order } from '../merge'
 
-const evening = useLive(useLocalStore().evening)
+const store = useLocalStore()
+const evening = useLive(store.evening)
+const toVerify = useLive(store.toVerify)
+const entry = useTemplateRef('entry')
 
 const listing = ref(false)
 const selling = computed(() => !listing.value)
@@ -27,6 +32,13 @@ async function show(list: boolean) {
   await nextTick()
   window.scrollTo({ top: list ? 0 : scrolled })
 }
+
+/** With a new slip: the products and the name are already there, still to be confirmed. */
+function redo(order: Order) {
+  scrolled = 0
+  entry.value?.redo(order)
+  void show(false)
+}
 </script>
 
 <template>
@@ -40,21 +52,22 @@ async function show(list: boolean) {
           :key="String(list)"
           type="button"
           :variant="listing === list ? 'default' : 'outline'"
-          class="touch-manipulation px-3 max-sm:px-2 max-sm:text-base"
+          class="relative touch-manipulation px-3 max-sm:px-2 max-sm:text-base"
           :aria-pressed="listing === list"
           @click="show(list)"
         >
           {{ list ? 'Ordini' : 'Vendita' }}
+          <ToVerifyCount v-if="list" class="max-lg:-top-1.5" :count="toVerify?.length ?? 0" />
         </Button>
       </div>
     </template>
     <template #status>
       <SyncStatusBar class="lg:order-2 lg:min-w-0 lg:border-0 lg:p-0"><OperatorPresence :serving="!!evening" /></SyncStatusBar>
     </template>
-    <OrderList v-if="listing" :evening-id="evening?.id" />
+    <OrderList v-if="listing" :evening-id="evening?.id" :selling="entry?.inProgress ?? true" @redo="redo" />
     <!-- Only hidden, so that whatever has been started is found as it was. -->
     <div v-show="selling" class="contents">
-      <OrderEntry v-if="evening" :evening="evening" :active="selling" />
+      <OrderEntry v-if="evening" ref="entry" :evening="evening" :active="selling" />
       <OpenEvening v-else-if="evening === null" />
       <StorageProblem v-else />
     </div>

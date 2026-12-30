@@ -57,10 +57,10 @@ describe('the stock', () => {
       await receive(store, [...oldList, ...arrival])
 
       expect(await stockOf(store)).toEqual(expected.stock)
-      const sales = (await db.movements.orderBy('id').toArray()).flatMap(({ id, orderId, productId, quantity }) =>
+      const movements = (await db.movements.orderBy('id').toArray()).flatMap(({ id, orderId, productId, quantity }) =>
         orderId ? { id, order_id: orderId, product_id: productId, quantity } : [],
       )
-      expect(sales).toEqual(expected.sales)
+      expect(movements).toEqual(expected.movements)
       const states: Record<string, object> = 'states' in expected ? expected.states! : {}
       for (const { id, status, expected } of (await store.priceList())[0]!.products) {
         expect({ status, expected }).toEqual(states[id] ?? { status: 'available', expected: null })

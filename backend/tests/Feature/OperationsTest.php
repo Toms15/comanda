@@ -48,6 +48,12 @@ function serverState(): array
             'received_at' => $order->received_at,
             'status' => $order->status,
             'status_at' => $order->status_at,
+            'cancellation' => $order->cancelled_at === null ? null : [
+                'at' => $order->cancelled_at,
+                'restock' => (bool) $order->cancel_restock,
+                'reason' => $order->cancel_reason,
+                'money' => $order->resolved_money ?? $order->cancel_money,
+            ],
         ])->all(),
     ];
 }
@@ -96,6 +102,8 @@ test('each role can only send its own types of operation', function (array $oper
 })->with([
     'evening.open' => fn () => [opening(), Role::Cashier],
     'order.create' => fn () => [order((string) Str::uuid()), Role::Cashier],
+    'order.cancel' => fn () => [cancel((string) Str::uuid()), Role::Cashier],
+    'order.resolve' => fn () => [outcome((string) Str::uuid(), 'kept'), Role::Cashier],
     'order.received' => fn () => [operation('order.received', ['order_id' => (string) Str::uuid()]), Role::Operator],
     'order.status' => fn () => [status((string) Str::uuid(), 'preparing', 1), Role::Operator],
     'stock.movement' => fn () => [load(1, 10), Role::Operator],
@@ -253,6 +261,72 @@ test('two orders seen open together with the same number are one anomaly, whatev
     'this one had been delivered by mistake' => [[[1, 'delivered'], [1, 'created'], [1, 'preparing']]],
     'delivered by mistake again and again' => [[[1, 'created'], [0, 'delivered'], [0, 'ready'], [0, 'delivered'], [0, 'new']]],
 ]);
+
+test('a cancelled order gives its number back', function (Closure $arrival, int $reported) {
+    $evening = opening();
+    [$first, $second] = [order($evening['id']), order($evening['id'])];
+    sendEach([$evening, ...$arrival($first, $second)]);
+
+    expect(array_column(anomalies(), 0))->toBe(array_fill(0, $reported, 'duplicate-number'));
+})->with([
+    'cancelled before the other' => [fn ($a, $b) => [$a, cancel($a['id']), $b], 0],
+    'cancelled before it arrives' => [fn ($a, $b) => [$a, cancel($b['id']), $b], 0],
+    'cancelled when both were already waiting' => [fn ($a, $b) => [$a, $b, cancel($a['id'])], 1],
+    'delivered by mistake after having been cancelled' => [fn ($a, $b) => [$a, cancel($a['id']), $b, status($a['id'], 'delivered', 1), status($a['id'], 'ready', 2)], 0],
+    'the other delivered by mistake' => [fn ($a, $b) => [$a, status($a['id'], 'delivered', 1), $b, cancel($b['id']), status($a['id'], 'ready', 2)], 0],
+]);
+
+test('two cashiers cancelling the same order leave one cancellation: the first to arrive, and an anomaly if they disagree', function (array $first, array $other, int $anomalies) {
+    $order = order((string) Str::uuid());
+    sendEach([$order, cancel($order['id'], $first)]);
+    $before = serverState();
+    sendEach([cancel($order['id'], $other, ['at' => 5, 'device' => 'd0000000-0000-4000-8000-000000000009'])]);
+
+    expect(serverState())->toEqual($before);
+    expect(array_count_values(array_column(anomalies(), 0))['content-mismatch'] ?? 0)->toBe($anomalies);
+    expect(DB::table('anomalies')->pluck('data')->join(''))->not->toContain('Segret');
+})->with([
+    'the same choices at another time' => [['restock' => true], ['restock' => true], 0],
+    'another reason' => [['reason' => 'Segreto'], ['reason' => 'Segretissimo'], 0],
+    'another choice about the stock' => [['restock' => true, 'reason' => 'Segreto'], ['restock' => false, 'reason' => 'Segretissimo'], 1],
+    'another outcome of the money' => [['money' => 'kept'], ['money' => 'refunded'], 1],
+]);
+
+test('two different words on the money are an anomaly, whichever comes first', function (bool $resolveFirst) {
+    $order = order((string) Str::uuid());
+    $said = [cancel($order['id'], ['money' => 'kept', 'reason' => 'Segreto']), outcome($order['id'], 'refunded')];
+    sendEach([$order, ...($resolveFirst ? array_reverse($said) : $said)]);
+    sendEach([outcome($order['id'], 'kept', ['at' => 1])]);
+
+    expect(serverState()['orders'][0]['cancellation']['money'])->toBe('refunded');
+    expect(array_column(anomalies(), 0))->toBe(['unknown-evening', 'money-mismatch', 'content-mismatch']);
+    expect(anomalies()[1][1])->toBe(['order_id' => $order['id']]);
+})->with([false, true]);
+
+test('the reason of a cancellation the server cannot save never ends up in the log', function () {
+    $order = order((string) Str::uuid());
+    $broken = cancel($order['id'], ['reason' => 'Segretissimo']);
+    $failing = true;
+    DB::listen(function ($query) use ($broken, &$failing) {
+        if ($failing && str_starts_with($query->sql, 'select `data` from `sync_log`') && $query->bindings === [$broken['id']]) {
+            $failing = false;
+            DB::table('sync_log')->insert(['type' => 'operation', 'data' => '{}', 'operation_id' => $broken['id']]);
+        }
+    });
+    $log = logFileOf(fn () => send([$order, $broken])->assertOk()->assertJson(['accepted' => [$order['id']], 'refused' => []]));
+
+    expect($log)->toContain($broken['id'])->not->toContain('Segretissimo');
+    expect(serverState()['orders'][0]['cancellation'])->toBeNull();
+});
+
+test('an app that does not know cancellations keeps working, and is not told about them', function () {
+    $order = order((string) Str::uuid());
+    sendEach([$order, cancel($order['id']), outcome($order['id'], 'kept')]);
+    $types = ['evening.open', 'order.create', 'order.received', 'order.status', 'stock.movement', 'product.status'];
+    $page = $this->actingAs(User::factory()->create(['role' => Role::Operator]))->postJson('/api/sync', ['cursor' => 0, 'types' => $types])->assertOk()->json();
+
+    expect(array_column(array_column($page['entries'], 'data'), 'type'))->toBe(['order.create']);
+});
 
 test('going back from delivered is not an anomaly if the other order is over, or if an older state arrives late', function () {
     $evening = opening();

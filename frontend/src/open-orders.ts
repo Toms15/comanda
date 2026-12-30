@@ -2,9 +2,9 @@ import type { Order } from './merge'
 
 /**
  * An order is open until it is delivered or cancelled, in whatever evening: somebody has paid and is still waiting.
- * Cancelling (#16) is to be added here, and in the duplicate numbers of the server (`flagSameNumber`).
+ * The server says the same of duplicate numbers (`isOpen` in `OperationIntake`).
  */
-export const isOpen = ({ status }: Order) => status !== 'delivered'
+export const isOpen = ({ status, cancellation }: Order) => status !== 'delivered' && cancellation === null
 
 /** The open orders of a customer called the same: capitals, accents and extra spaces make no difference when calling a name. */
 export function sameNameOrders(orders: Order[], customer: string): Order[] {

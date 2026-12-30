@@ -117,3 +117,56 @@ test('an old state arriving at the same time as a newer load does not hide it', 
         ->toBe([['status' => 'available', 'sequence' => 2]]);
     expect((int) DB::table('stock_movements')->sum('quantity'))->toBe(61);
 })->with(['the load first' => true, 'the old state first' => false]);
+
+/** An order of two pieces, out of ten. */
+function twoOfTen(): array
+{
+    return order('e0000000-0000-4000-8000-000000000001', [
+        'lines' => [['product_id' => limited(10), 'name' => 'Panino', 'price_cents' => 550, 'quantity' => 2]],
+    ]);
+}
+
+test('an order and its cancellation arriving together give the pieces back once', function (bool $orderFirst) {
+    $order = twoOfTen();
+    $cancel = cancel($order['id'], ['restock' => true]);
+    // The cancellation alone moves nothing, so when it comes first the order is with it, and arrives once more from the other device.
+    $orderFirst
+        ? whileUncommitted(sendAs(Role::Cashier, [$order]), sendAs(Role::Cashier, [$cancel]))
+        : whileUncommitted(sendAs(Role::Cashier, [$cancel, $order]), sendAs(Role::Cashier, [$order]));
+
+    expect(DB::table('stock_movements')->where('type', '!=', 'initial')->orderBy('type')->pluck('quantity', 'type')->all())->toBe(['return' => 2, 'sale' => -2]);
+    expect(DB::table('orders')->whereNotNull('cancelled_at')->whereNotNull('number')->count())->toBe(1);
+})->with(['the order first' => true, 'the cancellation first' => false]);
+
+test('a cancellation and the delivery at the same time are both stored', function () {
+    $order = twoOfTen();
+    sendAs(Role::Cashier, [$order])();
+
+    whileUncommitted(sendAs(Role::Cashier, [cancel($order['id'], ['restock' => true])]), sendAs(Role::Operator, [status($order['id'], 'delivered', 1)]));
+
+    expect((array) DB::table('orders')->first(['status', 'cancel_restock', 'cancel_money', 'resolved_money']))
+        ->toBe(['status' => 'delivered', 'cancel_restock' => 1, 'cancel_money' => null, 'resolved_money' => null]);
+    expect((int) DB::table('stock_movements')->sum('quantity'))->toBe(10);
+});
+
+test('two cashiers cancelling the same order at the same time with different choices leave one of them, whole', function () {
+    $order = twoOfTen();
+    sendAs(Role::Cashier, [$order])();
+
+    whileUncommitted(sendAs(Role::Cashier, [cancel($order['id'], ['restock' => true])]), sendAs(Role::Cashier, [cancel($order['id'], ['money' => 'kept'])]));
+
+    expect((array) DB::table('orders')->first(['cancel_restock', 'cancel_money']))->toBe(['cancel_restock' => 1, 'cancel_money' => null]);
+    expect((int) DB::table('stock_movements')->sum('quantity'))->toBe(10);
+    expect(DB::table('anomalies')->where('type', 'content-mismatch')->count())->toBe(1);
+});
+
+test('the matter closed twice at the same time takes the return away once', function () {
+    $order = twoOfTen();
+    sendAs(Role::Cashier, [$order, cancel($order['id'], ['restock' => true])])();
+    $close = sendAs(Role::Cashier, [outcome($order['id'], 'kept')]);
+
+    whileUncommitted($close, $close);
+
+    expect((int) DB::table('stock_movements')->sum('quantity'))->toBe(8);
+    expect(DB::table('anomalies')->where('type', 'content-mismatch')->count())->toBe(0);
+});

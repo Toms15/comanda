@@ -1,15 +1,22 @@
+import { isToVerify } from './cancellation'
 import { isOpen, spoken } from './open-orders'
 import type { Order } from './merge'
 
-/** The orders the cashier may look for: those of the evening, and those of the others whose customers are still waiting. */
+/** The orders the cashier may look for: those of the evening, and those of the others that still need something. */
 export const ofEvening = <T extends Order>(orders: T[], eveningId: string | undefined): T[] =>
-  orders.filter((order) => order.eveningId === eveningId || isOpen(order))
+  orders.filter((order) => order.eveningId === eveningId || isOpen(order) || isToVerify(order))
 
-/** Open first, from the oldest: they are the next to be delivered. Then the delivered ones, from the last. */
-export function byUrgency<T extends Order>(orders: T[]): { open: T[]; delivered: T[] } {
+/**
+ * Open first, from the oldest: they are the next to be delivered. Then the delivered ones, from the last. The cancelled ones
+ * are apart, whatever their state: first those to verify, then from the last.
+ */
+export function byUrgency<T extends Order>(orders: T[]): { open: T[]; delivered: T[]; cancelled: T[] } {
   return {
     open: orders.filter(isOpen).sort((a, b) => a.confirmedAt - b.confirmedAt),
-    delivered: orders.filter((order) => !isOpen(order)).sort((a, b) => b.statusAt! - a.statusAt!),
+    delivered: orders.filter((order) => !isOpen(order) && !order.cancellation).sort((a, b) => b.statusAt! - a.statusAt!),
+    cancelled: orders
+      .filter((order) => order.cancellation)
+      .sort((a, b) => Number(isToVerify(b)) - Number(isToVerify(a)) || b.cancellation!.at - a.cancellation!.at),
   }
 }
 

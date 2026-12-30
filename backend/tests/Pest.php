@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Ramsey\Uuid\Uuid;
 use Tests\TestCase;
 
 pest()->extend(TestCase::class)->use(RefreshDatabase::class)->in('Feature');
@@ -61,7 +62,7 @@ function operation(string $type, array $data, array $more = []): array
     return [
         'id' => (string) Str::uuid(),
         'type' => $type,
-        'author' => in_array($type, ['evening.open', 'order.create'], true) ? 'cashier' : 'operator',
+        'author' => in_array($type, ['evening.open', 'order.create', 'order.cancel', 'order.resolve'], true) ? 'cashier' : 'operator',
         'device' => 'd0000000-0000-4000-8000-000000000001',
         'at' => 1786730400000,
         'data' => $data,
@@ -90,6 +91,17 @@ function order(string $evening, array $data = [], array $more = []): array
 function status(string $order, string $status, int $sequence, array $more = []): array
 {
     return operation('order.status', ['order_id' => $order, 'status' => $status, 'sequence' => $sequence], $more);
+}
+
+/** Each order has one cancellation and one outcome at most, so their ids come from it. */
+function cancel(string $order, array $data = [], array $more = []): array
+{
+    return operation('order.cancel', ['order_id' => $order, 'restock' => false, ...$data], ['id' => Uuid::uuid5($order, 'cancel')->toString(), ...$more]);
+}
+
+function outcome(string $order, string $money, array $more = []): array
+{
+    return operation('order.resolve', ['order_id' => $order, 'money' => $money], ['id' => Uuid::uuid5($order, 'resolve')->toString(), ...$more]);
 }
 
 function load(int $productId, int $quantity, int $sequence = 1, array $more = []): array

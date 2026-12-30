@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { nameUuid } from '../src/uuid'
 import { login } from './login'
 
 const EVENING = 'e0000000-0000-4000-8000-000000000001'
@@ -6,7 +7,9 @@ const DEVICE = 'd0000000-0000-4000-8000-000000000001'
 const START = Date.UTC(2026, 7, 14, 18)
 const idOf = (kind: string, number: number) => `${kind}0000000-0000-4000-8000-${String(number).padStart(12, '0')}`
 
-export type Example = { number?: number; customer?: string; note?: string; status?: string; received?: boolean; minutesAgo?: number; lines?: [name: string, quantity: number][] }
+/** What the cashier has said when cancelling. */
+export type Cancelled = { restock?: boolean; reason?: string; money?: string }
+export type Example = { number?: number; customer?: string; note?: string; status?: string; received?: boolean; minutesAgo?: number; cancelled?: Cancelled; lines?: [name: string, quantity: number][] }
 
 /** A product on sale: without a quantity it is unlimited. */
 export type Stocked = { name: string; quantity?: number; threshold?: number; status?: string; expected?: number }
@@ -35,7 +38,7 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
       status ? operation(idOf('9', index + 1), 'product.status', 'operator', START, { product_id: index + 1, status, sequence: 1, ...(expected && { expected }) }) : [],
     ),
     operation(EVENING, 'evening.open', 'cashier', START, { first_number: 1 }),
-    ...examples.flatMap(({ number: slip, customer, note, status, received = true, minutesAgo = 5, lines = [['Salamella', 1]] }, index) => {
+    ...examples.flatMap(({ number: slip, customer, note, status, received = true, minutesAgo = 5, cancelled, lines = [['Salamella', 1]] }, index) => {
       const number = index + 1
       const id = idOf('a', number)
       const at = now - minutesAgo * 60_000 + index
@@ -49,6 +52,7 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
         }),
         ...(received ? [operation(idOf('c', number), 'order.received', 'operator', at, { order_id: id })] : []),
         ...(status ? [operation(idOf('f', number), 'order.status', 'operator', at + 1, { order_id: id, status, sequence: 1 })] : []),
+        ...(cancelled ? [operation(nameUuid(id, 'cancel'), 'order.cancel', 'cashier', at + 60_000, { order_id: id, restock: false, ...cancelled })] : []),
       ]
     }),
   ]
@@ -56,6 +60,9 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
   const arrive = (item: (typeof entries)[number]) => void entries.push(item)
   const status = (number: number, status: string, sequence = 5) =>
     arrive(operation(crypto.randomUUID(), 'order.status', 'operator', now, { order_id: idOf('a', number), status, sequence }))
+  /** As the cashier does, or another one. */
+  const cancel = (number: number, cancelled: Cancelled = {}) =>
+    arrive(operation(nameUuid(idOf('a', number), 'cancel'), 'order.cancel', 'cashier', Date.now(), { order_id: idOf('a', number), restock: false, ...cancelled }))
   const create = (number: number) =>
     arrive(
       operation(idOf('a', number), 'order.create', 'cashier', Date.now(), {
@@ -78,7 +85,7 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
   const correct = (loadId: string, quantity: number) =>
     arrive(operation(crypto.randomUUID(), 'stock.movement', 'operator', Date.now(), { product_id: 1, kind: 'correction', quantity, corrects: loadId }))
   const receive = (id: string) => arrive(operation(crypto.randomUUID(), 'order.received', 'operator', now, { order_id: id }))
-  const kitchen = { offline: false, refuse: false, operatorSeenAgo: 1000 as number | null, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, create, load, mark, correct, reprice }
+  const kitchen = { offline: false, refuse: false, operatorSeenAgo: 1000 as number | null, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, create, load, mark, correct, reprice }
   await page.route('**/api/sync', (route) => {
     if (kitchen.offline) return route.abort()
     const { cursor, operations = [] } = route.request().postDataJSON()

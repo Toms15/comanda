@@ -6,7 +6,10 @@
     "status": {"id": "f0000000-0000-4000-8000-000000000001", "type": "order.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730470000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "status": "preparing", "sequence": 1}},
     "load": {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}},
     "correction": {"id": "b1000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460501, "data": {"product_id": 1, "kind": "correction", "quantity": -10, "corrects": "b0000000-0000-4000-8000-000000000001"}},
-    "productStatus": {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "status": "reworking", "sequence": 1, "expected": 30}}
+    "productStatus": {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "status": "reworking", "sequence": 1, "expected": 30}},
+    "cancel": {"id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83", "type": "order.cancel", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730480000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "restock": true, "reason": "Cliente andato via"}},
+    "cancelDelivered": {"id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83", "type": "order.cancel", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730480000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "restock": false, "money": "kept"}},
+    "resolve": {"id": "6e723d39-5ece-5cbd-8b37-badfb6f68955", "type": "order.resolve", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730500000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "money": "refunded"}}
   },
   "cases": [
     {"name": "unknown type", "base": "opening", "set": {"type": "order.discount"}},
@@ -69,6 +72,23 @@
     {"name": "product status without a sequence", "base": "productStatus", "unset": ["data.sequence"]},
     {"name": "nothing expected", "base": "productStatus", "set": {"data.expected": 0}},
     {"name": "expected quantity set to null", "base": "productStatus", "set": {"data.expected": null}},
-    {"name": "expected quantity too large", "base": "productStatus", "set": {"data.expected": 1000}}
+    {"name": "expected quantity too large", "base": "productStatus", "set": {"data.expected": 1000}},
+    {"name": "cancellation by the operator", "base": "cancel", "set": {"author": "operator"}},
+    {"name": "cancellation without its order", "base": "cancel", "unset": ["data.order_id"]},
+    {"name": "cancellation of something that is not a UUID", "base": "cancel", "set": {"data.order_id": "1"}},
+    {"name": "cancellation that says nothing of the stock", "base": "cancel", "unset": ["data.restock"]},
+    {"name": "choice about the stock as a number", "base": "cancel", "set": {"data.restock": 1}},
+    {"name": "blank reason", "base": "cancel", "set": {"data.reason": "  "}},
+    {"name": "reason set to null", "base": "cancel", "set": {"data.reason": null}},
+    {"name": "reason too long", "base": "cancel", "set": {"data.reason": "èèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèè"}},
+    {"name": "cancellation with an id of its own", "base": "cancel", "set": {"id": "a1000000-0000-4000-8000-000000000001"}},
+    {"name": "cancellation with an unknown outcome", "base": "cancelDelivered", "set": {"data.money": "lost"}},
+    {"name": "outcome of a cancellation set to null", "base": "cancelDelivered", "set": {"data.money": null}},
+    {"name": "delivered pieces that go back", "base": "cancelDelivered", "set": {"data.restock": true}},
+    {"name": "outcome given by the operator", "base": "resolve", "set": {"author": "operator"}},
+    {"name": "outcome without its order", "base": "resolve", "unset": ["data.order_id"]},
+    {"name": "no outcome", "base": "resolve", "unset": ["data.money"]},
+    {"name": "unknown outcome", "base": "resolve", "set": {"data.money": "lost"}},
+    {"name": "outcome with an id of its own", "base": "resolve", "set": {"id": "a1000000-0000-4000-8000-000000000001"}}
   ]
 }

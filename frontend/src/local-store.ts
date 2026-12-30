@@ -1,13 +1,17 @@
 import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie'
+import { isToVerify, type CancelChoice } from './cancellation'
 import type { Line } from './cart'
 import {
   currentEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
 } from './merge'
-import { deliveryOf, type Delivery, type TrackedOrder } from './delivery'
+import { deliveryOf, sendingOf, type Delivery, type TrackedOrder } from './delivery'
 import { nextNumber } from './numbering'
 import { isOpen } from './open-orders'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
-import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, operation as operationSchema, type Operation, type OrderStatus, type ProductStatus } from './operations'
+import {
+  cancelId, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, type Money, type Operation, type OrderStatus,
+  type ProductStatus,
+} from './operations'
 import type { Role } from './session'
 import { loadsOf, movementOf, movementsOf, newsOf, stateOf, sumOf, type Load, type Movement, type StockNews } from './stock'
 import type { Answers, SyncPage } from './sync-page'
@@ -81,8 +85,23 @@ export type LocalStore = {
    * accepted. Looked for in the same transaction, so none can slip in between.
    */
   confirmOrder: (order: NewOrder, accepted?: string[]) => Promise<Order[]>
-  /** Does nothing if the order is no longer where the operator saw it: so a second tap never moves it twice. */
-  moveOrder: (orderId: string, from: OrderStatus, to: OrderStatus) => Promise<void>
+  /**
+   * For good. Saves nothing, and answers false, if the order is no longer in the state the cashier saw, or is already cancelled:
+   * what to say of the stock and of the money depends on it.
+   */
+  cancelOrder: (orderId: string, seen: OrderStatus, choice: CancelChoice) => Promise<boolean>
+  /** Closes the matter of an order that was cancelled and then delivered. Saves nothing, and answers false, if there is nothing to verify. */
+  resolveOrder: (orderId: string, money: Money) => Promise<boolean>
+  /** Those the cashier still has to verify, of whatever evening, from the oldest. */
+  toVerify: () => Promise<Order[]>
+  /** The operator has seen that it is cancelled. Known only to this device: another one has to be told too. */
+  seeCancellation: (orderId: string) => Promise<void>
+
+  /**
+   * Does nothing if the order is no longer as the operator saw it: so a second tap never moves it twice, and a tap meant for an
+   * order to prepare does not move one just cancelled.
+   */
+  moveOrder: (orderId: string, from: OrderStatus, to: OrderStatus, cancelled?: boolean) => Promise<void>
   /** The last move made on this device, until it is undone or another device moves the same order. */
   lastMove: () => Promise<LastMove | null>
   /** Puts the order back where it was before this move, or does nothing if that is no longer the last one. */
@@ -162,6 +181,12 @@ export function openDatabase(options?: DexieOptions): Database {
       const sync = await meta.get('sync')
       if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
     })
+  // The server left out the cancellations too, which the previous app did not know.
+  db.version(7).upgrade(async (transaction) => {
+    const meta = transaction.table<SyncState, string>('meta')
+    const sync = await meta.get('sync')
+    if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
+  })
   return db
 }
 
@@ -179,8 +204,12 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     const refused = new Set(await db.refused.toCollection().primaryKeys())
     const doubtful = await isDoubtful()
     return toOrders(records).map((order) => {
-      const sending = { queued: queued.has(order.id), refused: refused.has(order.id), doubtful }
-      return { ...order, delivery: deliveryOf(order, sending) }
+      const sending = (id: string) => ({ queued: queued.has(id), refused: refused.has(id), doubtful })
+      return {
+        ...order,
+        delivery: deliveryOf(order, sending(order.id)),
+        cancelDelivery: order.cancellation && sendingOf(sending(cancelId(order.id))),
+      }
     })
   }
 
@@ -342,10 +371,35 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         return []
       }),
 
-    moveOrder: (orderId, from, to) =>
+    cancelOrder: (orderId, seen, { restock, reason, money }) =>
       db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
         const order = await db.orders.get(orderId)
-        if (!order?.create || (order.status?.data.status ?? 'new') !== from) return
+        if (!order?.create || order.cancel || (order.status?.data.status ?? 'new') !== seen) return false
+        const cleanReason = cleanText(reason, MAX_REASON_LENGTH)
+        if (seen === 'delivered' && !money) throw new Error('What became of the money is not known')
+        const outcome = seen === 'delivered' ? { restock: false, money } : { restock }
+        await perform('order.cancel', 'cashier', { order_id: orderId, ...outcome, ...(cleanReason && { reason: cleanReason }) }, cancelId(orderId))
+        return true
+      }),
+    resolveOrder: (orderId, money) =>
+      db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
+        const record = await db.orders.get(orderId)
+        const [order] = record ? toOrders([record]) : []
+        if (!order || !isToVerify(order)) return false
+        await perform('order.resolve', 'cashier', { order_id: orderId, money }, resolveId(orderId))
+        return true
+      }),
+    toVerify: async () => toOrders(await db.orders.toArray()).filter(isToVerify),
+    seeCancellation: (orderId) =>
+      db.transaction('rw', db.orders, async () => {
+        const order = await db.orders.get(orderId)
+        if (order?.cancel) await db.orders.put({ ...order, cancelSeen: true })
+      }),
+
+    moveOrder: (orderId, from, to, cancelled = false) =>
+      db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
+        const order = await db.orders.get(orderId)
+        if (!order?.create || !!order.cancel !== cancelled || (order.status?.data.status ?? 'new') !== from) return
         const id = await setStatus(order, to)
         await db.meta.put({ id, orderId, from } satisfies SavedMove, 'lastMove')
       }),

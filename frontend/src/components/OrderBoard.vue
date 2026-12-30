@@ -6,6 +6,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '
 import { useLocalStore, useSync } from '../injection'
 import { useLive } from '../live'
 import type { Order } from '../merge'
+import { isOpen } from '../open-orders'
 import { useMinute } from '../minute'
 import type { OrderStatus } from '../operations'
 import { toPrepare, waitingTime, type Time } from '../preparation'
@@ -13,6 +14,7 @@ import { STATUS_TEXT } from '../status-text'
 import { createSteady, OWN_MOVE_MS, slidUnder, SURPRISE_MS, type Place } from '../steady'
 import { formatSyncTime } from '../sync-text'
 import { useUnseen } from '../unseen'
+import CancelledAlarm from './CancelledAlarm.vue'
 import OrderColumn from './OrderColumn.vue'
 import StockDialog from './StockDialog.vue'
 import StorageProblem from './StorageProblem.vue'
@@ -22,6 +24,8 @@ import UnseenCount from './UnseenCount.vue'
 /** Delivered orders on the screen at first, and added each time: there can be hundreds. */
 const DELIVERED = 30
 const SLOW_MS = 4000
+/** A card that has become another one has to be read before its buttons, in the place of the others, can be pressed. */
+const CANCELLED_MS = 1000
 /** The second tap on what closes the stock must not press the order behind it. */
 const SETTLE_MS = 500
 const OPEN = ['new', 'preparing', 'ready'] as const
@@ -36,13 +40,19 @@ const now = useMinute()
 const view = ref<OrderStatus | 'totals'>('new')
 const shownDelivered = ref(DELIVERED)
 
+const needsLook = ({ cancellation }: Order) => !!cancellation && !cancellation.seen
+const endedAt = ({ statusAt, cancellation }: Order) => Math.max(statusAt ?? 0, cancellation?.at ?? 0)
+/** A cancelled order stays where it was, so whoever is preparing it finds out, until they say to have seen it: then it is over. */
 const byStatus = computed(() => {
   const lists: Record<OrderStatus, Order[]> = { new: [], preparing: [], ready: [], delivered: [] }
-  for (const order of orders.value ?? []) lists[order.status].push(order)
-  // The last delivered first: that is where a mistake is looked for.
-  lists.delivered.sort((a, b) => b.statusAt! - a.statusAt!)
+  for (const order of orders.value ?? []) lists[order.cancellation?.seen ? 'delivered' : order.status].push(order)
+  // The last ones first: that is where a mistake is looked for. Before them, what has still to be seen.
+  lists.delivered.sort((a, b) => Number(needsLook(b)) - Number(needsLook(a)) || endedAt(b) - endedAt(a))
   return lists
 })
+/** Without those cancelled, which are no work. */
+const openCount = (status: OrderStatus) => byStatus.value[status].filter(isOpen).length
+const cancelled = computed(() => (orders.value ?? []).filter(needsLook).sort((a, b) => a.cancellation!.at - b.cancellation!.at))
 const totals = computed(() => toPrepare(orders.value ?? []))
 const waiting = (order: Order) => waitingTime(order, now.value)
 const deliveredAt = (order: Order): Time => {
@@ -90,12 +100,16 @@ let before = new Map<string, Place>()
 let mine: { id: string; from: OrderStatus } | null = null
 // What moves under the finger may also come from another device, or from a cashier who was offline.
 watch(byStatus, () => (before = places()))
+let knownCancelled = new Set<string>()
 watch(
   byStatus,
   () => {
     const own = mine !== null && !byStatus.value[mine.from].some(({ id }) => id === mine!.id)
     if (own) mine = null
     steady.slid(slidUnder(before, places()), own ? OWN_MOVE_MS : SURPRISE_MS)
+    const ids = cancelled.value.map(({ id }) => id)
+    steady.slid(ids.filter((id) => !knownCancelled.has(id)), CANCELLED_MS)
+    knownCancelled = new Set(ids)
     showBlocked()
   },
   { flush: 'post' },
@@ -154,10 +168,33 @@ async function move(event: MouseEvent, order: Order, to: OrderStatus) {
   if (!steady.ready(order.id, byTouch)) return
   mine = { id: order.id, from: order.status }
   if (!byTouch) toFocus = { id: order.id, from: order.status }
-  if (await save({ id: order.id, number: order.number }, () => store.moveOrder(order.id, order.status, to))) {
+  const change = async () => {
+    await store.moveOrder(order.id, order.status, to, !!order.cancellation)
+    // To say so they must have seen it.
+    if (order.cancellation) await store.seeCancellation(order.id)
+  }
+  if (await save({ id: order.id, number: order.number }, change)) {
     undone.value = ''
     announcement.value = `Ordine ${order.number}: ${STATUS_TEXT[to].name}`
   }
+}
+
+async function see(event: MouseEvent, order: Order) {
+  const byTouch = event.detail !== 0
+  if (!steady.ready(order.id, byTouch)) return
+  mine = { id: order.id, from: order.status }
+  if (!byTouch) toFocus = { id: order.id, from: order.status }
+  if (await save({ id: order.id, number: order.number }, () => store.seeCancellation(order.id))) {
+    announcement.value = `Ordine ${order.number}: annullamento visto`
+  }
+}
+
+/** Brings the cancelled order in front of the operator, whichever list it is in. */
+async function lookAt(order: Order) {
+  await show(order.status)
+  const card = cardOf(order.id)
+  card?.scrollIntoView({ block: 'center' })
+  card?.focus({ preventScroll: true })
 }
 
 async function undo() {
@@ -219,7 +256,7 @@ async function show(next: typeof view.value) {
         @click="show(status)"
       >
         <span class="flex items-center gap-1.5 text-xl leading-none tabular-nums">
-          {{ byStatus[status].length }} <UnseenCount v-if="status === 'new'" :count="unseen.size" />
+          {{ openCount(status) }} <UnseenCount v-if="status === 'new'" :count="unseen.size" />
         </span>
         {{ status === 'preparing' ? 'In prepar.' : STATUS_TEXT[status].list }}
       </Button>
@@ -239,7 +276,7 @@ async function show(next: typeof view.value) {
         :aria-pressed="view === 'delivered'"
         @click="show('delivered')"
       >
-        Consegnati <span class="tabular-nums max-lg:text-xl max-lg:leading-none">{{ byStatus.delivered.length }}</span>
+        Conclusi <span class="tabular-nums max-lg:text-xl max-lg:leading-none">{{ byStatus.delivered.length }}</span>
       </Button>
       <Button
         type="button"
@@ -253,61 +290,76 @@ async function show(next: typeof view.value) {
     </div>
 
     <!-- Always as tall, whatever it says. On a small screen at the bottom, always at hand. -->
-    <div class="sticky bottom-0 z-10 order-last -mx-6 flex items-end gap-x-4 border-t bg-background px-6 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:order-none lg:m-0 lg:h-14 lg:items-center lg:justify-end lg:border-0 lg:p-0">
-      <!-- Taller than the rest on a phone: it grows upwards, over the orders, and moves none of them. -->
-      <p v-if="slow.length > 0" role="alert" class="min-h-15 min-w-0 grow text-base leading-5 font-semibold lg:min-h-0 lg:text-right">
-        Sto ancora salvando il n. {{ slow[0]!.number }}: aspetta. Se non cambia nulla, chiudi l'app e riaprila, senza mai eliminarla.
-      </p>
-      <p v-else-if="problem" role="alert" class="min-h-15 min-w-0 grow text-base leading-5 font-semibold text-destructive lg:min-h-0 lg:text-right">
-        Non salvato: riprova. Se succede ancora, chiudi l'app e riaprila, senza mai eliminarla.
-      </p>
-      <p v-else class="h-15 min-w-0 grow text-base leading-5 lg:h-auto lg:text-right">
-        <template v-if="lastMove">
-          <strong class="block truncate">n. {{ lastMove.number }} {{ lastMove.customer }}</strong>
-          <span class="block">
-            ora «{{ STATUS_TEXT[lastMove.to].name }}», <span class="whitespace-nowrap">prima «{{ STATUS_TEXT[lastMove.from].name }}»</span>
-          </span>
-        </template>
-        <template v-else>{{ undone }}</template>
-      </p>
-      <Button type="button" variant="outline" class="min-h-14 w-30 shrink-0 touch-manipulation border-2 whitespace-normal sm:w-auto" :disabled="!lastMove || slow.length > 0" @click="undo">
-        <Undo2 aria-hidden="true" class="size-6 max-sm:hidden" />
-        <span class="max-sm:text-base max-sm:leading-tight">Annulla ultima azione</span>
-      </Button>
+    <div class="sticky bottom-0 z-10 order-last -mx-6 border-t bg-background px-6 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:order-none lg:m-0 lg:border-0 lg:p-0">
+      <!-- Over the orders too, and moves none of them. -->
+      <CancelledAlarm :orders="cancelled" class="mb-2 lg:hidden" @show="lookAt" />
+      <div class="flex items-end gap-4 lg:h-14 lg:items-center lg:justify-end">
+        <!-- Taller than the rest on a phone: it grows upwards, over the orders, and moves none of them. -->
+        <p v-if="slow.length > 0" role="alert" class="min-h-15 min-w-0 grow text-base leading-5 font-semibold lg:min-h-0 lg:text-right">
+          Sto ancora salvando il n. {{ slow[0]!.number }}: aspetta. Se non cambia nulla, chiudi l'app e riaprila, senza mai eliminarla.
+        </p>
+        <p v-else-if="problem" role="alert" class="min-h-15 min-w-0 grow text-base leading-5 font-semibold text-destructive lg:min-h-0 lg:text-right">
+          Non salvato: riprova. Se succede ancora, chiudi l'app e riaprila, senza mai eliminarla.
+        </p>
+        <p v-else class="h-15 min-w-0 grow text-base leading-5 lg:h-auto lg:text-right">
+          <template v-if="lastMove">
+            <strong class="block truncate">n. {{ lastMove.number }} {{ lastMove.customer }}</strong>
+            <span class="block">
+              ora «{{ STATUS_TEXT[lastMove.to].name }}», <span class="whitespace-nowrap">prima «{{ STATUS_TEXT[lastMove.from].name }}»</span>
+            </span>
+          </template>
+          <template v-else>{{ undone }}</template>
+        </p>
+        <Button type="button" variant="outline" class="min-h-14 w-30 shrink-0 touch-manipulation border-2 whitespace-normal sm:w-auto" :disabled="!lastMove || slow.length > 0" @click="undo">
+          <Undo2 aria-hidden="true" class="size-6 max-sm:hidden" />
+          <span class="max-sm:text-base max-sm:leading-tight">Annulla ultima azione</span>
+        </Button>
+      </div>
     </div>
     <p role="status" class="sr-only">{{ announcement }}</p>
+    <p v-if="cancelled.length > 0" role="alert" class="sr-only">Ordini annullati da guardare: {{ cancelled.map(({ number }) => `n. ${number}`).join(', ') }}</p>
 
-    <OrderColumn
-      v-if="view === 'delivered'"
-      status="delivered"
-      :orders="byStatus.delivered.slice(0, shownDelivered)"
-      :count="byStatus.delivered.length"
-      :time-of="deliveredAt"
-      :blocked="unusable"
-      wide
-      class="lg:col-span-2"
-      @move="move"
-    >
-      <Button v-if="byStatus.delivered.length > shownDelivered" type="button" variant="outline" class="my-2 w-full" @click="shownDelivered += DELIVERED">
-        Mostra i precedenti
-      </Button>
-    </OrderColumn>
-    <div v-else class="lg:col-span-2 lg:grid lg:min-h-0 lg:grid-cols-[11.5rem_repeat(3,minmax(0,1fr))] lg:gap-3">
-      <ToPrepare :products="totals" :class="view !== 'totals' && 'max-lg:hidden'" />
+    <div class="lg:col-span-2 lg:grid lg:min-h-0 lg:grid-cols-[11.5rem_minmax(0,1fr)] lg:gap-3">
+      <!-- Nothing here is to be pressed, so the alarm can push it down. -->
+      <div :class="['flex min-w-0 flex-col gap-3 lg:min-h-0', view !== 'totals' && 'max-lg:hidden']">
+        <CancelledAlarm :orders="cancelled" class="max-lg:hidden" @show="lookAt" />
+        <ToPrepare :products="totals" class="grow" />
+      </div>
       <OrderColumn
-        v-for="status in OPEN"
-        :key="status"
-        :status="status"
-        :orders="byStatus[status]"
-        :count="byStatus[status].length"
-        :time-of="waiting"
+        v-if="view === 'delivered'"
+        status="delivered"
+        title="Consegnati e annullati"
+        :orders="byStatus.delivered.slice(0, shownDelivered)"
+        :count="byStatus.delivered.length"
+        :time-of="deliveredAt"
+        :now="now"
         :blocked="unusable"
-        :unseen="unseen.size"
-        :class="view !== status && 'max-lg:hidden'"
+        wide
         @move="move"
-      />
+        @seen="see"
+      >
+        <Button v-if="byStatus.delivered.length > shownDelivered" type="button" variant="outline" class="my-2 w-full" @click="shownDelivered += DELIVERED">
+          Mostra i precedenti
+        </Button>
+      </OrderColumn>
+      <div v-else class="lg:grid lg:min-h-0 lg:grid-cols-3 lg:gap-3">
+        <OrderColumn
+          v-for="status in OPEN"
+          :key="status"
+          :status="status"
+          :orders="byStatus[status]"
+          :count="openCount(status)"
+          :time-of="waiting"
+          :now="now"
+          :blocked="unusable"
+          :unseen="unseen.size"
+          :class="view !== status && 'max-lg:hidden'"
+          @move="move"
+          @seen="see"
+        />
+      </div>
     </div>
   </section>
 
-  <StockDialog v-model:open="stockOpen" :arrived="unseen.size" />
+  <StockDialog v-model:open="stockOpen" :arrived="unseen.size" :cancelled="cancelled.length" />
 </template>

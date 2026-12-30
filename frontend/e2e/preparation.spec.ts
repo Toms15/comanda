@@ -117,7 +117,7 @@ test('an older mistake is corrected from the order itself', async ({ page }) => 
   await openKitchen(page, [{ status: 'delivered' }, { status: 'ready' }, {}])
   await page.getByRole('button', { name: 'Riporta il n. 2 in «In preparazione»' }).click()
   await expect.poll(() => numbers(page, 'In preparazione')).toEqual([2])
-  await page.getByRole('button', { name: /^Consegnati/ }).click()
+  await page.getByRole('button', { name: /^Conclusi/ }).click()
   await page.waitForTimeout(700)
   await page.getByRole('button', { name: 'Riporta il n. 1 in «Pronti»' }).click()
   await page.getByRole('button', { name: 'In corso' }).click()
@@ -167,7 +167,7 @@ for (const [device, width, height] of [['iPad', 1080, 810], ['iPad portrait', 81
     await expect(undo(page)).toBeEnabled()
     expect(await undo(page).boundingBox()).toEqual(place)
 
-    await page.getByRole('button', { name: /^Consegnati/ }).click()
+    await page.getByRole('button', { name: /^Conclusi/ }).click()
     await expect(page.locator('ol > li')).toHaveCount(30)
     await expect(page.locator('ol > li').first()).toContainText('300')
     await page.getByRole('button', { name: 'Mostra i precedenti' }).click()

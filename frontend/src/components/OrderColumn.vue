@@ -4,22 +4,26 @@ import { ArrowDown } from '@lucide/vue'
 import { useHiddenRows } from '../hidden-rows'
 import type { Order } from '../merge'
 import type { OrderStatus } from '../operations'
+import { formatSyncTime } from '../sync-text'
 import type { Time } from '../preparation'
 import { STATUS_TEXT } from '../status-text'
+import CancelledCard from './CancelledCard.vue'
 import HiddenRows from './HiddenRows.vue'
 import OrderCard from './OrderCard.vue'
 
-/** `wide`: it has the whole width of the screen for itself. `unseen`: how many have arrived out of sight. */
+/** `title` if it is not the one of the status. `wide`: it has the whole width of the screen for itself. `unseen`: how many have arrived out of sight. */
 const props = defineProps<{
   status: OrderStatus
+  title?: string
   orders: Order[]
   count: number
   timeOf: (order: Order) => Time
   blocked: ReadonlySet<string>
+  now: number
   unseen?: number
   wide?: boolean
 }>()
-const emit = defineEmits<{ move: [event: MouseEvent, order: Order, to: OrderStatus] }>()
+const emit = defineEmits<{ move: [event: MouseEvent, order: Order, to: OrderStatus]; seen: [event: MouseEvent, order: Order] }>()
 
 const box = useTemplateRef<HTMLElement>('box')
 const hidden = useHiddenRows(box, () => props.orders)
@@ -29,7 +33,7 @@ const hidden = useHiddenRows(box, () => props.orders)
   <section :aria-labelledby="`${status}-title`" class="flex min-w-0 flex-col lg:min-h-0">
     <div class="flex items-center gap-2 border-b-2 border-foreground pb-1 text-xl font-bold">
       <component :is="STATUS_TEXT[status].icon" aria-hidden="true" class="size-6 shrink-0" />
-      <h3 :id="`${status}-title`" tabindex="-1" class="outline-none">{{ STATUS_TEXT[status].list }}</h3>
+      <h3 :id="`${status}-title`" tabindex="-1" class="outline-none">{{ title ?? STATUS_TEXT[status].list }}</h3>
       <p v-if="status === 'new'" role="status" class="ml-auto text-base leading-6 whitespace-nowrap">
         <span v-if="unseen" class="flex items-center gap-1 rounded-full bg-foreground px-2.5 text-background">
           <ArrowDown aria-hidden="true" class="size-4" />{{ unseen }} {{ unseen === 1 ? 'arrivato' : 'arrivati' }}
@@ -46,7 +50,15 @@ const hidden = useHiddenRows(box, () => props.orders)
           tabindex="-1"
           class="min-w-0 rounded-xl outline-none focus:ring-3 focus:ring-ring"
         >
-          <OrderCard :order="order" :time="timeOf(order)" :blocked="blocked.has(order.id)" @move="(event, to) => emit('move', event, order, to)" />
+          <CancelledCard
+            v-if="order.cancellation"
+            :order="order"
+            :time="formatSyncTime(order.cancellation.at, now)"
+            :blocked="blocked.has(order.id)"
+            @move="(event, to) => emit('move', event, order, to)"
+            @seen="(event) => emit('seen', event, order)"
+          />
+          <OrderCard v-else :order="order" :time="timeOf(order)" :blocked="blocked.has(order.id)" @move="(event, to) => emit('move', event, order, to)" />
         </li>
       </ol>
       <p v-else class="py-3 text-muted-foreground">Nessun ordine</p>

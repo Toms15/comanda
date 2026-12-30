@@ -81,7 +81,8 @@
           ],
           "received_at": 1786730461000,
           "status": "new",
-          "status_at": null
+          "status_at": null,
+          "cancellation": null
         }
       ]
     }
@@ -159,7 +160,8 @@
           ],
           "received_at": 1786730461000,
           "status": "new",
-          "status_at": null
+          "status_at": null,
+          "cancellation": null
         }
       ]
     }
@@ -236,7 +238,8 @@
           ],
           "received_at": 1786730461000,
           "status": "new",
-          "status_at": null
+          "status_at": null,
+          "cancellation": null
         }
       ]
     }
@@ -343,7 +346,8 @@
           ],
           "received_at": 1786730465000,
           "status": "new",
-          "status_at": null
+          "status_at": null,
+          "cancellation": null
         },
         {
           "id": "b0000000-0000-4000-8000-000000000001",
@@ -362,7 +366,8 @@
           ],
           "received_at": null,
           "status": "new",
-          "status_at": null
+          "status_at": null,
+          "cancellation": null
         }
       ]
     }
@@ -510,7 +515,8 @@
           ],
           "received_at": null,
           "status": "new",
-          "status_at": null
+          "status_at": null,
+          "cancellation": null
         }
       ]
     }
@@ -613,7 +619,8 @@
           ],
           "received_at": null,
           "status": "delivered",
-          "status_at": 1786730490000
+          "status_at": 1786730490000,
+          "cancellation": null
         }
       ]
     }
@@ -716,7 +723,8 @@
           ],
           "received_at": null,
           "status": "preparing",
-          "status_at": 1786730400000
+          "status_at": 1786730400000,
+          "cancellation": null
         }
       ]
     }
@@ -807,7 +815,8 @@
           ],
           "received_at": null,
           "status": "delivered",
-          "status_at": 1786730480000
+          "status_at": 1786730480000,
+          "cancellation": null
         }
       ]
     }
@@ -898,7 +907,8 @@
           ],
           "received_at": null,
           "status": "preparing",
-          "status_at": 1786730470000
+          "status_at": 1786730470000,
+          "cancellation": null
         }
       ]
     }
@@ -938,6 +948,928 @@
         }
       ],
       "orders": []
+    }
+  },
+  {
+    "name": "an order cancelled before anybody has started it",
+    "operations": [
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "type": "order.create",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "c0000000-0000-4000-8000-000000000001",
+        "type": "order.received",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730461000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001"
+        }
+      },
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": true,
+          "reason": "Cliente andato via, perché è tardi 🥜"
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": null,
+          "opened_at": null
+        }
+      ],
+      "orders": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "note": null,
+          "confirmed_at": 1786730460000,
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ],
+          "received_at": 1786730461000,
+          "status": "new",
+          "status_at": null,
+          "cancellation": {
+            "at": 1786730480000,
+            "restock": true,
+            "reason": "Cliente andato via, perché è tardi 🥜",
+            "money": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "an order cancelled and then delivered, by an operator who did not know",
+    "operations": [
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "type": "order.create",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": true
+        }
+      },
+      {
+        "id": "f0000000-0000-4000-8000-000000000001",
+        "type": "order.status",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730490000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "status": "delivered",
+          "sequence": 1
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": null,
+          "opened_at": null
+        }
+      ],
+      "orders": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "note": null,
+          "confirmed_at": 1786730460000,
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ],
+          "received_at": null,
+          "status": "delivered",
+          "status_at": 1786730490000,
+          "cancellation": {
+            "at": 1786730480000,
+            "restock": true,
+            "reason": null,
+            "money": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "the same, closed by what the cashier says of the money",
+    "operations": [
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "type": "order.create",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": true
+        }
+      },
+      {
+        "id": "f0000000-0000-4000-8000-000000000001",
+        "type": "order.status",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730490000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "status": "delivered",
+          "sequence": 1
+        }
+      },
+      {
+        "id": "6e723d39-5ece-5cbd-8b37-badfb6f68955",
+        "type": "order.resolve",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730500000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "money": "kept"
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": null,
+          "opened_at": null
+        }
+      ],
+      "orders": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "note": null,
+          "confirmed_at": 1786730460000,
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ],
+          "received_at": null,
+          "status": "delivered",
+          "status_at": 1786730490000,
+          "cancellation": {
+            "at": 1786730480000,
+            "restock": true,
+            "reason": null,
+            "money": "kept"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "a cancelled order whose delivery was a mistake",
+    "operations": [
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "type": "order.create",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": false
+        }
+      },
+      {
+        "id": "f0000000-0000-4000-8000-000000000001",
+        "type": "order.status",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730490000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "status": "delivered",
+          "sequence": 1
+        }
+      },
+      {
+        "id": "f0000000-0000-4000-8000-000000000002",
+        "type": "order.status",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730491000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "status": "ready",
+          "sequence": 2
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": null,
+          "opened_at": null
+        }
+      ],
+      "orders": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "note": null,
+          "confirmed_at": 1786730460000,
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ],
+          "received_at": null,
+          "status": "ready",
+          "status_at": 1786730491000,
+          "cancellation": {
+            "at": 1786730480000,
+            "restock": false,
+            "reason": null,
+            "money": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "what was said of the money stays when the delivery turns out to be a mistake",
+    "operations": [
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "type": "order.create",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": false
+        }
+      },
+      {
+        "id": "6e723d39-5ece-5cbd-8b37-badfb6f68955",
+        "type": "order.resolve",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730500000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "money": "kept"
+        }
+      },
+      {
+        "id": "f0000000-0000-4000-8000-000000000001",
+        "type": "order.status",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730490000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "status": "ready",
+          "sequence": 2
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": null,
+          "opened_at": null
+        }
+      ],
+      "orders": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "note": null,
+          "confirmed_at": 1786730460000,
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ],
+          "received_at": null,
+          "status": "ready",
+          "status_at": 1786730490000,
+          "cancellation": {
+            "at": 1786730480000,
+            "restock": false,
+            "reason": null,
+            "money": "kept"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "an order cancelled when the delivery was already known",
+    "operations": [
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "type": "order.create",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "f0000000-0000-4000-8000-000000000001",
+        "type": "order.status",
+        "author": "operator",
+        "device": "d0000000-0000-4000-8000-000000000002",
+        "at": 1786730470000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "status": "delivered",
+          "sequence": 1
+        }
+      },
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": false,
+          "money": "refunded"
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": null,
+          "opened_at": null
+        }
+      ],
+      "orders": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "note": null,
+          "confirmed_at": 1786730460000,
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ],
+          "received_at": null,
+          "status": "delivered",
+          "status_at": 1786730470000,
+          "cancellation": {
+            "at": 1786730480000,
+            "restock": false,
+            "reason": null,
+            "money": "refunded"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "a later word on the money counts more than the one given when cancelling",
+    "operations": [
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "type": "order.create",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": false,
+          "money": "kept"
+        }
+      },
+      {
+        "id": "6e723d39-5ece-5cbd-8b37-badfb6f68955",
+        "type": "order.resolve",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730500000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "money": "refunded"
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": null,
+          "opened_at": null
+        }
+      ],
+      "orders": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "note": null,
+          "confirmed_at": 1786730460000,
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ],
+          "received_at": null,
+          "status": "new",
+          "status_at": null,
+          "cancellation": {
+            "at": 1786730480000,
+            "restock": false,
+            "reason": null,
+            "money": "refunded"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "a word on the money of an order that has never been cancelled",
+    "operations": [
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "type": "order.create",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "6e723d39-5ece-5cbd-8b37-badfb6f68955",
+        "type": "order.resolve",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730500000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "money": "refunded"
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": null,
+          "opened_at": null
+        }
+      ],
+      "orders": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "note": null,
+          "confirmed_at": 1786730460000,
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ],
+          "received_at": null,
+          "status": "new",
+          "status_at": null,
+          "cancellation": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "the cancellation of an order that never arrives",
+    "operations": [
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": false
+        }
+      },
+      {
+        "id": "6e723d39-5ece-5cbd-8b37-badfb6f68955",
+        "type": "order.resolve",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730500000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "money": "kept"
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [],
+      "orders": []
+    }
+  },
+  {
+    "name": "the same cancellation more than once",
+    "operations": [
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "type": "order.create",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730460000,
+        "data": {
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": false
+        }
+      },
+      {
+        "id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83",
+        "type": "order.cancel",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730480000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "restock": false
+        }
+      },
+      {
+        "id": "6e723d39-5ece-5cbd-8b37-badfb6f68955",
+        "type": "order.resolve",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730500000,
+        "data": {
+          "order_id": "a0000000-0000-4000-8000-000000000001",
+          "money": "kept"
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": null,
+          "opened_at": null
+        }
+      ],
+      "orders": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "evening_id": "e0000000-0000-4000-8000-000000000001",
+          "number": 41,
+          "customer": "Zoë 🍺",
+          "note": null,
+          "confirmed_at": 1786730460000,
+          "lines": [
+            {
+              "product_id": 1,
+              "name": "Acqua",
+              "price_cents": 100,
+              "quantity": 2
+            },
+            {
+              "product_id": 2,
+              "name": "Salamella",
+              "price_cents": 550,
+              "quantity": 1
+            }
+          ],
+          "received_at": null,
+          "status": "new",
+          "status_at": null,
+          "cancellation": {
+            "at": 1786730480000,
+            "restock": false,
+            "reason": null,
+            "money": "kept"
+          }
+        }
+      ]
     }
   }
 ]

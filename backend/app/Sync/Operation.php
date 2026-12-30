@@ -2,6 +2,7 @@
 
 namespace App\Sync;
 
+use App\Enums\Money;
 use App\Enums\OperationType;
 use App\Enums\OrderStatus;
 use App\Enums\ProductStatus;
@@ -56,7 +57,26 @@ final readonly class Operation
             ...Arr::prependKeysWith(self::dataRules($type, Arr::get($input, 'data.kind')), 'data.'),
         ]);
 
-        return $validator->passes() ? self::fromLog($validator->validated()) : null;
+        if ($validator->fails()) {
+            return null;
+        }
+        $operation = self::fromLog($validator->validated());
+
+        return $operation->isConsistent() ? $operation : null;
+    }
+
+    /**
+     * An order can only be cancelled once, and closed once: two devices doing it give the same id, and the server keeps the
+     * first. Pieces that are known to have been delivered do not go back to stock.
+     */
+    private function isConsistent(): bool
+    {
+        return match ($this->type) {
+            OperationType::OrderCancel => $this->id === NameUuid::of($this->data['order_id'], 'cancel')
+                && ! ($this->data['restock'] && isset($this->data['money'])),
+            OperationType::OrderResolve => $this->id === NameUuid::of($this->data['order_id'], 'resolve'),
+            default => true,
+        };
     }
 
     /** @param array<string, mixed> $operation */
@@ -85,18 +105,21 @@ final readonly class Operation
     }
 
     /**
-     * What makes two operations with the same id the same operation. Without the customer's name and the note, which can be
-     * removed after the event, and without the device, which is not what was sold. Two devices may make the same correction,
-     * with the same id: when is not what they disagree on.
+     * What makes two operations with the same id the same operation. Without the customer's name, the note and the reason, which
+     * can be removed after the event, and without the device, which is not what was sold. Two devices may make the same
+     * correction or cancellation, with the same id: when is not what they disagree on.
      *
      * @return array<string, mixed>
      */
     public function content(): array
     {
+        $shared = in_array($this->type, [OperationType::OrderCancel, OperationType::OrderResolve], true)
+            || ($this->data['kind'] ?? null) === 'correction';
+
         return self::sortFields([
             'type' => $this->type->value,
-            ...(($this->data['kind'] ?? null) === 'correction' ? [] : ['at' => $this->at]),
-            'data' => Arr::except($this->data, ['customer', 'note']),
+            ...($shared ? [] : ['at' => $this->at]),
+            'data' => Arr::except($this->data, ['customer', 'note', 'reason']),
         ]);
     }
 
@@ -137,6 +160,17 @@ final readonly class Operation
                 'lines.*.name' => ['required', 'string', 'max:40'],
                 'lines.*.price_cents' => ['required', 'integer:strict', 'min:0', 'max:99999'],
                 'lines.*.quantity' => $quantity,
+            ],
+            OperationType::OrderCancel => [
+                'order_id' => ['bail', 'required', 'string', self::UUID],
+                'restock' => ['required', 'boolean:strict'],
+                // Both left out when there is none. The outcome is only for an order known to have been delivered.
+                'reason' => ['sometimes', 'required', 'string', 'max:140'],
+                'money' => ['sometimes', 'bail', 'required', 'string', Rule::enum(Money::class)],
+            ],
+            OperationType::OrderResolve => [
+                'order_id' => ['bail', 'required', 'string', self::UUID],
+                'money' => ['bail', 'required', 'string', Rule::enum(Money::class)],
             ],
             OperationType::OrderReceived => ['order_id' => ['bail', 'required', 'string', self::UUID]],
             OperationType::OrderStatus => [

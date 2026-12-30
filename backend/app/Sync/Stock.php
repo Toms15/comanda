@@ -31,23 +31,31 @@ final class Stock
     }
 
     /**
-     * One movement for each product, however many lines it is on. The ids come from the order, so it can only count once.
+     * The movements of an order. Those of its cancellation come only when the pieces go back, and are taken away again when the
+     * cashier closes the matter of a delivery nobody knew of: whether it is still delivered makes no difference, so the result
+     * depends only on what has been said and not on when.
+     *
+     * One movement for each product, however many lines it is on. The ids come from the order, so each can only count once: this
+     * can be called again whenever something else of the order arrives.
      *
      * @param  list<array{product_id: int, quantity: int}>  $lines
      */
-    public static function sell(string $orderId, array $lines): void
+    public static function moveOrder(string $orderId, array $lines, bool $returned = false, bool $compensated = false): void
     {
         $sold = [];
         foreach ($lines as ['product_id' => $productId, 'quantity' => $quantity]) {
             $sold[$productId] = ($sold[$productId] ?? 0) + $quantity;
         }
-        DB::table('stock_movements')->insertOrIgnore(array_map(fn (int $productId, int $quantity) => [
-            'id' => self::movementId($orderId, "sale:$productId"),
-            'product_id' => $productId,
-            'type' => 'sale',
-            'quantity' => -$quantity,
-            'order_id' => $orderId,
-        ], array_keys($sold), $sold));
+        $signs = ['sale' => -1, ...($returned ? ['return' => 1] : []), ...($returned && $compensated ? ['compensation' => -1] : [])];
+        foreach ($signs as $type => $sign) {
+            DB::table('stock_movements')->insertOrIgnore(array_map(fn (int $productId, int $quantity) => [
+                'id' => NameUuid::of($orderId, "$type:$productId"),
+                'product_id' => $productId,
+                'type' => $type,
+                'quantity' => $sign * $quantity,
+                'order_id' => $orderId,
+            ], array_keys($sold), $sold));
+        }
     }
 
     /** A load, or its correction, with the id its device gave it: so it can only count once. */
@@ -74,13 +82,14 @@ final class Stock
     }
 
     /**
-     * How many have been sold, from the sales alone: loads and corrections do not count.
+     * How many have been sold, less those that went back to stock with a cancelled order: loads and corrections do not count.
+     * So the stock is always the initial quantity, less these, plus those loaded.
      *
      * @return array<int, int> By product id. Those never sold are missing.
      */
     public static function sold(): array
     {
-        return array_map(fn (int $quantity) => -$quantity, self::sumOf(['sale']));
+        return array_map(fn (int $quantity) => -$quantity, self::sumOf(['sale', 'return', 'compensation']));
     }
 
     /**
@@ -102,16 +111,5 @@ final class Stock
         return DB::table('stock_movements')->whereIn('type', $types)
             ->groupBy('product_id')->selectRaw('product_id, sum(quantity) as quantity')
             ->pluck('quantity', 'product_id')->map(fn ($quantity) => (int) $quantity)->all();
-    }
-
-    /** A version 5 UUID, with the id of the order as its namespace. Any id the operations allow will do. */
-    private static function movementId(string $orderId, string $name): string
-    {
-        $hash = sha1(hex2bin(str_replace('-', '', $orderId)).$name);
-        $variant = dechex(hexdec($hash[16]) & 0x3 | 0x8);
-
-        return implode('-', [
-            substr($hash, 0, 8), substr($hash, 8, 4), '5'.substr($hash, 13, 3), $variant.substr($hash, 17, 3), substr($hash, 20, 12),
-        ]);
     }
 }

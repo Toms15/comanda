@@ -81,7 +81,7 @@ final class OperationIntake
         }
     }
 
-    /** A database error quotes the values, so also the customer's name and the note: neither its message nor the error itself go further. */
+    /** A database error quotes the values, so also the customer's name, the note and the reason: neither its message nor the error itself go further. */
     private static function withoutValues(string $message, Throwable $error): RuntimeException
     {
         return new RuntimeException("$message: ".$error::class." {$error->getCode()}");
@@ -102,6 +102,8 @@ final class OperationIntake
         match ($operation->type) {
             OperationType::EveningOpen => $this->openEvening($operation),
             OperationType::OrderCreate => $this->createOrder($operation),
+            OperationType::OrderCancel => $this->cancelOrder($operation),
+            OperationType::OrderResolve => $this->resolveOrder($operation),
             OperationType::OrderReceived => $this->markReceived($operation),
             OperationType::OrderStatus => $this->changeStatus($operation),
             OperationType::StockMovement => $this->moveStock($operation),
@@ -143,8 +145,72 @@ final class OperationIntake
             'price_cents' => $line['price_cents'],
             'quantity' => $line['quantity'],
         ], $lines, array_keys($lines)));
-        Stock::sell($operation->id, $lines);
-        $this->flagBelowZero($operation->id, array_column($lines, 'product_id'));
+        if ($this->moveOrderStock($operation->id) !== 'returned') {
+            $this->flagBelowZero($operation->id, array_column($lines, 'product_id'));
+        }
+    }
+
+    /** It says nothing of the preparation, which is up to the operator. */
+    private function cancelOrder(Operation $operation): void
+    {
+        ['order_id' => $orderId, 'restock' => $restock] = $operation->data;
+        DB::table('orders')->updateOrInsert(['id' => $orderId], [
+            'cancelled_at' => $operation->at,
+            'cancel_restock' => $restock,
+            'cancel_reason' => $operation->data['reason'] ?? null,
+            'cancel_money' => $operation->data['money'] ?? null,
+        ]);
+        $this->flagTwoOutcomes($orderId);
+        $this->moveOrderStock($orderId);
+    }
+
+    /** Kept whatever the state of the order: it says where the money is, which nobody else knows. */
+    private function resolveOrder(Operation $operation): void
+    {
+        ['order_id' => $orderId, 'money' => $money] = $operation->data;
+        DB::table('orders')->updateOrInsert(['id' => $orderId], ['resolved_money' => $money]);
+        $this->flagTwoOutcomes($orderId);
+        // The pieces that had gone back may have been sold in the meantime.
+        if ($this->moveOrderStock($orderId) === 'compensated') {
+            $this->flagBelowZero($orderId, DB::table('order_lines')->where('order_id', $orderId)->pluck('product_id')->all());
+        }
+    }
+
+    /** Two devices of the cashier have given a different one: the later word counts. */
+    private function flagTwoOutcomes(string $orderId): void
+    {
+        $order = DB::table('orders')->where('id', $orderId)->first(['cancel_money', 'resolved_money']);
+        if ($order->cancel_money && $order->resolved_money && $order->cancel_money !== $order->resolved_money) {
+            $this->flag('money-mismatch', ['order_id' => $orderId]);
+        }
+    }
+
+    /** Adds the movements that what is known of the order calls for, and tells where its pieces have ended up. */
+    private function moveOrderStock(string $orderId): string
+    {
+        $order = $this->findOrder($orderId);
+        $returned = (bool) ($order->cancel_restock ?? false);
+        $compensated = $returned && $order->resolved_money !== null;
+        // None until the order itself arrives.
+        $lines = DB::table('order_lines')->where('order_id', $orderId)->orderBy('position')->get(['product_id', 'quantity']);
+        Stock::moveOrder($orderId, $lines->map(fn (object $line) => (array) $line)->all(), $returned, $compensated);
+
+        return $compensated ? 'compensated' : ($returned ? 'returned' : 'sold');
+    }
+
+    /**
+     * With every column there is, and none by name: until the migration that adds the cancellations is run, an order must be
+     * stored all the same.
+     */
+    private function findOrder(string $orderId): ?object
+    {
+        return DB::table('orders')->where('id', $orderId)->first();
+    }
+
+    /** Somebody has paid and is still waiting: as `isOpen` in frontend/src/open-orders.ts. */
+    private static function isOpen(object $order): bool
+    {
+        return $order->status !== OrderStatus::Delivered->value && ($order->cancelled_at ?? null) === null;
     }
 
     /** The operator may say it more than once: the first time counts. */
@@ -212,16 +278,16 @@ final class OperationIntake
     }
 
     /**
-     * Only if, as far as the server knows, both customers have been waiting at the same time: once an order is delivered its
-     * number can come back, with a new block of slips. A delivery that arrives later does not take the anomaly away.
+     * Only if, as far as the server knows, both customers have been waiting at the same time: once an order is delivered or
+     * cancelled its number can come back, with a new block of slips. What arrives later does not take the anomaly away.
      */
     private function flagSameNumber(string $orderId, int $number): void
     {
-        $delivered = OrderStatus::Delivered->value;
-        if (DB::table('orders')->where('id', $orderId)->where('status', $delivered)->exists()) {
+        $order = $this->findOrder($orderId);
+        if ($order && ! self::isOpen($order)) {
             return;
         }
-        $others = DB::table('orders')->where('number', $number)->where('id', '!=', $orderId)->where('status', '!=', $delivered)->pluck('id');
+        $others = DB::table('orders')->where('number', $number)->where('id', '!=', $orderId)->get()->filter(self::isOpen(...))->pluck('id');
         foreach ($others as $other) {
             $pair = [$orderId, $other];
             sort($pair);
@@ -253,7 +319,7 @@ final class OperationIntake
     }
 
     /**
-     * Never with the customer's name or the note.
+     * Never with the customer's name, the note or the reason.
      *
      * @param  array<string, mixed>  $data
      */

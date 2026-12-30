@@ -8,6 +8,10 @@ enum OperationType: string
     case EveningOpen = 'evening.open';
     /** Its id is the id of the order. */
     case OrderCreate = 'order.create';
+    /** One for each order at most, with an id that comes from it. So does the outcome. */
+    case OrderCancel = 'order.cancel';
+    /** What became of the money of a cancelled order that turned out to be delivered. */
+    case OrderResolve = 'order.resolve';
     case OrderReceived = 'order.received';
     case OrderStatus = 'order.status';
     /** Pieces ready to be sold, or the correction of those loaded by mistake. */
@@ -21,7 +25,7 @@ enum OperationType: string
     public function author(): Role
     {
         return match ($this) {
-            self::EveningOpen, self::OrderCreate => Role::Cashier,
+            self::EveningOpen, self::OrderCreate, self::OrderCancel, self::OrderResolve => Role::Cashier,
             self::OrderReceived, self::OrderStatus, self::StockMovement, self::ProductStatus => Role::Operator,
         };
     }

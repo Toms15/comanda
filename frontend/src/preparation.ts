@@ -8,12 +8,12 @@ export const previousStatus = (status: OrderStatus): OrderStatus | undefined => 
 
 export type ToPrepare = { productId: number; name: string; quantity: number }
 
-/** How many of each product are still to be made: those of the orders that are new or being prepared. A ready order has its own. */
+/** How many of each product are still to be made: those of the open orders that are new or being prepared. A ready order has its own. */
 export function toPrepare(orders: Order[]): ToPrepare[] {
   const products = new Map<number, ToPrepare>()
   // Oldest first: a renamed product ends up with its latest name.
-  for (const { status, lines } of orders) {
-    if (status !== 'new' && status !== 'preparing') continue
+  for (const { status, cancellation, lines } of orders) {
+    if (cancellation || (status !== 'new' && status !== 'preparing')) continue
     for (const { productId, name, quantity } of lines) {
       products.set(productId, { productId, name, quantity: (products.get(productId)?.quantity ?? 0) + quantity })
     }

@@ -269,7 +269,7 @@ describe('the number of the slip', () => {
 
   test('belongs to the orders still open, or else to the last one that is over', () => {
     const order = (id: string, number: number, status: OrderStatus): Order => ({
-      id, eveningId: 'any', number, customer: id, note: null, lines: [], confirmedAt: 0, receivedAt: null, status, statusAt: null,
+      id, eveningId: 'any', number, customer: id, note: null, lines: [], confirmedAt: 0, receivedAt: null, status, statusAt: null, cancellation: null,
     })
     const orders = [order('a', 1, 'delivered'), order('b', 1, 'delivered'), order('c', 2, 'ready'), order('d', 2, 'delivered'), order('e', 2, 'new')]
     const owners = (number: number) => ownersOf(orders, number).map(({ id }) => id)
@@ -356,7 +356,7 @@ describe('change', () => {
 
 describe('orders with the same name', () => {
   const order = (number: number, customer: string, status: OrderStatus = 'new'): Order => ({
-    id: String(number), eveningId: 'any', number, customer, note: null, lines: [], confirmedAt: 0, receivedAt: null, status, statusAt: null,
+    id: String(number), eveningId: 'any', number, customer, note: null, lines: [], confirmedAt: 0, receivedAt: null, status, statusAt: null, cancellation: null,
   })
   const numbers = (customer: string, ...orders: Order[]) => sameNameOrders(orders, customer).map(({ number }) => number)
 
@@ -393,6 +393,12 @@ describe('merging', () => {
         received_at: order.receivedAt,
         status: order.status,
         status_at: order.statusAt,
+        cancellation: order.cancellation && {
+          at: order.cancellation.at,
+          restock: order.cancellation.restock,
+          reason: order.cancellation.reason,
+          money: order.cancellation.money,
+        },
       }))
       const evenings = (await db.evenings.toArray()).map(({ id, open }) => ({
         id,

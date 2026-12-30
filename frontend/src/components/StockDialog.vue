@@ -14,8 +14,8 @@ import ProductStock from './ProductStock.vue'
 /** The second tap of a nervous finger must not choose what has come under it. */
 const SETTLE_MS = 500
 
-/** `arrived`: the new orders nobody has seen, which this covers. */
-defineProps<{ arrived: number }>()
+/** `arrived`: the new orders nobody has seen, `cancelled` those cancelled. This covers them. */
+defineProps<{ arrived: number; cancelled: number }>()
 const open = defineModel<boolean>('open', { required: true })
 
 const priceList = useLive(useLocalStore().priceList)
@@ -60,7 +60,10 @@ function note(item: ProductOnSale): string {
       <DialogHeader class="flex-row items-center gap-3 pr-14">
         <DialogTitle class="text-2xl">Scorte</DialogTitle>
         <p role="status" class="text-base leading-6 whitespace-nowrap">
-          <span v-if="arrived" class="rounded-full bg-foreground px-2.5 py-1 font-bold text-background">
+          <span v-if="cancelled" class="mr-2 rounded-full bg-destructive px-2.5 py-1 font-bold text-white">
+            {{ cancelled }} {{ cancelled === 1 ? 'ordine annullato' : 'ordini annullati' }}
+          </span>
+          <span v-if="arrived" :class="cancelled && 'max-md:hidden'" class="rounded-full bg-foreground px-2.5 py-1 font-bold text-background">
             {{ arrived }} {{ arrived === 1 ? 'nuovo ordine' : 'nuovi ordini' }}
           </span>
         </p>

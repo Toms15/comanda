@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import type { TrackedOrder } from '../delivery'
+import { isToVerify } from '../cancellation'
 import { useHiddenRows } from '../hidden-rows'
 import { useLocalStore, useSync } from '../injection'
 import { useKeyboardArea } from '../keyboard-area'
@@ -13,19 +14,21 @@ import { useLasting } from '../lasting'
 import { useLive } from '../live'
 import { useMinute } from '../minute'
 import { byUrgency, findOrders, ofEvening } from '../order-search'
-import { STATUS_TEXT } from '../status-text'
+import { stateOf } from '../status-text'
 import { formatSyncTime, freshnessText } from '../sync-text'
 import DeliveryLabel from './DeliveryLabel.vue'
 import HiddenRows from './HiddenRows.vue'
 import OrderDetail from './OrderDetail.vue'
 import StorageProblem from './StorageProblem.vue'
+import ToVerifyCount from './ToVerifyCount.vue'
 
 /** On the screen at first, and added each time: there can be hundreds. */
 const PAGE = 30
 const SLOW_MS = 1000
 
-/** Undefined when there is none. */
-const props = defineProps<{ eveningId: string | undefined }>()
+/** `eveningId` is undefined when there is none. `selling`: there is an order in progress. */
+const props = defineProps<{ eveningId: string | undefined; selling: boolean }>()
+const emit = defineEmits<{ redo: [order: TrackedOrder] }>()
 const store = useLocalStore()
 const { status, operator } = useSync()
 const orders = useLive(store.trackedOrders)
@@ -34,13 +37,19 @@ const slow = useLasting(() => !orders.value, SLOW_MS)
 const state = useLive(store.syncState)
 const now = useMinute()
 
-const view = ref<'open' | 'delivered'>('open')
+const VIEWS = {
+  open: { name: 'Aperti', list: 'Ordini aperti', none: 'Nessun ordine aperto.' },
+  delivered: { name: 'Consegnati', list: 'Ordini consegnati', none: 'Nessun ordine consegnato in questa serata.' },
+  cancelled: { name: 'Annullati', list: 'Ordini annullati', none: 'Nessun ordine annullato in questa serata.' },
+}
+const view = ref<keyof typeof VIEWS>('open')
 const typed = ref('')
 const searching = computed(() => typed.value.trim() !== '')
 const shown = ref(PAGE)
 
 const lists = computed(() => byUrgency(ofEvening(orders.value ?? [], props.eveningId)))
-const found = computed(() => (searching.value ? findOrders([...lists.value.open, ...lists.value.delivered], typed.value) : lists.value[view.value]))
+const found = computed(() => (searching.value ? findOrders([...lists.value.open, ...lists.value.cancelled.filter(isToVerify), ...lists.value.delivered, ...lists.value.cancelled.filter((order) => !isToVerify(order))], typed.value) : lists.value[view.value]))
+const toVerify = computed(() => lists.value.cancelled.filter(isToVerify).length)
 const visible = computed(() => found.value.slice(0, shown.value))
 const freshness = computed(() => state.value && freshnessText(status.value, state.value.syncedAt, operator.value, now.value))
 
@@ -123,17 +132,18 @@ function read(order: TrackedOrder) {
           <X aria-hidden="true" class="size-6" />
         </Button>
       </div>
-      <div role="group" aria-label="Quali ordini" class="grid w-full grid-cols-2 gap-2 md:w-90">
+      <div role="group" aria-label="Quali ordini" class="grid w-full grid-cols-3 gap-2 md:w-114">
         <Button
-          v-for="(name, key) in { open: 'Aperti', delivered: 'Consegnati' }"
+          v-for="({ name }, key) in VIEWS"
           :key="key"
           type="button"
           :variant="!searching && view === key ? 'default' : 'outline'"
-          class="min-h-14 touch-manipulation px-2"
+          class="relative min-h-14 min-w-0 touch-manipulation px-1 max-md:flex-col max-md:gap-0 max-md:text-base max-md:leading-tight"
           :aria-pressed="!searching && view === key"
           @click="show(key)"
         >
           {{ name }} <span class="tabular-nums">{{ lists[key].length }}</span>
+          <ToVerifyCount v-if="key === 'cancelled'" class="max-md:-right-4" :count="toVerify" />
         </Button>
       </div>
     </div>
@@ -149,7 +159,7 @@ function read(order: TrackedOrder) {
 
     <div ref="box" class="relative -mx-1 grow px-1 lg:min-h-0 lg:basis-0 lg:overflow-y-auto" :style="keyboard && { paddingBottom: '50vh' }">
       <p v-if="searching && found.length > 0" role="status" class="sr-only">{{ found.length === 1 ? '1 ordine trovato' : `${found.length} ordini trovati` }}</p>
-      <ol v-if="found.length > 0" :aria-label="searching ? 'Ordini trovati' : view === 'open' ? 'Ordini aperti' : 'Ordini consegnati'" class="grid gap-2 py-1 lg:grid-cols-2">
+      <ol v-if="found.length > 0" :aria-label="searching ? 'Ordini trovati' : VIEWS[view].list" class="grid gap-2 py-1 lg:grid-cols-2">
         <li v-for="order in visible" :key="order.id" class="min-w-0">
           <button
             type="button"
@@ -167,10 +177,13 @@ function read(order: TrackedOrder) {
             </span>
             <!-- One above the other where the longest do not fit, so a change moves nothing. -->
             <span class="flex w-full flex-col gap-x-4 gap-y-1 text-base leading-6 sm:flex-row sm:justify-between">
-              <span class="flex items-center gap-1.5 font-bold whitespace-nowrap">
-                <component :is="STATUS_TEXT[order.status].icon" aria-hidden="true" class="size-5 shrink-0" />{{ STATUS_TEXT[order.status].name }}
+              <span v-if="isToVerify(order)" class="-my-0.5 flex items-center gap-1.5 self-start rounded-md border-2 border-foreground bg-note px-1.5 font-bold whitespace-nowrap">
+                <TriangleAlert aria-hidden="true" class="size-5 shrink-0" />Da verificare
               </span>
-              <DeliveryLabel :delivery="order.delivery" />
+              <span v-else :class="['flex items-center gap-1.5 font-bold whitespace-nowrap', order.cancellation && 'text-destructive']">
+                <component :is="stateOf(order).icon" aria-hidden="true" class="size-5 shrink-0" />{{ stateOf(order).name }}
+              </span>
+              <DeliveryLabel :delivery="order.cancelDelivery ?? order.delivery" />
             </span>
           </button>
         </li>
@@ -184,7 +197,7 @@ function read(order: TrackedOrder) {
           <Button type="button" variant="outline" size="lg" class="touch-manipulation" @click="show(view)">Torna all'elenco</Button>
         </EmptyContent>
       </Empty>
-      <p v-else class="py-4 text-xl text-muted-foreground">{{ view === 'open' ? 'Nessun ordine aperto.' : 'Nessun ordine consegnato in questa serata.' }}</p>
+      <p v-else class="py-4 text-xl text-muted-foreground">{{ VIEWS[view].none }}</p>
       <Button v-if="found.length > shown" type="button" variant="outline" class="my-2 w-full touch-manipulation" @click="shown += PAGE">
         Mostra altri ({{ found.length - shown }})
       </Button>
@@ -195,6 +208,6 @@ function read(order: TrackedOrder) {
       <Button as-child variant="outline"><RouterLink to="/prova-qr">Prova lettura QR</RouterLink></Button>
     </div>
 
-    <OrderDetail :open="reading" :order="detail" @close="reading = false" />
+    <OrderDetail :open="reading" :order="detail" :selling="selling" @close="reading = false" @redo="(order) => emit('redo', order)" />
   </section>
 </template>

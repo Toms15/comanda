@@ -14,6 +14,7 @@ import { useHiddenRows } from '../hidden-rows'
 import { useKeyboardArea } from '../keyboard-area'
 import { useLive } from '../live'
 import type { Evening, NewOrder } from '../local-store'
+import type { Order } from '../merge'
 import { formatPrice } from '../money'
 import type { ProductOnSale } from '../on-sale'
 import { numberAfter } from '../numbering'
@@ -288,6 +289,20 @@ function next() {
   settle()
   void scrollToTop()
 }
+
+/** Starts again a cancelled order, as if its products had just been tapped: at the prices of now, and with the next slip. */
+function redo(order: Order) {
+  if (inProgress.value) return
+  next()
+  const followed = priceList.value ? followPriceList(order.lines, priceList.value) : { lines: order.lines, changes: [] }
+  lines.value = followed.lines
+  changes.value = followed.changes
+  customer.value = order.customer
+  note.value = order.note ?? ''
+}
+/** Once confirmed there is nothing left to lose. */
+const inProgress = computed(() => started.value && !confirmed.value)
+defineExpose({ inProgress, redo })
 </script>
 
 <template>

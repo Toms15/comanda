@@ -5,6 +5,8 @@ use App\Models\Product;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 
 /** Changes a product as the admin does, and returns it as the admin sees it. */
 function changeStock(int $productId, array $fields): array
@@ -59,8 +61,8 @@ test('the stock is the same in every order of arrival', function (array $arrival
     }
 
     expect(shownStock())->toBe($expected['stock']);
-    $sales = DB::table('stock_movements')->where('type', 'sale')->orderBy('id')->get(['id', 'order_id', 'product_id', 'quantity']);
-    expect($sales->map(fn ($row) => (array) $row)->all())->toEqual($expected['sales']);
+    $movements = DB::table('stock_movements')->whereNotNull('order_id')->orderBy('id')->get(['id', 'order_id', 'product_id', 'quantity']);
+    expect($movements->map(fn ($row) => (array) $row)->all())->toEqual($expected['movements']);
     $states = DB::table('product_states')->get()->mapWithKeys(fn ($row) => [$row->product_id => ['status' => $row->status, 'expected' => $row->expected]]);
     expect($states->all())->toEqual($expected['states'] ?? []);
 })->with(function () {
@@ -100,6 +102,60 @@ test('what has been sold comes from the sales alone, whatever else moves the sto
 
     expect(changeStock($id, ['low_stock_threshold' => 5]))->toMatchArray(['stock' => 35, 'sold' => 10, 'loaded' => 15]);
 });
+
+test('pieces that go back have not been sold, so what the admin reads still adds up', function () {
+    $id = Product::factory()->create()->id;
+    changeStock($id, ['initial_quantity' => 30]);
+    [$kept, $back, $closed] = [sale([$id => 4]), sale([$id => 3]), sale([$id => 2])];
+    sendEach([$kept, $back, $closed, load($id, 10), cancel($back['id'], ['restock' => true]), cancel($closed['id'], ['restock' => true])]);
+    expect(changeStock($id, ['low_stock_threshold' => 5]))->toMatchArray(['stock' => 36, 'sold' => 4, 'loaded' => 10]);
+
+    sendEach([status($closed['id'], 'delivered', 1), outcome($closed['id'], 'kept')]);
+    expect(changeStock($id, ['low_stock_threshold' => 5]))->toMatchArray(['stock' => 34, 'sold' => 6, 'loaded' => 10]);
+});
+
+test('pieces sold again before the return is taken away leave the stock below zero, and it is reported', function () {
+    $id = Product::factory()->create()->id;
+    changeStock($id, ['initial_quantity' => 2]);
+    [$cancelled, $next] = [sale([$id => 2]), sale([$id => 2])];
+    sendEach([$cancelled, cancel($cancelled['id'], ['restock' => true]), $next, status($cancelled['id'], 'delivered', 1)]);
+    expect(belowZero())->toBe([]);
+    sendEach([outcome($cancelled['id'], 'kept')]);
+
+    expect(shownStock())->toBe([$id => -2]);
+    expect(belowZero())->toEqual([['stock-below-zero', ['order_id' => $cancelled['id'], 'product_ids' => [$id]]]]);
+});
+
+test('an order that arrives already cancelled does not take the stock below zero', function () {
+    $id = Product::factory()->create()->id;
+    changeStock($id, ['initial_quantity' => 1]);
+    $order = sale([$id => 2]);
+    sendEach([cancel($order['id'], ['restock' => true]), $order]);
+
+    expect(shownStock())->toBe([$id => 1]);
+    expect(belowZero())->toBe([]);
+});
+
+test('whatever is done, in whatever order and however many times, the stock is that of what counts', function (int $seed) {
+    $random = new Randomizer(new Mt19937($seed));
+    $id = Product::factory()->create()->id;
+    changeStock($id, ['initial_quantity' => 100]);
+    $operations = [];
+    $expected = 100;
+    for ($i = 0; $i < 6; $i++) {
+        $quantity = $random->getInt(1, 5);
+        $order = sale([$id => $quantity]);
+        [$cancelled, $restock, $resolved] = [$random->getInt(0, 3) > 0, $random->getInt(0, 3) > 0, $random->getInt(0, 1) > 0];
+        array_push($operations, $order, status($order['id'], $random->getInt(0, 1) ? 'delivered' : 'ready', $random->getInt(1, 3)));
+        $cancelled && $operations[] = cancel($order['id'], ['restock' => $restock]);
+        $resolved && $operations[] = outcome($order['id'], 'kept');
+        $expected -= $cancelled && $restock && ! $resolved ? 0 : $quantity;
+    }
+    sendEach($random->shuffleArray([...$operations, ...$operations]));
+
+    expect(shownStock())->toBe([$id => $expected]);
+    expect(array_intersect(array_column(anomalies(), 0), ['content-mismatch']))->toBe([]);
+})->with(range(1, 10));
 
 test('a new product can have a quantity from the start, counted once even if it is sent again', function () {
     $category = Product::factory()->create()->category_id;
@@ -143,6 +199,16 @@ test('invalid quantities are explained in Italian and nothing is saved', functio
     ['low_stock_threshold', 'poche', 'La soglia non è valida.'],
     ['low_stock_threshold', 100_000, 'La soglia massima è 99999.'],
 ]);
+
+test('an order that arrives already cancelled, with its pieces back, is not blamed for what another one has sold', function () {
+    $id = Product::factory()->create()->id;
+    changeStock($id, ['initial_quantity' => 2]);
+    [$forced, $cancelled] = [sale([$id => 3]), sale([$id => 1])];
+    sendEach([$forced, cancel($cancelled['id'], ['restock' => true]), $cancelled]);
+
+    expect(shownStock())->toBe([$id => -1]);
+    expect(belowZero())->toEqual([['stock-below-zero', ['order_id' => $forced['id'], 'product_ids' => [$id]]]]);
+});
 
 test('a sale that takes the stock below zero is accepted and reported once', function () {
     [$limited, $plenty, $unlimited] = Product::factory()->count(3)->create()->pluck('id')->all();

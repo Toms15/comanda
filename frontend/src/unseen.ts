@@ -56,17 +56,18 @@ export function useUnseen({ orders, cardOf, drawn, complete, read, covered }: Op
     [orders, drawn],
     ([list]) => {
       if (!list) return
-      for (const { id, status } of known ? list : []) {
-        if (status === 'new' && !known!.has(id)) waiting.add(id)
+      for (const { id, status, cancellation } of known ? list : []) {
+        // One that arrives already cancelled is no work: it has an alarm of its own.
+        if (status === 'new' && !cancellation && !known!.has(id)) waiting.add(id)
         known!.add(id)
       }
       if (waiting.size === 0) return
-      const still = new Set(list.filter(({ status }) => status === 'new').map(({ id }) => id))
+      const still = new Set(list.filter(({ status, cancellation }) => status === 'new' && !cancellation).map(({ id }) => id))
       const next = new Set(unseen.value)
       for (const id of waiting) {
         const card = cardOf(id)
         if (!still.has(id)) {
-          // Moved by another device: there is nothing left to see.
+          // Moved by another device, or cancelled: there is nothing left to see.
           waiting.delete(id)
           next.delete(id)
         } else if (card) observer.observe(card)

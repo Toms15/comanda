@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { Order } from '../merge'
 import { useSettling } from '../settling'
-import { STATUS_TEXT } from '../status-text'
+import { stateOf } from '../status-text'
 
 /** `asked` are the ids of the orders in question, `orders` the same ones as they are now: one may be delivered meanwhile, and the text stays true. */
 const props = defineProps<{ open: boolean; number: number; asked: string[]; orders: Order[] }>()
@@ -20,11 +20,11 @@ const settling = useSettling(() => props.open, () => props.asked)
       </DialogHeader>
       <ul class="flex flex-col gap-1 text-xl leading-tight">
         <li v-for="order in orders" :key="order.id" class="flex items-center gap-2">
-          <component :is="STATUS_TEXT[order.status].icon" aria-hidden="true" class="size-6 shrink-0" />
+          <component :is="stateOf(order).icon" aria-hidden="true" class="size-6 shrink-0" />
           <!-- The state on a line of its own: when it changes nothing moves. -->
           <span class="min-w-0 wrap-anywhere">
             <strong class="block">{{ order.customer }}</strong>
-            {{ STATUS_TEXT[order.status].name.toLowerCase() }}
+            {{ stateOf(order).name.toLowerCase() }}
           </span>
         </li>
       </ul>

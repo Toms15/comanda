@@ -13,7 +13,7 @@ const uuid = () => crypto.randomUUID() as string
 const DEVICE = uuid()
 const order = (number: number, customer: string, more: { status?: OrderStatus; at?: number; eveningId?: string } = {}) => {
   const { status = 'new', at = number, eveningId = 'tonight' } = more
-  return { id: `${number}-${customer}`, eveningId, number, customer, note: null, lines: [], confirmedAt: at, receivedAt: null, status, statusAt: status === 'new' ? null : at }
+  return { id: `${number}-${customer}`, eveningId, number, customer, note: null, lines: [], confirmedAt: at, receivedAt: null, status, statusAt: status === 'new' ? null : at, cancellation: null }
 }
 
 describe('looking for an order', () => {

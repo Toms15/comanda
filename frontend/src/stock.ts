@@ -20,18 +20,20 @@ export type Stock = { quantity: number; threshold: number }
 /** What the operator says about a product. `expected` is how many are being made, if known. */
 export type ProductState = { status: ProductStatus; expected: number | null }
 
-/** The movements made by an order: one for each product, however many lines it is on. */
-export function movementsOf({ id: orderId, create }: OrderRecord): Movement[] {
+/**
+ * The movements made by an order: one for each product, however many lines it is on. Those of its cancellation come only when
+ * the pieces go back, and are taken away again when the cashier closes the matter of a delivery nobody knew of. Whether it is
+ * still delivered makes no difference: so they depend only on what has been said, and not on when.
+ */
+export function movementsOf({ id: orderId, create, cancel, resolve }: OrderRecord): Movement[] {
   const sold = new Map<number, number>()
   for (const { product_id: productId, quantity } of create?.data.lines ?? []) {
     sold.set(productId, (sold.get(productId) ?? 0) + quantity)
   }
-  return [...sold].map(([productId, quantity]) => ({
-    id: nameUuid(orderId, `sale:${productId}`),
-    orderId,
-    productId,
-    quantity: -quantity,
-  }))
+  const move = (kind: 'sale' | 'return' | 'compensation', sign: 1 | -1) =>
+    [...sold].map(([productId, quantity]) => ({ id: nameUuid(orderId, `${kind}:${productId}`), orderId, productId, quantity: sign * quantity }))
+  const returned = cancel?.data.restock === true
+  return [...move('sale', -1), ...(returned ? move('return', 1) : []), ...(returned && resolve ? move('compensation', -1) : [])]
 }
 
 export const movementOf = (operation: StockMovement): Movement => ({

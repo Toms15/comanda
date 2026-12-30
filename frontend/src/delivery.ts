@@ -2,7 +2,8 @@ import type { Order } from './merge'
 
 /** How far an order has got on its way to the operator. It has nothing to do with its preparation. */
 export type Delivery = 'queued' | 'refused' | 'server' | 'received'
-export type TrackedOrder = Order & { delivery: Delivery }
+/** `cancelDelivery` is how far its cancellation has got, null if it is not cancelled: nobody says whether the operator has it. */
+export type TrackedOrder = Order & { delivery: Delivery; cancelDelivery: Exclude<Delivery, 'received'> | null }
 
 /** What this device knows of the operation that made the order. `doubtful`: the server may have lost what it had. */
 export type Sending = { queued: boolean; refused: boolean; doubtful: boolean }
@@ -12,7 +13,11 @@ export type Sending = { queued: boolean; refused: boolean; doubtful: boolean }
  * happens to the server. The server has it if it answered so, and nothing has cast doubt on it since.
  */
 export function deliveryOf({ receivedAt, statusAt }: Pick<Order, 'receivedAt' | 'statusAt'>, { queued, refused, doubtful }: Sending): Delivery {
-  if (receivedAt !== null || statusAt !== null) return 'received'
+  return receivedAt !== null || statusAt !== null ? 'received' : sendingOf({ queued, refused, doubtful })
+}
+
+/** How far any operation of this device has got. */
+export function sendingOf({ queued, refused, doubtful }: Sending): Exclude<Delivery, 'received'> {
   if (refused) return 'refused'
   return queued || doubtful ? 'queued' : 'server'
 }

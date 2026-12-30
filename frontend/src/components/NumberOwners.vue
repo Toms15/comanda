@@ -3,12 +3,11 @@ import { computed } from 'vue'
 import { TriangleAlert } from '@lucide/vue'
 import type { Order } from '../merge'
 import { isOpen } from '../open-orders'
-import { STATUS_TEXT } from '../status-text'
+import { stateOf } from '../status-text'
 
 /** Who already has the number, on one line. Without anybody it says what is in the slot. */
 const props = defineProps<{ owners: Order[] }>()
 const waiting = computed(() => props.owners.some(isOpen))
-const stateOf = ({ status }: Order) => STATUS_TEXT[status].name.toLowerCase()
 </script>
 
 <template>
@@ -18,7 +17,7 @@ const stateOf = ({ status }: Order) => STATUS_TEXT[status].name.toLowerCase()
     <template v-else-if="owners[0]">
       <span class="shrink-0">{{ waiting ? 'È di' : 'Era di' }}</span>
       <span class="min-w-0 truncate">{{ owners[0].customer }}</span>
-      <span class="shrink-0">({{ stateOf(owners[0]) }})</span>
+      <span class="shrink-0">({{ stateOf(owners[0]).name.toLowerCase() }})</span>
     </template>
     <span v-else class="truncate"><slot /></span>
   </p>

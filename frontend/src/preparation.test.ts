@@ -167,7 +167,7 @@ test('the waiting time reads well aloud', () => {
 
 test('what is still to prepare is what is new or being prepared, by product and with its latest name', () => {
   const order = (status: OrderStatus, ...lines: [number, string, number][]): Order => ({
-    id: crypto.randomUUID(), eveningId: 'any', number: 1, customer: 'Mario', note: null, confirmedAt: 0, receivedAt: null, statusAt: null, status,
+    id: crypto.randomUUID(), eveningId: 'any', number: 1, customer: 'Mario', note: null, confirmedAt: 0, receivedAt: null, statusAt: null, status, cancellation: null,
     lines: lines.map(([productId, name, quantity]) => ({ productId, name, quantity, priceCents: 100 })),
   })
   const orders = [

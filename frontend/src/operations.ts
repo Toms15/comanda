@@ -1,9 +1,11 @@
 import * as z from 'zod/mini'
+import { nameUuid } from './uuid'
 
 // The same rules as backend/app/Sync/Operation.php, both tested on shared/malformed-operations.json.
 export const MAX_NUMBER = 999_999
 export const MAX_CUSTOMER_LENGTH = 40
 export const MAX_NOTE_LENGTH = 140
+export const MAX_REASON_LENGTH = 140
 /** Of one line of an order, or of one load. */
 export const MAX_QUANTITY = 999
 const MAX_SEQUENCE = 1_000_000
@@ -15,6 +17,10 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number]
 /** What the operator says about a product, whatever its stock is. While it is being remade, what there is can still be sold. */
 export const PRODUCT_STATUSES = ['available', 'reworking', 'sold_out'] as const
 export type ProductStatus = (typeof PRODUCT_STATUSES)[number]
+
+/** What became of the money of a cancelled order: given back to the customer, or still in the drawer. Only the second counts in the takings. */
+export const OUTCOMES = ['refunded', 'kept'] as const
+export type Money = (typeof OUTCOMES)[number]
 
 const uuid = z.string().check(z.regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/))
 const integer = (min: number, max: number) => z.int().check(z.minimum(min), z.maximum(max))
@@ -63,6 +69,43 @@ const orderCreate = z.object({
   }),
 })
 
+/**
+ * An order can only be cancelled once, and closed once: two devices doing it give the same id, and everybody ends up with the
+ * version the server has kept.
+ */
+export const cancelId = (orderId: string) => nameUuid(orderId, 'cancel')
+export const resolveId = (orderId: string) => nameUuid(orderId, 'resolve')
+
+/** Checked even when the id of the order is not one. */
+const named = (id: string, orderId: string, idOf: (orderId: string) => string) => uuid.safeParse(orderId).success && id === idOf(orderId)
+
+const orderCancel = z
+  .object({
+    ...base,
+    type: z.literal('order.cancel'),
+    author: cashier,
+    data: z.object({
+      order_id: uuid,
+      /** Whether its products go back to stock. */
+      restock: z.boolean(),
+      /** Left out when there is none. It may hold personal data. */
+      reason: z.optional(text(MAX_REASON_LENGTH)),
+      /** Only for an order known to have been delivered, whose products never go back. */
+      money: z.optional(z.enum(OUTCOMES)),
+    }),
+  })
+  .check(z.refine(({ id, data }) => named(id, data.order_id, cancelId) && !(data.restock && data.money)))
+
+/** What became of the money of a cancelled order that turned out to have been delivered. */
+const orderResolve = z
+  .object({
+    ...base,
+    type: z.literal('order.resolve'),
+    author: cashier,
+    data: z.object({ order_id: uuid, money: z.enum(OUTCOMES) }),
+  })
+  .check(z.refine(({ id, data }) => named(id, data.order_id, resolveId)))
+
 const orderReceived = z.object({
   ...base,
   type: z.literal('order.received'),
@@ -106,7 +149,7 @@ const productStatus = z.object({
   }),
 })
 
-const operations = [eveningOpen, orderCreate, orderReceived, orderStatus, stockMovement, productStatus] as const
+const operations = [eveningOpen, orderCreate, orderCancel, orderResolve, orderReceived, orderStatus, stockMovement, productStatus] as const
 
 /** Something the cashier or the operator has done, exactly as it is saved, queued and sent. It never changes. */
 export const operation = z.discriminatedUnion('type', operations)
@@ -115,6 +158,8 @@ export const OPERATION_TYPES = operations.map(({ shape }) => shape.type.def.valu
 
 export type EveningOpen = z.infer<typeof eveningOpen>
 export type OrderCreate = z.infer<typeof orderCreate>
+export type OrderCancel = z.infer<typeof orderCancel>
+export type OrderResolve = z.infer<typeof orderResolve>
 export type OrderReceived = z.infer<typeof orderReceived>
 export type OrderStatusChange = z.infer<typeof orderStatus>
 export type StockMovement = z.infer<typeof stockMovement>

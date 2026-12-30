@@ -28,7 +28,7 @@ test('the migration can run again after stopping at any step, and counts the ord
             ]);
         }
         // What an order that arrives today leaves.
-        Stock::sell($id, array_map(fn ($line) => ['product_id' => $line[0], 'quantity' => $line[1]], $lines));
+        Stock::moveOrder($id, array_map(fn ($line) => ['product_id' => $line[0], 'quantity' => $line[1]], $lines));
     }
     $expected = salesStored();
     expect($expected)->toHaveCount(3);
@@ -65,7 +65,7 @@ test('the table of the states is added without touching products, movements and 
     $migration = require database_path('migrations/2026_12_30_000000_create_product_states.php');
     $migration->down();
     $product = Product::factory()->create(['initial_quantity' => 30]);
-    Stock::sell('a0000000-0000-4000-8000-000000000001', [['product_id' => $product->id, 'quantity' => 2]]);
+    Stock::moveOrder('a0000000-0000-4000-8000-000000000001', [['product_id' => $product->id, 'quantity' => 2]]);
     DB::table('orders')->insert(['id' => 'a0000000-0000-4000-8000-000000000001', 'number' => 1, 'customer' => 'Mario']);
     $data = fn () => array_map(fn ($table) => DB::table($table)->get()->map(fn ($row) => (array) $row)->all(), ['products', 'stock_movements', 'orders']);
     $before = $data();
