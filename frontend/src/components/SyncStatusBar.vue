@@ -5,8 +5,11 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { worksOffline } from '../foreground'
 import { useLocalStore, useSession, useSync } from '../injection'
+import { useLasting } from '../lasting'
 import { useLive } from '../live'
 import { formatSyncTime, SYNC_TEXT } from '../sync-text'
+
+const KEEP_OPEN_MS = 3000
 
 const session = useSession()
 const sync = useSync()
@@ -15,6 +18,8 @@ const store = useLocalStore()
 const state = useLive(store.syncState)
 const queued = useLive(store.queued)
 const refused = useLive(store.refused)
+/** An order is usually sent at once: then there is nothing to ask for. */
+const keepOpen = useLasting(() => !!queued.value, KEEP_OPEN_MS)
 const text = computed(() => SYNC_TEXT[sync.status.value])
 const syncedAt = computed(() => {
   if (!state.value) return '…'
@@ -53,11 +58,11 @@ async function signIn() {
 <template>
   <!-- As tall in every state: what is below must not move under a finger. What to do is one tap away. -->
   <section aria-label="Sincronizzazione" class="border-b bg-muted px-6 py-3">
-    <div class="flex flex-col gap-x-6 gap-y-2 whitespace-nowrap md:flex-row md:items-center">
+    <div class="flex flex-col gap-x-4 gap-y-2 whitespace-nowrap md:flex-row md:items-center">
       <div :class="['relative flex h-12 items-center gap-2 self-start rounded-full border-2 px-4', look.class]">
         <component :is="look.icon" aria-hidden="true" class="size-7 shrink-0" />
         <div>
-          <p :class="['font-bold', help ? 'text-xl leading-5.5' : 'text-2xl']">{{ text.label }}</p>
+          <p :class="['font-bold', help && 'leading-5.5', sync.status.value === 'waiting' ? 'text-lg' : help ? 'text-xl' : 'text-2xl']">{{ text.label }}</p>
           <!-- The whole pill is the button. -->
           <button
             v-if="help"
@@ -69,12 +74,17 @@ async function signIn() {
           </button>
         </div>
       </div>
-      <div class="leading-6">
-        <p>
-          <!-- On the narrowest phones there is no room for the whole word and for the date. -->
-          Ultima sinc<span class="max-[23rem]:sr-only">ronizzazione</span>: <strong class="tabular-nums">{{ syncedAt }}</strong>
-        </p>
-        <p>Operazioni in coda: <strong class="tabular-nums">{{ queued ?? '…' }}</strong></p>
+      <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 md:contents">
+        <!-- Always as tall as its three lines. -->
+        <div class="flex h-15 min-w-0 flex-col justify-center text-base leading-5 md:-my-1.5">
+          <p>
+            <!-- The whole word only where there is room for it, for the date and for what comes next. -->
+            Ultima sinc<span :class="$slots.default ? 'max-md:sr-only lg:max-xl:sr-only' : 'max-[23rem]:sr-only'">ronizzazione</span>: <strong class="tabular-nums">{{ syncedAt }}</strong>
+          </p>
+          <p>Operazioni in coda: <strong class="tabular-nums">{{ queued ?? '…' }}</strong></p>
+          <p v-if="keepOpen" class="font-bold">Lascia aperta l'app</p>
+        </div>
+        <slot />
       </div>
     </div>
     <p role="status" class="sr-only">{{ announcement }}</p>

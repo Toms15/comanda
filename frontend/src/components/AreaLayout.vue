@@ -6,8 +6,11 @@ import { Button } from '@/components/ui/button'
 import { useSession, useUpdate } from '../injection'
 import UpdateButton from './UpdateButton.vue'
 
-/** With `fill`, on a large screen the page is as tall as the screen and what is inside scrolls on its own. */
-defineProps<{ title: string; fill?: boolean }>()
+/**
+ * With `fill`, on a large screen the page is as tall as the screen and what is inside scrolls on its own. `crowded`: the header
+ * has no room for the trial of the QR codes, which is then up to the area.
+ */
+defineProps<{ title: string; fill?: boolean; crowded?: boolean }>()
 
 const session = useSession()
 const { available: updateAvailable } = useUpdate()
@@ -24,14 +27,14 @@ async function logout() {
 
 <template>
   <!-- With `fill`, header and status share one row: every line of height goes to the work. -->
-  <div :class="fill && 'lg:flex lg:items-center lg:gap-4 lg:border-b lg:bg-muted lg:px-6 lg:py-2'">
-    <header :class="['flex flex-wrap items-center gap-4 border-b px-6 py-3', fill && 'lg:contents']">
-      <h1 class="text-2xl font-bold">{{ title }}</h1>
+  <div :class="[fill && 'lg:flex lg:items-center lg:border-b lg:bg-muted lg:px-6 lg:py-2', crowded ? 'lg:gap-3' : 'lg:gap-4']">
+    <header :class="['flex flex-wrap items-center gap-4 border-b px-6 py-3 max-sm:gap-2', fill && 'lg:contents']">
+      <slot name="title"><h1 class="text-2xl font-bold">{{ title }}</h1></slot>
       <span :class="['ml-auto min-w-0 lg:order-3', !updateAvailable && 'truncate']">
         <template v-if="!updateAvailable">{{ session.user.value?.username }}</template>
         <UpdateButton />
       </span>
-      <Button v-if="fill" as-child variant="outline" class="hidden px-3 lg:order-3 lg:inline-flex">
+      <Button v-if="fill && !crowded" as-child variant="outline" class="hidden px-3 lg:order-3 lg:inline-flex">
         <RouterLink to="/prova-qr"><span>Prova<span class="sr-only"> lettura</span> QR</span></RouterLink>
       </Button>
       <Button type="button" variant="outline" class="lg:order-3" :disabled="busy" @click="logout">Esci</Button>

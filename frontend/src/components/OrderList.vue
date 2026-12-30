@@ -1,0 +1,172 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { Info, Search, TriangleAlert, X } from '@lucide/vue'
+import { Button } from '@/components/ui/button'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Input } from '@/components/ui/input'
+import type { TrackedOrder } from '../delivery'
+import { useHiddenRows } from '../hidden-rows'
+import { useLocalStore, useSync } from '../injection'
+import { useKeyboardArea } from '../keyboard-area'
+import { useLive } from '../live'
+import { useMinute } from '../minute'
+import { byUrgency, findOrders, ofEvening } from '../order-search'
+import { STATUS_TEXT } from '../status-text'
+import { formatSyncTime, freshnessText } from '../sync-text'
+import DeliveryLabel from './DeliveryLabel.vue'
+import HiddenRows from './HiddenRows.vue'
+import OrderDetail from './OrderDetail.vue'
+import StorageProblem from './StorageProblem.vue'
+
+/** On the screen at first, and added each time: there can be hundreds. */
+const PAGE = 30
+
+/** Undefined when there is none. */
+const props = defineProps<{ eveningId: string | undefined }>()
+const store = useLocalStore()
+const { status, operator } = useSync()
+const orders = useLive(store.trackedOrders)
+const state = useLive(store.syncState)
+const now = useMinute()
+
+const view = ref<'open' | 'delivered'>('open')
+const typed = ref('')
+const searching = computed(() => typed.value.trim() !== '')
+const shown = ref(PAGE)
+
+const lists = computed(() => byUrgency(ofEvening(orders.value ?? [], props.eveningId)))
+const found = computed(() => (searching.value ? findOrders([...lists.value.open, ...lists.value.delivered], typed.value) : lists.value[view.value]))
+const visible = computed(() => found.value.slice(0, shown.value))
+const freshness = computed(() => state.value && freshnessText(status.value, state.value.syncedAt, operator.value, now.value))
+
+const box = useTemplateRef<HTMLElement>('box')
+const hidden = useHiddenRows(box, () => visible.value)
+/** The keyboard covers the end of the list: it must still be possible to scroll up to it. */
+const keyboard = useKeyboardArea()
+
+async function fromTheTop() {
+  shown.value = PAGE
+  await nextTick()
+  box.value?.scrollTo({ top: 0 })
+  window.scrollTo({ top: 0 })
+}
+watch(typed, fromTheTop)
+function show(next: typeof view.value) {
+  view.value = next
+  typed.value = ''
+  void fromTheTop()
+}
+function clear() {
+  typed.value = ''
+  document.getElementById('order-search')?.focus()
+}
+
+/** Followed by its id, because its states go on changing while it is open. */
+const chosen = ref<string>()
+const reading = ref(false)
+const detail = computed(() => orders.value?.find(({ id }) => id === chosen.value))
+function read(order: TrackedOrder) {
+  chosen.value = order.id
+  reading.value = true
+}
+</script>
+
+<template>
+  <StorageProblem v-if="!orders" />
+  <section v-else aria-labelledby="order-list-title" class="mb-4 flex flex-col gap-2 lg:mb-0 lg:min-h-0 lg:grow">
+    <h2 id="order-list-title" class="sr-only">Ordini della serata</h2>
+    <div class="sticky top-0 z-10 -mx-6 -mt-3 flex flex-wrap gap-2 bg-background px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-1 lg:static lg:m-0 lg:p-0">
+      <div role="search" class="relative w-full min-w-0 md:w-auto md:grow">
+        <Search aria-hidden="true" class="pointer-events-none absolute top-4 left-4 size-6" />
+        <Input
+          id="order-search"
+          v-model="typed"
+          aria-label="Cerca un ordine per numero o nome"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          enterkeyhint="search"
+          placeholder="Numero o nome"
+          class="h-14 px-13 text-xl"
+          @keydown.enter="($event.target as HTMLElement).blur()"
+        />
+        <Button v-if="typed" type="button" variant="ghost" size="icon" class="absolute top-1 right-1 touch-manipulation" aria-label="Cancella la ricerca" @click="clear">
+          <X aria-hidden="true" class="size-6" />
+        </Button>
+      </div>
+      <div role="group" aria-label="Quali ordini" class="grid w-full grid-cols-2 gap-2 md:w-90">
+        <Button
+          v-for="(name, key) in { open: 'Aperti', delivered: 'Consegnati' }"
+          :key="key"
+          type="button"
+          :variant="!searching && view === key ? 'default' : 'outline'"
+          class="min-h-14 touch-manipulation px-2"
+          :aria-pressed="!searching && view === key"
+          @click="show(key)"
+        >
+          {{ name }} <span class="tabular-nums">{{ lists[key].length }}</span>
+        </Button>
+      </div>
+    </div>
+
+    <!-- As tall whatever it says, so the orders stay where they are. -->
+    <p
+      v-if="freshness"
+      role="status"
+      :class="['flex h-13 shrink-0 items-center gap-2 rounded-md px-2 text-base leading-5 md:h-8', freshness.warn && 'bg-note font-bold']"
+    >
+      <component :is="freshness.warn ? TriangleAlert : Info" aria-hidden="true" class="size-5 shrink-0" />{{ freshness.text }}
+    </p>
+
+    <div ref="box" class="relative -mx-1 grow px-1 lg:min-h-0 lg:basis-0 lg:overflow-y-auto" :style="keyboard && { paddingBottom: '50vh' }">
+      <p v-if="searching && found.length > 0" role="status" class="sr-only">{{ found.length === 1 ? '1 ordine trovato' : `${found.length} ordini trovati` }}</p>
+      <ol v-if="found.length > 0" :aria-label="searching ? 'Ordini trovati' : view === 'open' ? 'Ordini aperti' : 'Ordini consegnati'" class="grid gap-2 py-1 lg:grid-cols-2">
+        <li v-for="order in visible" :key="order.id" class="min-w-0">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            class="flex h-full w-full touch-manipulation flex-col justify-between gap-1.5 rounded-lg border-2 border-input bg-card px-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring active:bg-muted"
+            @click="read(order)"
+          >
+            <span class="flex w-full items-baseline gap-3">
+              <strong class="shrink-0 text-3xl leading-none tabular-nums"><span class="sr-only">Ordine </span>{{ order.number }}</strong>
+              <span class="min-w-0 grow text-xl leading-tight font-semibold wrap-anywhere">{{ order.customer }}</span>
+              <span class="shrink-0 text-right text-base leading-tight tabular-nums">
+                {{ formatSyncTime(order.confirmedAt, now) }}
+                <strong v-if="order.eveningId !== eveningId" class="block">altra serata</strong>
+              </span>
+            </span>
+            <!-- One above the other where the longest do not fit, so a change moves nothing. -->
+            <span class="flex w-full flex-col gap-x-4 gap-y-1 text-base leading-6 sm:flex-row sm:justify-between">
+              <span class="flex items-center gap-1.5 font-bold whitespace-nowrap">
+                <component :is="STATUS_TEXT[order.status].icon" aria-hidden="true" class="size-5 shrink-0" />{{ STATUS_TEXT[order.status].name }}
+              </span>
+              <DeliveryLabel :delivery="order.delivery" />
+            </span>
+          </button>
+        </li>
+      </ol>
+      <Empty v-else-if="searching" class="py-6">
+        <EmptyHeader>
+          <EmptyTitle class="wrap-anywhere">Nessun ordine per «{{ typed.trim() }}»</EmptyTitle>
+          <EmptyDescription>Prova con il solo numero del foglietto o con una parte del nome. Qui ci sono gli ordini di questa serata e quelli ancora aperti.</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button type="button" variant="outline" size="lg" class="touch-manipulation" @click="show(view)">Torna all'elenco</Button>
+        </EmptyContent>
+      </Empty>
+      <p v-else class="py-4 text-xl text-muted-foreground">{{ view === 'open' ? 'Nessun ordine aperto.' : 'Nessun ordine consegnato in questa serata.' }}</p>
+      <Button v-if="found.length > shown" type="button" variant="outline" class="my-2 w-full touch-manipulation" @click="shown += PAGE">
+        Mostra altri ({{ found.length - shown }})
+      </Button>
+    </div>
+    <div class="hidden h-12 shrink-0 items-center gap-4 lg:flex">
+      <HiddenRows v-bind="hidden" :words="['altro', 'altri']" class="grow" />
+      <!-- In the header there is no room for it. -->
+      <Button as-child variant="outline"><RouterLink to="/prova-qr">Prova lettura QR</RouterLink></Button>
+    </div>
+
+    <OrderDetail :open="reading" :order="detail" @close="reading = false" />
+  </section>
+</template>

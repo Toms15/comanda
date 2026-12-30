@@ -3,6 +3,7 @@ import type { Line } from './cart'
 import {
   currentEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
 } from './merge'
+import { deliveryOf, type Delivery, type TrackedOrder } from './delivery'
 import { nextNumber } from './numbering'
 import { isOpen } from './open-orders'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
@@ -69,6 +70,10 @@ export type LocalStore = {
   evening: () => Promise<Evening | null>
   /** Oldest first. */
   orders: () => Promise<Order[]>
+  /** The same, each with how far it has got: read together, so an order just made is never taken for one the server has. */
+  trackedOrders: () => Promise<TrackedOrder[]>
+  /** Of one order. Undefined if it is not here. */
+  delivery: (orderId: string) => Promise<Delivery | undefined>
   /** Does nothing if there is already one open. */
   openEvening: (firstNumber: number) => Promise<void>
   /**
@@ -106,6 +111,11 @@ export type LocalStore = {
   settle: (accepted: Answers['accepted'], refused: Answers['refused']) => Promise<void>
   /** Also opens the database again if it had failed: Dexie never does it by itself. */
   syncState: () => Promise<SyncState>
+  /**
+   * The server does not have the log this device knows: it may have lost orders too. Until everything has been received again,
+   * nothing is said to be on the server.
+   */
+  doubtServer: () => Promise<void>
   /** Saves a page received after the given cursor together with the new cursor, or nothing at all. */
   applyPage: (after: number, page: SyncPage, at: number) => Promise<void>
   /**
@@ -159,6 +169,17 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
   const readCurrentEvening = async () => currentEvening(await db.evenings.toArray())
 
   // From here on, only inside a transaction.
+
+  const track = async (records: OrderRecord[]): Promise<TrackedOrder[]> => {
+    // Both are nearly always empty.
+    const queued = new Set((await db.queue.toArray()).map(({ id }) => id))
+    const refused = new Set(await db.refused.toCollection().primaryKeys())
+    const doubtful = (await db.meta.get('doubtful')) !== undefined
+    return toOrders(records).map((order) => {
+      const sending = { queued: queued.has(order.id), refused: refused.has(order.id), doubtful }
+      return { ...order, delivery: deliveryOf(order, sending) }
+    })
+  }
 
   /** Tells whether it is something the operator has said now about a product: not what was known, nor an old state arriving late. */
   const apply = async (operation: Operation, fromServer: boolean): Promise<boolean> => {
@@ -280,6 +301,12 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         return { id, nextNumber: nextNumber(data.first_number, null, received.map(({ number }) => number)) }
       }),
     orders: async () => toOrders(await db.orders.toArray()),
+    trackedOrders: () => db.transaction('r', db.orders, db.queue, db.refused, db.meta, async () => track(await db.orders.toArray())),
+    delivery: (orderId) =>
+      db.transaction('r', db.orders, db.queue, db.refused, db.meta, async () => {
+        const record = await db.orders.get(orderId)
+        return record && (await track([record]))[0]?.delivery
+      }),
 
     openEvening: (firstNumber) =>
       db.transaction('rw', db.evenings, db.orders, db.queue, db.meta, async () => {
@@ -387,17 +414,23 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
       if (!db.isOpen()) await db.open()
       return readSyncState()
     },
+    doubtServer: async () => void (await db.meta.put(true, 'doubtful')),
     applyPage: (after, page, at) =>
       db.transaction('rw', db.tables, async () => {
         // Another tab has moved on in the meantime: this page would bring old data back.
         const { cursor, syncedAt } = await readSyncState()
         // On a device that is receiving everything for the first time nothing is newer than the rest.
-        if (cursor === after) await save(page, at, syncedAt !== null)
+        if (cursor !== after) return
+        await save(page, at, syncedAt !== null)
+        // The server has the log of this device after all: the right backup has been restored.
+        if (await db.meta.get('doubtful')) await db.meta.delete('doubtful')
       }),
     rebuild: (after, page, at) =>
       db.transaction('rw', db.tables, async () => {
         if ((await readSyncState()).cursor !== after) return true
         await requeueLost(page)
+        // Whatever the server has lost is now in the queue.
+        await db.meta.delete('doubtful')
         if (!page.entries.some(({ type }) => type !== 'operation')) return false
         await db.categories.clear()
         await db.products.clear()

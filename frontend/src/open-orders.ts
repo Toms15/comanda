@@ -19,4 +19,5 @@ export function ownersOf(orders: Order[], number: number): Order[] {
   return open.length > 0 ? open : same.slice(-1)
 }
 
-const spoken = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase()
+/** As it sounds when it is called. */
+export const spoken = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase()

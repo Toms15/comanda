@@ -2,9 +2,10 @@ import { readonly, shallowRef, type Ref } from 'vue'
 import type { ApiResult } from './api'
 import type { Clock } from './clock'
 import type { LocalStore } from './local-store'
+import { followOperator, type OperatorContact } from './operator-contact'
 import { OPERATION_TYPES, type Operation } from './operations'
 import type { Role } from './session'
-import { readAnswers, readSyncPage, type SyncPage } from './sync-page'
+import { readAnswers, readOperatorSeen, readSyncPage, type SyncPage } from './sync-page'
 
 /** The outcome of the last attempt, never a guess: `waiting` until there is one. */
 export type SyncStatus =
@@ -26,6 +27,8 @@ export type Exclusive = <T>(task: () => Promise<T>) => Promise<T>
 
 export type Sync = {
   status: Readonly<Ref<SyncStatus>>
+  /** Only for the cashier, and true only while the status is `online`: without the server nobody knows. */
+  operator: Readonly<Ref<OperatorContact>>
   /** Syncs now, then keeps going. Called again, it drops the attempt in progress and starts over. */
   start: () => void
   stop: () => void
@@ -59,6 +62,7 @@ const BLOCK = 50
 /** Keeps the local data up to date with the server. Whatever happens to one attempt, another one follows. */
 export function createSync({ send, store, exclusive, clock }: Options): Sync {
   const status = shallowRef<SyncStatus>('waiting')
+  const operator = shallowRef<OperatorContact>({ state: 'unknown' })
   let running: AbortController | null = null
   let wake = () => {}
   let again = false
@@ -80,9 +84,14 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       const [first] = operations
       blame = 'offline'
       const { status, data } = await send({ cursor, types: OPERATION_TYPES, ...(first && { role: first.author, operations }) }, attempt.signal)
+      const answeredAt = clock.now()
       if (status === 401 || status === 403) return 'signed-out'
       // The server's log is not the one this cursor comes from. What is on the device stays until the new data is here.
-      if (status === 409 && !rebuild) return { replaces: saved, page: { entries: [], cursor: 0, more: true } }
+      if (status === 409 && !rebuild) {
+        blame = 'storage'
+        await store.doubtServer()
+        return { replaces: saved, page: { entries: [], cursor: 0, more: true } }
+      }
       if (status !== 200) return 'failing'
       const { accepted, refused } = readAnswers(data, operations)
       const unanswered = operations.length - accepted.length - refused.length
@@ -93,6 +102,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       const page = readSyncPage(data, cursor)
       if (!page) return 'invalid'
       if (attempt.signal.aborted) return blame
+      operator.value = followOperator(operator.value, readOperatorSeen(data), answeredAt)
       if (rebuild) {
         const whole = { ...page, entries: [...rebuild.page.entries, ...page.entries] }
         if (page.more) return { ...rebuild, page: whole }
@@ -156,6 +166,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
 
   return {
     status: readonly(status),
+    operator: readonly(operator),
     start() {
       running?.abort()
       running = new AbortController()

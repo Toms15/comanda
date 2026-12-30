@@ -45,7 +45,7 @@ test('the status bar tells the truth when the server disappears and comes back',
 
   await page.route(syncRequests, (route) => route.abort())
   await expect(state(page)).toHaveText('Offline')
-  await expect(bar(page).getByRole('status')).toContainText('Il server non risponde')
+  await expect(bar(page).getByRole('status').filter({ hasText: 'Il server non risponde' })).toHaveCount(1)
   expect(await page.evaluate(() => navigator.onLine)).toBe(true)
 
   await page.unroute(syncRequests)

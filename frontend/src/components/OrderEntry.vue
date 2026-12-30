@@ -36,7 +36,8 @@ const SLOW_MS = 4000
 /** After a change of screen, the second tap of a nervous finger must not press what has come under it. */
 const SETTLE_MS = 500
 
-const props = defineProps<{ evening: Evening }>()
+/** `active` is false while the list of the orders is in its place. */
+const props = defineProps<{ evening: Evening; active: boolean }>()
 const store = useLocalStore()
 const sync = useSync()
 const priceList = useLive(store.priceList)
@@ -153,8 +154,14 @@ const products = useTemplateRef<HTMLElement>('products')
 const hidden = useHiddenRows(list, () => lines.value)
 /** Up to the middle of the screen. */
 const cartReached = useElementVisibility(cart, { rootMargin: '0px 0px -50% 0px' })
-const keyboard = useKeyboardArea()
-const { items: news, at: newsAt, fresh } = useStockNews(() => !confirmed.value && !keyboard.value && !asking.value && !askingNumber.value && !correcting.value)
+const area = useKeyboardArea()
+/** The one of the search is still closing when the cart is back. */
+const ownKeyboard = ref(false)
+watch(area, (now, before) => {
+  if (now && !before) ownKeyboard.value = props.active
+}, { immediate: true })
+const keyboard = computed(() => (ownKeyboard.value && props.active ? area.value : null))
+const { items: news, at: newsAt, fresh } = useStockNews(() => props.active && !confirmed.value && !keyboard.value && !asking.value && !askingNumber.value && !correcting.value)
 const newsChanges = computed(() => changesOf(news.value, priceList.value ?? []))
 /** The room the cart had: it is kept while the cart moves above the keyboard. */
 const room = ref({ width: 0, height: 0 })
@@ -305,6 +312,7 @@ function next() {
       ref="cart"
       aria-labelledby="cart-title"
       class="scroll-mb-4 lg:row-span-2 lg:min-h-0"
+      @focusin="ownKeyboard = true"
       :style="keyboard && { height: `${room.height}px` }"
     >
       <!-- As tall as the screen, or more if the screen is too low, so the button stays still while the cart fills up. With the keyboard open, only what is

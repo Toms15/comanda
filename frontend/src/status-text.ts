@@ -1,4 +1,5 @@
-import { CircleCheck, CookingPot, Inbox, PackageCheck } from '@lucide/vue'
+import { CheckCheck, CircleCheck, CloudCheck, CookingPot, Inbox, PackageCheck, TriangleAlert, Upload } from '@lucide/vue'
+import type { Delivery } from './delivery'
 import type { OrderStatus } from './operations'
 
 /** `list` is the title of its orders, `name` the state of one of them, `action` what brings an order to the next one. */
@@ -9,3 +10,15 @@ export const STATUS_TEXT = {
   ready: { list: 'Pronti', name: 'Pronto', action: 'Consegna tutto', icon: PackageCheck },
   delivered: { list: 'Consegnati', name: 'Consegnato', action: null, icon: CircleCheck },
 } as const satisfies Record<OrderStatus, object>
+
+/** `advice` is what it means for who has to act. */
+export const DELIVERY_TEXT = {
+  queued: { name: 'In coda', advice: "È salvato qui, ma il server non l'ha ancora confermato. Parte da solo: lascia aperta l'app.", icon: Upload },
+  refused: {
+    name: 'Rifiutato dal server',
+    advice: "L'operatore non lo riceverà: avvisalo a voce. L'ordine resta salvato qui: non eliminare l'app.",
+    icon: TriangleAlert,
+  },
+  server: { name: 'Sul server', advice: "L'operatore non l'ha ancora ricevuto.", icon: CloudCheck },
+  received: { name: "Ricevuto dall'operatore", advice: null, icon: CheckCheck },
+} as const satisfies Record<Delivery, object>

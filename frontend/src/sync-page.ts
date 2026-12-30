@@ -60,6 +60,11 @@ const answers = z.object({
   refused: z.array(z.object({ id: z.nullable(z.string()), reason: z.string() })),
 })
 
+const presence = z.object({ operator_seen_ago: z.nullable(count) })
+
+/** Milliseconds since the operator last synced, or null if never. Undefined if the server does not say: it may be an older one. */
+export const readOperatorSeen = (data: unknown): number | null | undefined => presence.safeParse(data).data?.operator_seen_ago
+
 /** What the server says about the operations it was sent. Those in neither list are still to be sent. */
 export type Answers = { accepted: string[]; refused: { id: string; reason: string }[] }
 

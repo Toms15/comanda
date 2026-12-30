@@ -4,14 +4,20 @@ import { CircleCheck } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { totalCents } from '../cart'
+import { useLocalStore } from '../injection'
+import { useLive } from '../live'
 import type { NewOrder } from '../local-store'
 import { formatPrice } from '../money'
 import ChangeCalculator from './ChangeCalculator.vue'
+import DeliveryLabel from './DeliveryLabel.vue'
 import OrderNote from './OrderNote.vue'
 
-defineProps<{ order: NewOrder; settling: boolean }>()
+const props = defineProps<{ order: NewOrder; settling: boolean }>()
 const emit = defineEmits<{ next: [] }>()
 const received = defineModel<number | null>('received', { required: true })
+
+const store = useLocalStore()
+const delivery = useLive(() => store.delivery(props.order.id))
 
 const summary = useTemplateRef<HTMLElement>('summary')
 onMounted(() => summary.value?.focus())
@@ -28,6 +34,8 @@ onMounted(() => summary.value?.focus())
           <p class="text-8xl leading-none font-bold tabular-nums">n. {{ order.number }}</p>
           <p class="text-5xl leading-tight font-bold wrap-anywhere">{{ order.customer }}</p>
           <OrderNote v-if="order.note" :note="order.note" />
+          <!-- Only to be looked at: nobody has to wait for it. -->
+          <p class="h-7"><DeliveryLabel v-if="delivery" :delivery="delivery" /></p>
         </div>
       </CardContent>
     </Card>
