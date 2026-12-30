@@ -335,6 +335,16 @@ describe('the news for the cashier', () => {
   })
 })
 
+test('a product put back on sale is marked as available only if there are pieces', () => {
+  const told = (quantity: number | null) => {
+    const stock = quantity === null ? null : { quantity, threshold: 0 }
+    const item = { id: 1, categoryId: 1, name: 'Salamella', priceCents: 550, position: 1, active: true, stock, status: 'available' as const, expected: null }
+    const list = [{ id: 1, name: 'Panini', position: 1, active: true, products: [item] }]
+    return changesOf([{ id: 'a', productId: 1, kind: 'state', quantity: 0 }], list)[0]!.mark
+  }
+  expect([told(null), told(1), told(0), told(-1)]).toEqual(['Disponibile', 'Disponibile', null, null])
+})
+
 test('after an update everything already on the device is still there, and what the server left out is received', async () => {
   const options = { indexedDB: new IDBFactory(), IDBKeyRange }
   const old = new Dexie('comanda', options)

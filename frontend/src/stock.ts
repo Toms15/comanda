@@ -136,7 +136,7 @@ export function changesOf(news: StockNews[], priceList: CategoryOnSale[]): Chang
     else if (moved < 0) texts.push(`carico corretto, ${-moved} in meno`)
     if (about.some(({ kind }) => kind === 'state') && !(moved > 0 && product.status === 'available')) texts.push(stateText(product))
     if (texts.length === 0) texts.push('carico corretto')
-    const mark = moved > 0 ? `+${moved} pronti` : moved < 0 ? `${-moved} in meno` : product.status === 'available' ? 'Disponibile' : null
+    const mark = moved > 0 ? `+${moved} pronti` : moved < 0 ? `${-moved} in meno` : product.status === 'available' && availability(product, 0).state !== 'sold-out' ? 'Disponibile' : null
     return { productId, name: product.name, text: texts.join(', '), mark, less: moved < 0 }
   })
 }
