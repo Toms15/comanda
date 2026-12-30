@@ -113,9 +113,11 @@ export type LocalStore = {
   syncState: () => Promise<SyncState>
   /**
    * The server does not have the log this device knows: it may have lost orders too. Until everything has been received again,
-   * nothing is said to be on the server.
+   * nothing is said to be on the server and no single page is saved.
    */
   doubtServer: () => Promise<void>
+  /** Still so after a restart. */
+  doubtsServer: () => Promise<boolean>
   /** Saves a page received after the given cursor together with the new cursor, or nothing at all. */
   applyPage: (after: number, page: SyncPage, at: number) => Promise<void>
   /**
@@ -166,6 +168,7 @@ export function openDatabase(options?: DexieOptions): Database {
 export function createLocalStore(db: Database, { role, now }: Options): LocalStore {
   const readSyncState = async () => ((await db.meta.get('sync')) as SyncState | undefined) ?? { cursor: 0, syncedAt: null }
   const readNews = async () => ((await db.meta.get('stockNews')) as NewsBatch | undefined) ?? null
+  const isDoubtful = async () => (await db.meta.get('doubtful')) !== undefined
   const readCurrentEvening = async () => currentEvening(await db.evenings.toArray())
 
   // From here on, only inside a transaction.
@@ -174,7 +177,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     // Both are nearly always empty.
     const queued = new Set((await db.queue.toArray()).map(({ id }) => id))
     const refused = new Set(await db.refused.toCollection().primaryKeys())
-    const doubtful = (await db.meta.get('doubtful')) !== undefined
+    const doubtful = await isDoubtful()
     return toOrders(records).map((order) => {
       const sending = { queued: queued.has(order.id), refused: refused.has(order.id), doubtful }
       return { ...order, delivery: deliveryOf(order, sending) }
@@ -415,26 +418,23 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
       return readSyncState()
     },
     doubtServer: async () => void (await db.meta.put(true, 'doubtful')),
+    doubtsServer: isDoubtful,
     applyPage: (after, page, at) =>
       db.transaction('rw', db.tables, async () => {
         // Another tab has moved on in the meantime: this page would bring old data back.
         const { cursor, syncedAt } = await readSyncState()
         // On a device that is receiving everything for the first time nothing is newer than the rest.
-        if (cursor !== after) return
-        await save(page, at, syncedAt !== null)
-        // The server has the log of this device after all: the right backup has been restored.
-        if (await db.meta.get('doubtful')) await db.meta.delete('doubtful')
+        if (cursor === after && !(await isDoubtful())) await save(page, at, syncedAt !== null)
       }),
     rebuild: (after, page, at) =>
       db.transaction('rw', db.tables, async () => {
         if ((await readSyncState()).cursor !== after) return true
         await requeueLost(page)
-        // Whatever the server has lost is now in the queue.
-        await db.meta.delete('doubtful')
         if (!page.entries.some(({ type }) => type !== 'operation')) return false
         await db.categories.clear()
         await db.products.clear()
         await save(page, at, false)
+        await db.meta.delete('doubtful')
         return true
       }),
   }

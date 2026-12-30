@@ -304,7 +304,7 @@ function next() {
         :changes="newsChanges"
         :at="newsAt"
         :fresh="fresh"
-        class="max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:order-first max-lg:-mt-3 max-lg:mb-2"
+        class="max-lg:sticky max-lg:top-under-header max-lg:z-10 max-lg:order-first max-lg:-mt-3 max-lg:mb-2"
       />
     </div>
 

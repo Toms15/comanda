@@ -628,7 +628,7 @@ describe('when the server has gone back in time', () => {
 
   test('orders are sent again even if it has lost the price list', async () => {
     const { store, queue, operations } = await synced()
-    const server = createServer(conflict, news(0), conflict, ({ operations: sent = [] }) => news(3, sent.map(entry)))
+    const server = createServer(conflict, news(0), ({ operations: sent = [] }) => news(3, sent.map(entry)))
     const { sync, clock, idleFor } = openApp(server, store)
     await idleFor(3000)
     expect(sync.status.value).toBe('failing')

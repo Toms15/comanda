@@ -20,8 +20,8 @@ let scrolled = 0
 
 async function show(list: boolean) {
   if (listing.value === list) return
-  // Closes the keyboard, which belongs to the screen that is left.
-  ;(document.activeElement as HTMLElement | null)?.blur()
+  // Closes the keyboard, which belongs to the screen that is left. The button that was pressed keeps the focus.
+  if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
   if (list) scrolled = window.scrollY
   listing.value = list
   await nextTick()

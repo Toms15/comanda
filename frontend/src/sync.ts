@@ -68,7 +68,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
   let again = false
 
   /** Sends a block of the queue and receives one page. With `more`, or a rebuild to go on with, there is another one to request at once. */
-  const receivePage = async (stopped: AbortSignal, rebuild: Rebuild | null): Promise<SyncStatus | 'more' | Rebuild> => {
+  const receivePage = async (stopped: AbortSignal, begun: Rebuild | null): Promise<SyncStatus | 'more' | Rebuild> => {
     // Stopped while another tab had its turn.
     if (stopped.aborted) return 'waiting'
     const attempt = new AbortController()
@@ -79,6 +79,10 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
 
     const receive = async () => {
       const { cursor: saved } = await store.syncState()
+      const fromZero = { replaces: saved, page: { entries: [], cursor: 0, more: true } }
+      // One that was interrupted starts over, even if the server has come to know the old cursor again: its log may have grown
+      // past it, and what it has lost would never be sent again.
+      const rebuild: Rebuild | null = begun ?? ((await store.doubtsServer()) ? fromZero : null)
       const cursor = rebuild ? rebuild.page.cursor : saved
       const operations = await store.pending(BLOCK)
       const [first] = operations
@@ -90,7 +94,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       if (status === 409 && !rebuild) {
         blame = 'storage'
         await store.doubtServer()
-        return { replaces: saved, page: { entries: [], cursor: 0, more: true } }
+        return fromZero
       }
       if (status !== 200) return 'failing'
       const { accepted, refused } = readAnswers(data, operations)

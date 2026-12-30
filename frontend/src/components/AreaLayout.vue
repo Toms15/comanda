@@ -8,7 +8,7 @@ import UpdateButton from './UpdateButton.vue'
 
 /**
  * With `fill`, on a large screen the page is as tall as the screen and what is inside scrolls on its own. `crowded`: the header
- * has no room for the trial of the QR codes, which is then up to the area.
+ * has no room for the trial of the QR codes, which is then up to the area. On a small screen, where the page scrolls, it stays in sight.
  */
 defineProps<{ title: string; fill?: boolean; crowded?: boolean }>()
 
@@ -27,8 +27,8 @@ async function logout() {
 
 <template>
   <!-- With `fill`, header and status share one row: every line of height goes to the work. -->
-  <div :class="[fill && 'lg:flex lg:items-center lg:border-b lg:bg-muted lg:px-6 lg:py-2', crowded ? 'lg:gap-3' : 'lg:gap-4']">
-    <header :class="['flex flex-wrap items-center gap-4 border-b px-6 py-3 max-sm:gap-2', fill && 'lg:contents']">
+  <div :class="[fill && 'lg:flex lg:items-center lg:border-b lg:bg-muted lg:px-6 lg:py-2', crowded ? 'max-lg:contents lg:gap-3' : 'lg:gap-4']">
+    <header :class="['flex flex-wrap items-center gap-4 border-b px-6 py-3 max-sm:gap-2', fill && 'lg:contents', crowded && 'sticky-header max-[24rem]:gap-1 max-[24rem]:px-3 max-[24rem]:[&_button]:px-2 max-[24rem]:[&_button]:text-base']">
       <slot name="title"><h1 class="text-2xl font-bold">{{ title }}</h1></slot>
       <span :class="['ml-auto min-w-0 lg:order-3', !updateAvailable && 'truncate']">
         <template v-if="!updateAvailable">{{ session.user.value?.username }}</template>

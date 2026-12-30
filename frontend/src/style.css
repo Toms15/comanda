@@ -46,6 +46,7 @@
 
 /* shadcn "stone" palette. Darker than the original for contrast: muted-foreground, destructive, input, ring. */
 :root {
+  --header-height: 4.5625rem;
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.147 0.004 49.25);
@@ -68,6 +69,12 @@
   --border: oklch(0.923 0.003 48.717);
   --input: oklch(0.553 0.013 58.071);
   --ring: oklch(0.444 0.011 73.639);
+}
+
+@media (width < 40rem) {
+  :root {
+    --header-height: 3.75rem;
+  }
 }
 
 @layer base {
@@ -93,4 +100,37 @@
 /* Keeps content clear of the notch, rounded corners and home indicator: index.html asks for the full screen. */
 @utility safe-area {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/*
+ * The header of the cashier on a small screen: always in sight, except where it would take too much of the height, as on a phone
+ * on its side. Above it, the notch. Below what covers the page: the cart above the keyboard, and the windows.
+ */
+@utility sticky-header {
+  @media (width < 64rem) and (height >= 30rem) {
+    position: sticky;
+    top: env(safe-area-inset-top);
+    z-index: 15;
+    height: var(--header-height);
+    padding-block: 0 !important;
+    background: var(--background);
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset-inline: 0;
+      bottom: 100%;
+      height: env(safe-area-inset-top);
+      background: inherit;
+    }
+  }
+}
+
+/* Where what is sticky stops: just below that header, or at the top of the screen when it is not there. */
+@utility top-under-header {
+  top: env(safe-area-inset-top);
+
+  @media (width < 64rem) and (height >= 30rem) {
+    top: calc(env(safe-area-inset-top) + var(--header-height));
+  }
 }

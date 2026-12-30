@@ -23,7 +23,8 @@ export function followOperator(before: OperatorContact, ago: number | null | und
   const seenAt = at - ago
   if (ago > AWAY_MS) return { state: 'away', seenAt, ago }
   if (before.state !== 'away' && before.state !== 'unsteady') return { state: 'here', seenAt, ago }
-  const since = seenAt - before.seenAt
+  // The clock of this device may have been set back in the meantime.
+  const since = Math.abs(seenAt - before.seenAt)
   if (since <= SAME_MS) return { ...before, ago }
   return { state: since <= AWAY_MS ? 'here' : 'unsteady', seenAt, ago }
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { Info, Search, TriangleAlert, X } from '@lucide/vue'
+import { Hourglass, Info, Search, TriangleAlert, X } from '@lucide/vue'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
@@ -8,6 +9,7 @@ import type { TrackedOrder } from '../delivery'
 import { useHiddenRows } from '../hidden-rows'
 import { useLocalStore, useSync } from '../injection'
 import { useKeyboardArea } from '../keyboard-area'
+import { useLasting } from '../lasting'
 import { useLive } from '../live'
 import { useMinute } from '../minute'
 import { byUrgency, findOrders, ofEvening } from '../order-search'
@@ -20,12 +22,15 @@ import StorageProblem from './StorageProblem.vue'
 
 /** On the screen at first, and added each time: there can be hundreds. */
 const PAGE = 30
+const SLOW_MS = 1000
 
 /** Undefined when there is none. */
 const props = defineProps<{ eveningId: string | undefined }>()
 const store = useLocalStore()
 const { status, operator } = useSync()
 const orders = useLive(store.trackedOrders)
+/** The device does not answer: an empty screen would look like no orders. */
+const slow = useLasting(() => !orders.value, SLOW_MS)
 const state = useLive(store.syncState)
 const now = useMinute()
 
@@ -38,6 +43,20 @@ const lists = computed(() => byUrgency(ofEvening(orders.value ?? [], props.eveni
 const found = computed(() => (searching.value ? findOrders([...lists.value.open, ...lists.value.delivered], typed.value) : lists.value[view.value]))
 const visible = computed(() => found.value.slice(0, shown.value))
 const freshness = computed(() => state.value && freshnessText(status.value, state.value.syncedAt, operator.value, now.value))
+
+// Read aloud when a warning starts, ends or becomes another one, and not when the time in it moves on.
+const announcement = ref('')
+let warned = false
+watch(
+  () => freshness.value?.kind,
+  (kind) => {
+    // A short wait, which says nothing yet.
+    if (!freshness.value || kind === 'waiting') return
+    const { warn, text } = freshness.value
+    if (warn || warned) announcement.value = text
+    warned = warn
+  },
+)
 
 const box = useTemplateRef<HTMLElement>('box')
 const hidden = useHiddenRows(box, () => visible.value)
@@ -72,12 +91,21 @@ function read(order: TrackedOrder) {
 </script>
 
 <template>
-  <StorageProblem v-if="!orders" />
+  <template v-if="!orders">
+    <StorageProblem />
+    <Alert v-if="slow && status !== 'storage'" class="mb-6">
+      <Hourglass aria-hidden="true" />
+      <AlertDescription>
+        Sto ancora leggendo gli ordini: aspetta. Se non cambia nulla, chiudi l'app e riaprila, senza mai eliminarla.
+      </AlertDescription>
+    </Alert>
+  </template>
   <section v-else aria-labelledby="order-list-title" class="mb-4 flex flex-col gap-2 lg:mb-0 lg:min-h-0 lg:grow">
     <h2 id="order-list-title" class="sr-only">Ordini della serata</h2>
-    <div class="sticky top-0 z-10 -mx-6 -mt-3 flex flex-wrap gap-2 bg-background px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-1 lg:static lg:m-0 lg:p-0">
-      <div role="search" class="relative w-full min-w-0 md:w-auto md:grow">
-        <Search aria-hidden="true" class="pointer-events-none absolute top-4 left-4 size-6" />
+    <!-- Below the header, which stays in sight too. On a phone only the search does: there is no room for more. -->
+    <div class="max-md:contents md:max-lg:sticky md:max-lg:top-under-header md:max-lg:z-10 md:max-lg:-mx-6 md:max-lg:-mt-3 md:max-lg:bg-background md:max-lg:px-6 md:max-lg:pt-3 md:max-lg:pb-1 md:flex md:gap-2">
+      <div role="search" class="relative min-w-0 max-md:sticky max-md:top-under-header max-md:z-10 max-md:-mx-6 max-md:-mt-3 max-md:bg-background max-md:px-6 max-md:py-2 md:grow">
+        <Search aria-hidden="true" class="pointer-events-none absolute top-4 left-4 size-6 max-md:top-6 max-md:left-10" />
         <Input
           id="order-search"
           v-model="typed"
@@ -91,7 +119,7 @@ function read(order: TrackedOrder) {
           class="h-14 px-13 text-xl"
           @keydown.enter="($event.target as HTMLElement).blur()"
         />
-        <Button v-if="typed" type="button" variant="ghost" size="icon" class="absolute top-1 right-1 touch-manipulation" aria-label="Cancella la ricerca" @click="clear">
+        <Button v-if="typed" type="button" variant="ghost" size="icon" class="absolute top-1 right-1 touch-manipulation max-md:top-3 max-md:right-7" aria-label="Cancella la ricerca" @click="clear">
           <X aria-hidden="true" class="size-6" />
         </Button>
       </div>
@@ -113,11 +141,11 @@ function read(order: TrackedOrder) {
     <!-- As tall whatever it says, so the orders stay where they are. -->
     <p
       v-if="freshness"
-      role="status"
-      :class="['flex h-13 shrink-0 items-center gap-2 rounded-md px-2 text-base leading-5 md:h-8', freshness.warn && 'bg-note font-bold']"
+      :class="['flex h-17 shrink-0 items-center gap-2 rounded-md px-2 text-base leading-5 max-[23rem]:h-22 md:h-8', freshness.warn && 'bg-note font-bold']"
     >
       <component :is="freshness.warn ? TriangleAlert : Info" aria-hidden="true" class="size-5 shrink-0" />{{ freshness.text }}
     </p>
+    <p role="status" class="sr-only">{{ announcement }}</p>
 
     <div ref="box" class="relative -mx-1 grow px-1 lg:min-h-0 lg:basis-0 lg:overflow-y-auto" :style="keyboard && { paddingBottom: '50vh' }">
       <p v-if="searching && found.length > 0" role="status" class="sr-only">{{ found.length === 1 ? '1 ordine trovato' : `${found.length} ordini trovati` }}</p>

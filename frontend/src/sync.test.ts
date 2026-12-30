@@ -191,9 +191,9 @@ describe('when the server no longer knows the cursor', () => {
     answer(news(4))
 
     // Interrupted there, it starts over.
-    const reopened = createServer(conflict, restored())
+    const reopened = createServer(restored())
     await openApp(reopened, store).idleFor(3000)
-    expect(reopened.cursors).toEqual([3, 0])
+    expect(reopened.cursors).toEqual([0])
     expect(await listed(store)).toEqual([['Bibite', 'Cola 300']])
   })
 
@@ -201,7 +201,7 @@ describe('when the server no longer knows the cursor', () => {
     ['refuses every cursor', conflict],
     ['has lost the price list too', news(0)],
   ])('a server that %s is reported, without insisting nor losing the price list', async (_case, reply) => {
-    const server = createServer(drinks, conflict, reply, conflict, reply)
+    const server = createServer(drinks, conflict, reply, reply)
     const { sync, store, clock, idleFor } = openApp(server)
     await idleFor(3000)
 
@@ -212,7 +212,7 @@ describe('when the server no longer knows the cursor', () => {
     await idleFor(6000)
 
     expect(sync.status.value).toBe('failing')
-    expect(server.cursors).toEqual([0, 3, 0, 3, 0])
+    expect(server.cursors).toEqual([0, 3, 0, 0])
     expect(await listed(store)).toEqual([['Bibite', 'Acqua 100', 'Birra 450']])
   })
 })

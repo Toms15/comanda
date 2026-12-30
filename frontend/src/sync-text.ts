@@ -33,7 +33,7 @@ const day = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-
 
 /** «20:41», with the day if it is not today. */
 export function formatSyncTime(at: number, now: number): string {
-  return day.format(at) === day.format(now) ? time.format(at) : `${day.format(at)}, ${time.format(at)}`
+  return isToday(at, now) ? time.format(at) : `${day.format(at)}, ${time.format(at)}`
 }
 
 /** What the cashier reads about the operator. `warn`: they have not been heard of for too long. */
@@ -51,18 +51,29 @@ const HOUR = 3_600_000
 function longAgo(ago: number, at: number, now: number): string {
   if (ago < 60_000) return `${Math.floor(ago / 1000)} s fa`
   if (ago < HOUR) return `${Math.floor(ago / 60_000)} min fa`
-  return day.format(at) === day.format(now) ? `alle ${time.format(at)}` : `il ${day.format(at)}`
+  return isToday(at, now) ? `alle ${time.format(at)}` : `il ${day.format(at)}`
 }
 
+/** `kind` changes only when there is something else to say, and not with the time. */
+export type Freshness = { kind: 'never' | 'waiting' | 'unsynced' | 'away' | 'fresh'; text: string; warn: boolean }
+
 /** Whether the states of the orders can be trusted, and since when they are what they are. */
-export function freshnessText(status: SyncStatus, syncedAt: number | null, operator: OperatorContact, now: number): { text: string; warn: boolean } {
-  if (syncedAt === null) return { text: 'Gli stati di preparazione non sono ancora arrivati dal server.', warn: true }
-  const since = formatSyncTime(syncedAt, now)
-  if (status === 'waiting') return { text: `Stati di preparazione delle ${since}. Controllo se sono cambiati…`, warn: false }
-  const without = status === 'offline' ? 'Senza rete' : 'Senza sincronizzazione'
-  if (status !== 'online') return { text: `${without} gli stati di preparazione possono non essere aggiornati: risalgono alle ${since}.`, warn: true }
-  if (operator.state === 'away') {
-    return { text: `L'operatore non è collegato: i suoi stati risalgono alle ${formatSyncTime(operator.seenAt, now)}.`, warn: true }
+export function freshnessText(status: SyncStatus, syncedAt: number | null, operator: OperatorContact, now: number): Freshness {
+  if (syncedAt === null) return { kind: 'never', text: 'Gli stati di preparazione non sono ancora arrivati dal server.', warn: true }
+  if (status === 'waiting') {
+    return { kind: 'waiting', text: `Stati di preparazione ${ofTime(syncedAt, now)}. Controllo se sono cambiati…`, warn: false }
   }
-  return { text: `Stati di preparazione aggiornati alle ${since}.`, warn: false }
+  if (status !== 'online') {
+    const without = status === 'offline' ? 'Senza rete' : 'Senza sincronizzazione'
+    return { kind: 'unsynced', text: `${without} gli stati di preparazione possono non essere aggiornati: risalgono ${atTime(syncedAt, now)}.`, warn: true }
+  }
+  if (operator.state === 'away') {
+    return { kind: 'away', text: `L'operatore non è collegato: i suoi stati risalgono ${atTime(operator.seenAt, now)}.`, warn: true }
+  }
+  return { kind: 'fresh', text: `Stati di preparazione aggiornati ${atTime(syncedAt, now)}.`, warn: false }
 }
+
+const isToday = (at: number, now: number) => day.format(at) === day.format(now)
+/** «alle 20:41», or «al 14/08, 20:41». */
+const atTime = (at: number, now: number) => `${isToday(at, now) ? 'alle' : 'al'} ${formatSyncTime(at, now)}`
+const ofTime = (at: number, now: number) => `${isToday(at, now) ? 'delle' : 'del'} ${formatSyncTime(at, now)}`

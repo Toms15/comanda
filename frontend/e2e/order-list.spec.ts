@@ -3,6 +3,7 @@ import { closeOtherDevices, openAdmin } from './admin'
 import { cart, confirmation, confirmButton, nameField, openCashier, setKeyboard, simulateKeyboard, tile, unique } from './cashier'
 import { login } from './login'
 import { openKitchen, type Example, type Stocked } from './kitchen'
+import { freeDatabase, keepDatabaseBusy } from './offline'
 
 test.afterEach(closeOtherDevices)
 
@@ -41,13 +42,16 @@ for (const [device, viewport] of DEVICES) {
     await cart(page).getByRole('button', { name: '100', exact: false }).last().click()
     await expect(cart(page)).toContainText('corretto')
     await page.locator('ul button.text-left').nth(20).scrollIntoViewIfNeeded()
-    // Back to the top on a small screen, where the way to the list is.
-    await page.getByRole('button', { name: 'Ordini', exact: true }).scrollIntoViewIfNeeded()
     // The windows and the pauses after them are over.
     await page.waitForTimeout(600)
     const before = await till(page)
+    const scrolled = await page.evaluate(() => scrollY)
+    if (viewport.width < 1024) expect(scrolled).toBeGreaterThan(300)
 
+    // Always one tap away, wherever the page is.
+    await expect(page.getByRole('button', { name: 'Ordini', exact: true })).toBeInViewport({ ratio: 1 })
     await toList(page)
+    expect(await page.evaluate(() => scrollY)).toBe(0)
     await expect(rows(page)).toHaveCount(1)
     await expect(cart(page)).toBeHidden()
     await search(page).fill('57')
@@ -78,6 +82,127 @@ test('what the operator says while the list is open is still news on the way bac
   await toSale(page)
   await expect(page.locator('[data-news]')).toContainText('30 pezzi pronti')
 })
+
+for (const [device, viewport] of DEVICES.slice(1)) {
+  test(`on ${device} the way back to the sale and the search stay in sight down the list, and cover nothing`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await openStand(page, Array.from({ length: 30 }, () => ({})))
+    await toList(page)
+    await rows(page).last().scrollIntoViewIfNeeded()
+    const back = page.getByRole('button', { name: 'Vendita' })
+    await expect(back).toBeInViewport({ ratio: 1 })
+    await expect(search(page)).toBeInViewport({ ratio: 1 })
+    const [header, field] = [(await page.getByRole('banner').boundingBox())!, (await search(page).boundingBox())!]
+    expect(field.y).toBeGreaterThanOrEqual(header.y + header.height)
+    // On a phone most of the screen is left to the orders.
+    expect(field.y + field.height).toBeLessThan(viewport.height * 0.17)
+    await rows(page).last().getByRole('button').click()
+    await expect(detail(page)).toBeVisible()
+    // Behind the window, not above it.
+    const above = await page.evaluate(() => document.elementFromPoint(60, 30)!.closest('header'))
+    expect(above).toBeNull()
+    await page.keyboard.press('Escape')
+    await expect(detail(page)).toBeHidden()
+
+    await search(page).fill('1')
+    await toSale(page)
+    // News about the products stay below the header.
+    await page.locator('ul button.text-left').first().scrollIntoViewIfNeeded()
+    await page.evaluate(() => scrollTo(0, 500))
+    const news = (await page.locator('[data-news]').boundingBox())!
+    expect(news.y).toBeGreaterThanOrEqual(header.height)
+  })
+
+  test(`on ${device} the cart above the keyboard is not covered by the header`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await simulateKeyboard(page)
+    await openStand(page)
+    await tile(page, PRODUCT).click()
+    await nameField(page).click()
+    await setKeyboard(page, 400, 0)
+    await expect.poll(async () => (await cart(page).getByRole('heading').boundingBox())!.y).toBeLessThan(60)
+    expect(await cart(page).getByRole('heading').evaluate((title) => {
+      const { x, y, height } = title.getBoundingClientRect()
+      return title.contains(document.elementFromPoint(x + 5, y + height / 2))
+    })).toBe(true)
+  })
+}
+
+test('with the keys the focus stays on what was pressed, and no field takes it by itself', async ({ page }) => {
+  await openStand(page, [{ number: 57 }])
+  const focused = () => page.evaluate(() => document.activeElement!.textContent!.trim())
+  for (const name of ['Ordini', 'Vendita']) {
+    await page.getByRole('button', { name, exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true')
+    expect(await focused()).toBe(name)
+  }
+  // Leaving a field closes its keyboard, however the button was pressed.
+  await nameField(page).focus()
+  await page.getByRole('button', { name: 'Ordini', exact: true }).evaluate((button: HTMLElement) => button.click())
+  expect(await page.evaluate(() => document.activeElement!.matches('input'))).toBe(false)
+})
+
+test('if the device does not answer, the list says so instead of looking empty', async ({ page }) => {
+  await openStand(page, [{ number: 57 }])
+  await expect(tile(page, PRODUCT)).toBeVisible()
+  await keepDatabaseBusy(page)
+  await toList(page)
+  await expect(page.getByRole('alert')).toContainText('Sto ancora leggendo gli ordini')
+  // Once the sync has given up too.
+  await expect(page.getByRole('alert')).toContainText('I dati di questo dispositivo non si aprono', { timeout: 15_000 })
+  await expect(page.getByRole('alert')).toHaveCount(1)
+  await freeDatabase(page)
+  await expect(rows(page)).toHaveCount(1)
+})
+
+for (const width of [390, 375, 320]) {
+  test(`${width} px wide, the notice about the states always fits its box and moves nothing`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const kitchen = await openStand(page, [{ number: 57 }])
+    await toList(page)
+    const notice = page.getByText(/^(Stati di preparazione|Senza rete|L'operatore non è collegato)/).and(page.locator(':not([role=status])'))
+    const spoken = page.getByRole('region', { name: 'Ordini della serata' }).getByRole('status')
+    const check = async (text: RegExp) => {
+      await expect(notice).toHaveText(text, { timeout: 5000 })
+      expect(await notice.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeLessThanOrEqual(0)
+      return (await notice.boundingBox())!.height
+    }
+    // The header is always one row high, also with «Aggiorna» in place of the name, as in `UpdateButton.vue`.
+    const outside = await page.getByRole('banner').evaluate((header) => {
+      const last = [...header.querySelectorAll('button')].at(-1)!
+      const update = last.cloneNode() as HTMLElement
+      update.textContent = 'Aggiorna'
+      Object.assign(update.style, { paddingInline: '0.75rem', fontSize: '1rem', borderWidth: '2px' })
+      const user = last.previousElementSibling!
+      const before = [...user.childNodes]
+      user.classList.remove('truncate')
+      user.replaceChildren(update)
+      const { bottom, right } = header.getBoundingClientRect()
+      const out = [...header.querySelectorAll('button')].filter((button) => {
+        const box = button.getBoundingClientRect()
+        return box.bottom > bottom || box.right > right || box.top < 0
+      })
+      user.replaceChildren(...before)
+      user.classList.add('truncate')
+      return out.length
+    })
+    expect(outside).toBe(0)
+    const height = await check(/aggiornati alle/)
+    await expect(spoken).toHaveText('')
+    kitchen.operatorSeenAgo = 40 * 3_600_000
+    expect(await check(/risalgono al \d\d\/\d\d, \d\d:\d\d/)).toBe(height)
+    await expect(spoken).toContainText("L'operatore non è collegato")
+    kitchen.offline = true
+    expect(await check(/risalgono alle/)).toBe(height)
+    await expect(spoken).toContainText('Senza rete')
+    // The longest, with the date of another day.
+    await page.clock.setFixedTime(Date.now() + 86_400_000)
+    await toSale(page)
+    await toList(page)
+    expect(await check(/risalgono al \d\d/)).toBe(height)
+  })
+}
 
 test('a nervous finger on the way to the list stays there', async ({ page }) => {
   await openStand(page, [{ number: 57 }])
@@ -186,7 +311,7 @@ test('how far an order has got follows the answers, on the confirmation, in the 
   const place = await next.boundingBox()
   await toList(page)
   await expect(rows(page)).toContainText('In coda')
-  await expect(page.getByText(/Senza rete gli stati di preparazione possono non essere aggiornati: risalgono alle \d\d:\d\d/)).toBeVisible()
+  await expect(page.getByText(/Senza rete gli stati di preparazione possono non essere aggiornati: risalgono alle \d\d:\d\d/).first()).toBeVisible()
 
   kitchen.offline = false
   await expect(rows(page)).toContainText('Sul server', { timeout: 15_000 })
