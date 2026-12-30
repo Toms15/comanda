@@ -113,6 +113,21 @@ for (const [device, viewport] of DEVICES.slice(1)) {
     expect(news.y).toBeGreaterThanOrEqual(header.height)
   })
 
+  test(`on ${device} going back with the keys, what has the focus is never under the header`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await openStand(page, Array.from({ length: 30 }, () => ({})))
+    await toList(page)
+    await rows(page).last().getByRole('button').focus()
+    for (let step = 0; step < 29; step++) {
+      await page.keyboard.press('Shift+Tab')
+      const covered = await page.evaluate(() => {
+        const { left, top, bottom } = document.activeElement!.getBoundingClientRect()
+        return [top + 2, bottom - 2].some((y) => !document.activeElement!.contains(document.elementFromPoint(left + 20, y)))
+      })
+      expect(covered, `step ${step}`).toBe(false)
+    }
+  })
+
   test(`on ${device} the cart above the keyboard is not covered by the header`, async ({ page }) => {
     await page.setViewportSize(viewport)
     await simulateKeyboard(page)

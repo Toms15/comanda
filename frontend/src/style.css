@@ -126,6 +126,13 @@
   }
 }
 
+/* What the keyboard focuses must not end up under that header, nor under the search or the news that stop just below it. */
+@media (width < 64rem) and (height >= 30rem) {
+  :root:has(.sticky-header) {
+    scroll-padding-top: calc(env(safe-area-inset-top) + var(--header-height) + 5rem);
+  }
+}
+
 /* Where what is sticky stops: just below that header, or at the top of the screen when it is not there. */
 @utility top-under-header {
   top: env(safe-area-inset-top);
