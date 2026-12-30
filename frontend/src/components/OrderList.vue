@@ -208,6 +208,6 @@ function read(order: TrackedOrder) {
       <Button as-child variant="outline"><RouterLink to="/prova-qr">Prova lettura QR</RouterLink></Button>
     </div>
 
-    <OrderDetail :open="reading" :order="detail" :selling="selling" @close="reading = false" @redo="(order) => emit('redo', order)" />
+    <OrderDetail :open="reading" :order="detail" :serving="eveningId !== undefined" :selling="selling" @close="reading = false" @redo="(order) => emit('redo', order)" />
   </section>
 </template>

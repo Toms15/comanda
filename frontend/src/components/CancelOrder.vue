@@ -41,7 +41,7 @@ watch(
 watch(() => !!props.order.cancellation, (cancelled) => cancelled && props.open && !busy.value && emit('close'))
 
 const delivered = computed(() => props.order.status === 'delivered')
-const advice = computed(() => adviseRestock(props.order, sync.status.value, sync.operator.value))
+const advice = computed(() => adviseRestock(props.order, sync.slow.value ? 'offline' : sync.status.value, sync.operator.value))
 const restock = computed({ get: () => picked.value ?? advice.value.restock, set: (value: boolean | null) => (picked.value = value) })
 /** Whatever changes by itself has to be read before it can be confirmed. */
 const settling = useSettling(() => props.open, () => `${props.order.status} ${advice.value.why}`, 700)
@@ -85,10 +85,9 @@ async function cancel() {
         <FieldLabel for="cancel-reason">Motivo, facoltativo</FieldLabel>
         <Input id="cancel-reason" v-model="reason" autocomplete="off" enterkeyhint="done" :maxlength="MAX_REASON_LENGTH" @keydown.enter="($event.target as HTMLElement).blur()" />
       </Field>
-      <p class="min-h-21 leading-7">
-        <template v-if="delivered">I prodotti non tornano a scorta. Se il cliente ha ancora il foglietto n. {{ order.number }}, ritiralo.</template>
-        <template v-else><strong>Ritira il foglietto n. {{ order.number }} e restituisci {{ amount }}.</strong></template>
-        L'annullamento è definitivo.
+      <p class="min-h-28 leading-7 sm:min-h-21">
+        <template v-if="delivered">I prodotti non tornano a scorta. Se il cliente ha ancora il foglietto n. {{ order.number }}, ritiralo. <strong>L'annullamento e la scelta sui soldi non si possono più cambiare.</strong></template>
+        <template v-else><strong>Ritira il foglietto n. {{ order.number }} e restituisci {{ amount }}.</strong> L'annullamento è definitivo.</template>
       </p>
       <SavingProblem :slow="slow" :failed="failed" />
       <DialogFooter :inert="settling || busy">

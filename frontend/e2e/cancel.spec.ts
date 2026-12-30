@@ -233,6 +233,121 @@ test('while the order becomes cancelled, a tap meant to start it confirms nothin
   await expect(card).toHaveCount(0)
 })
 
+for (const [name, side, known] of [['Ho visto', 0.75, true], ["L'ho già consegnato", 0.25, true], ['Ho visto', 0.75, false], ["L'ho già consegnato", 0.25, false]] as const) {
+  test(`a second tap in the same place never presses «${name}» of a cancelled order that has slid there, ${known ? 'already known' : 'just cancelled'}`, async ({ page }) => {
+    const long: Example = { lines: [['Uno', 1], ['Due', 1], ['Tre', 1]] }
+    const kitchen = await openKitchen(page, [long, known ? { cancelled: {}, lines: [['Uno', 1]] } : {}, { status: 'preparing' }])
+    const start = page.getByRole('button', { name: 'Inizia il n. 1' })
+    if (!known) {
+      kitchen.cancel(2)
+      await expect(cards(page, 'Cliente 2')).toContainText('Annullato', { timeout: 5000 })
+    }
+    await expect(page.getByRole('button', { name: /^Ho visto/ })).not.toHaveAttribute('aria-disabled', 'true')
+    const box = (await start.boundingBox())!
+    const [x, y] = [box.x + box.width * side, box.y + box.height / 2]
+    await page.mouse.click(x, y)
+    await page.waitForTimeout(420)
+    // It has to be the button that is there now, or the tap would prove nothing.
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('button')?.textContent, [x, y])).toContain(name)
+    await page.mouse.click(x, y)
+    // The card of an order that has not moved answers at once.
+    await page.getByRole('button', { name: 'È pronto il n. 3' }).click({ timeout: 300 })
+    await expect(page.getByRole('region', { name: 'Pronti' })).toContainText('Cliente 3', { timeout: 400 })
+    await page.waitForTimeout(900)
+    await expect(cards(page, 'Cliente 2')).toContainText('Non prepararlo')
+    await expect(page.getByRole('button', { name: /^Ho visto/ })).toBeVisible()
+    expect(kitchen.sent.filter(({ type }) => type === 'order.status').map(({ data }) => data.status)).toEqual(['preparing', 'ready'])
+  })
+}
+
+/** For how long, from when this text is on the screen, the button cannot be pressed. */
+const waitOf = (page: Page, text: string, name: string) =>
+  page.evaluate(
+    ([text, name]) =>
+      new Promise<number>((resolve) => {
+        let from = 0
+        const look = () => {
+          const button = [...document.querySelectorAll('button')].find(({ textContent }) => textContent!.startsWith(name!))
+          const shown = document.body.innerText.includes(text!)
+          if (shown && !from) from = performance.now()
+          if (shown && button && !button.closest('[inert], [aria-disabled="true"]')) resolve(performance.now() - from)
+          else requestAnimationFrame(look)
+        }
+        look()
+      }),
+    [text, name],
+  )
+
+test('an order that becomes cancelled where it is has to be read for a second', async ({ page }) => {
+  const kitchen = await openKitchen(page, [{}])
+  await expect(page.getByRole('button', { name: 'Inizia il n. 1' })).toBeVisible()
+  const wait = waitOf(page, 'Non prepararlo', 'Ho visto')
+  kitchen.cancel(1)
+  expect(await wait).toBeGreaterThan(850)
+})
+
+test('what changes in the window that cancels has to be read before it can be confirmed', async ({ page }) => {
+  const kitchen = await openStand(page, [{ number: 57 }])
+  await toList(page)
+  await openDetail(page, 'Cliente 1')
+  await askToCancel(page)
+  await expect(dialog(page)).toContainText('Proposta: sì')
+  await page.waitForTimeout(900)
+  const wait = waitOf(page, "l'operatore lo sta già preparando", 'Torna indietro')
+  kitchen.status(1, 'preparing')
+  expect(await wait).toBeGreaterThan(600)
+})
+
+test('a server that does not answer is soon taken for one that is not there', async ({ page }) => {
+  const kitchen = await openStand(page, [{ number: 57 }])
+  await toList(page)
+  await openDetail(page, 'Cliente 1')
+  await askToCancel(page)
+  await expect(button(page, 'Sì, tornano a scorta')).toHaveAttribute('aria-pressed', 'true')
+  kitchen.silent = true
+  // The next attempt and the 3 seconds it is given, while the attempt itself goes on for 10.
+  await expect(button(page, 'No')).toHaveAttribute('aria-pressed', 'true', { timeout: 7500 })
+  await expect(dialog(page)).toContainText('senza rete')
+  kitchen.silent = false
+  await expect(button(page, 'Sì, tornano a scorta')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 })
+})
+
+for (const [device, viewport] of DEVICES) {
+  test(`on ${device} the cashier is told that what is said of the money is for good, and nothing moves`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    const kitchen = await openStand(page, [{ number: 57 }, { number: 58, status: 'delivered', cancelled: { restock: true } }])
+    await toList(page)
+    await openDetail(page, 'Cliente 1')
+    await askToCancel(page)
+    await page.waitForTimeout(900)
+    const places = () => Promise.all([cancelButton(page).boundingBox(), dialog(page).getByLabel('Motivo').boundingBox()])
+    const before = await places()
+    kitchen.status(1, 'delivered')
+    await expect(dialog(page)).toContainText("L'annullamento e la scelta sui soldi non si possono più cambiare.", { timeout: 6000 })
+    expect(await places()).toEqual(before)
+    await page.waitForTimeout(800)
+    await button(page, 'Torna indietro').click()
+    await page.waitForTimeout(600)
+    await button(page, 'Chiudi').last().click()
+    await tab(page, 'Annullati').click()
+    await openDetail(page, 'Cliente 2')
+    await button(page, 'Verifica i soldi').click()
+    await expect(dialog(page)).toContainText('Dopo la conferma questa scelta non si può più cambiare.')
+    await button(page, 'Soldi restituiti').click()
+  })
+}
+
+test('with no evening open, doing an order again asks to open one, and speaks of no order in progress', async ({ page }) => {
+  await openKitchen(page, [{ number: 57, cancelled: {}, status: 'delivered' }], { role: 'cashier', evening: false })
+  await expect(page.getByRole('heading', { name: 'Apri la serata' })).toBeVisible()
+  await toList(page)
+  await tab(page, 'Annullati').click()
+  await openDetail(page, 'Cliente 1')
+  await expect(dialog(page)).toContainText('Per rifarlo apri prima una serata in «Vendita».')
+  await expect(dialog(page)).not.toContainText('ordine in corso')
+  await expect(button(page, "Rifai l'ordine")).toBeDisabled()
+})
+
 test('the operator can say that a cancelled order had been handed over, and correct it', async ({ page }) => {
   const kitchen = await openKitchen(page, [{ status: 'ready' }])
   kitchen.cancel(1)

@@ -14,6 +14,7 @@ import type { OperatorContact } from './operator-contact'
 import { toPrepare } from './preparation'
 import { movementsOf } from './stock'
 import type { SyncStatus } from './sync'
+import { readSyncPage, type SyncPage } from './sync-page'
 import { category, createDatabase, createDevice, createServer, news, openApp, product } from './sync-fakes'
 
 const uuid = () => crypto.randomUUID() as string
@@ -292,6 +293,74 @@ describe('the operator', () => {
     expect(await seen()).toBe(true)
     await openApp(createServer({ status: 409 }, news(4, [...list, entry(create), entry(cancel(id, { restock: false }))])), store).idleFor(3000)
     expect(await seen()).toBe(true)
+  })
+
+  describe('on a device that has never received anything', () => {
+    const [before, tonight] = [uuid(), uuid()]
+    const evening = (id: string) => operation(id, 'evening.open', 'cashier', { first_number: 1 })
+    const [opened, openedTonight] = [evening(before), evening(tonight)]
+    const saleIn = (eveningId: string, number: number) =>
+      operation(uuid(), 'order.create', 'cashier', { evening_id: eveningId, number, customer: 'Mario', lines: [{ product_id: 1, name: 'Salamella', price_cents: 550, quantity: 1 }] })
+    const cancelled = (order: Operation) => cancel(order.id, { restock: false })
+    /** The numbers of the cancelled orders the operator still has to see. */
+    const told = async (store: LocalStore) => (await store.orders()).filter(({ cancellation }) => cancellation && !cancellation.seen).map(({ number }) => number)
+    const page = (from: number, operations: Operation[], more = false) => ({ entries: operations.map(entry), cursor: from + operations.length, more }) as unknown as SyncPage
+
+    test('those of the past evenings count as seen, also over more pages, and those of this one do not', async () => {
+      const [old, mine] = [saleIn(before, 1), saleIn(tonight, 2)]
+      const store = createDevice('operator')
+      await store.applyPage(0, page(0, [opened, old, cancelled(old)], true), 1000)
+      await store.applyPage(3, page(3, [openedTonight, mine, cancelled(mine)]), 9000)
+      expect(await told(store)).toEqual([2])
+    })
+
+    test('also if it has to start over before the end, as after a restored backup', async () => {
+      const [old, mine] = [saleIn(before, 1), saleIn(tonight, 2)]
+      const store = createDevice('operator')
+      await store.applyPage(0, page(0, [opened, old], true), 1000)
+      await store.doubtServer()
+      await store.rebuild(2, page(0, [opened, openedTonight, old, mine, cancelled(old), cancelled(mine)]), 5000)
+      // Without a price list nothing of the page is saved.
+      expect(await store.orders()).toHaveLength(1)
+      const whole = page(0, [opened, openedTonight, old, mine, cancelled(old), cancelled(mine)])
+      await store.rebuild(2, { ...whole, entries: [...readSyncPage(news(2, list).data, 0)!.entries, ...whole.entries] }, 6000)
+      expect(await told(store)).toEqual([2])
+    })
+
+    test('one cancelled later is told, whatever its evening', async () => {
+      const old = saleIn(before, 1)
+      const store = createDevice('operator')
+      await receive(store, ...[opened, old, openedTonight].map(entry))
+      await receive(store, entry(cancelled(old)))
+      expect(await told(store)).toEqual([1])
+      await receive(store)
+      expect(await told(store)).toEqual([1])
+    })
+
+    test.each<[string, () => Operation[]]>([
+      ['no evening is known', () => []],
+      ['the evening of the order is not known', () => [openedTonight]],
+      ['it is the only one', () => [opened]],
+    ])('in doubt they are told: %s', async (_case, evenings) => {
+      const old = saleIn(before, 1)
+      const store = createDevice('operator')
+      await receive(store, ...[...evenings(), old, cancelled(old)].map(entry))
+      expect(await told(store)).toEqual([1])
+    })
+
+    test('if it was interrupted for long, or the operator has already worked on the order, they are told', async () => {
+      const old = saleIn(before, 1)
+      const late = createDevice('operator')
+      await late.applyPage(0, page(0, [opened, old], true), 1000)
+      await late.applyPage(2, page(2, [openedTonight, cancelled(old)]), 62_000)
+      expect(await told(late)).toEqual([1])
+
+      const worked = createDevice('operator')
+      await worked.applyPage(0, page(0, [opened, old], true), 1000)
+      await worked.moveOrder(old.id, 'new', 'preparing')
+      await worked.applyPage(2, page(2, [openedTonight, cancelled(old)]), 2000)
+      expect(await told(worked)).toEqual([1])
+    })
   })
 
   test('a tap meant for an order to prepare does not move one just cancelled', async () => {

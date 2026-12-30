@@ -16,9 +16,9 @@ export type Stocked = { name: string; quantity?: number; threshold?: number; sta
 
 /**
  * An operator's device whose server only has these orders, numbered from 1: so nothing arrives from the other tests.
- * It accepts what it is sent, until `offline` says otherwise.
+ * It accepts what it is sent, until `offline` says otherwise. With `silent` it never answers.
  */
-export async function openKitchen(page: Page, examples: Example[], { stock = [], pageSize = Infinity, role = 'operator' }: { stock?: Stocked[]; pageSize?: number; role?: string } = {}) {
+export async function openKitchen(page: Page, examples: Example[], { stock = [], pageSize = Infinity, role = 'operator', evening = true }: { stock?: Stocked[]; pageSize?: number; role?: string; evening?: boolean } = {}) {
   const products = [...new Set([...stock.map(({ name }) => name), ...examples.flatMap(({ lines = [['Salamella', 1]] }) => lines.map(([name]) => name))])]
   const now = Date.now()
   const operation = (id: string, type: string, author: string, at: number, data: object) => ({
@@ -37,7 +37,7 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
     ...stock.flatMap(({ status, expected }, index) =>
       status ? operation(idOf('9', index + 1), 'product.status', 'operator', START, { product_id: index + 1, status, sequence: 1, ...(expected && { expected }) }) : [],
     ),
-    operation(EVENING, 'evening.open', 'cashier', START, { first_number: 1 }),
+    ...(evening ? [operation(EVENING, 'evening.open', 'cashier', START, { first_number: 1 })] : []),
     ...examples.flatMap(({ number: slip, customer, note, status, received = true, minutesAgo = 5, cancelled, lines = [['Salamella', 1]] }, index) => {
       const number = index + 1
       const id = idOf('a', number)
@@ -85,9 +85,11 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
   const correct = (loadId: string, quantity: number) =>
     arrive(operation(crypto.randomUUID(), 'stock.movement', 'operator', Date.now(), { product_id: 1, kind: 'correction', quantity, corrects: loadId }))
   const receive = (id: string) => arrive(operation(crypto.randomUUID(), 'order.received', 'operator', now, { order_id: id }))
-  const kitchen = { offline: false, refuse: false, operatorSeenAgo: 1000 as number | null, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, create, load, mark, correct, reprice }
+  const kitchen = { offline: false, silent: false, refuse: false, operatorSeenAgo: 1000 as number | null, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, create, load, mark, correct, reprice }
   await page.route('**/api/sync', (route) => {
     if (kitchen.offline) return route.abort()
+    // The app gives up by itself.
+    if (kitchen.silent) return
     const { cursor, operations = [] } = route.request().postDataJSON()
     kitchen.sent.push(...operations)
     const ids: string[] = operations.map(({ id }: { id: string }) => id)

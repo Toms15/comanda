@@ -29,6 +29,11 @@ export type Sync = {
   status: Readonly<Ref<SyncStatus>>
   /** Only for the cashier, and true only while the status is `online`: without the server nobody knows. */
   operator: Readonly<Ref<OperatorContact>>
+  /**
+   * The server is taking long to answer, or did the last time: what it said before may no longer be true. The status says so
+   * only when the attempt is given up.
+   */
+  slow: Readonly<Ref<boolean>>
   /** Syncs now, then keeps going. Called again, it drops the attempt in progress and starts over. */
   start: () => void
   stop: () => void
@@ -56,6 +61,7 @@ type Rebuild = { replaces: number; page: SyncPage }
 const INTERVAL = 3000
 const MAX_INTERVAL = 15_000
 const TIMEOUT = 10_000
+const SLOW = 3000
 /** Operations sent in one request. The server takes up to 100. */
 const BLOCK = 50
 
@@ -63,6 +69,7 @@ const BLOCK = 50
 export function createSync({ send, store, exclusive, clock }: Options): Sync {
   const status = shallowRef<SyncStatus>('waiting')
   const operator = shallowRef<OperatorContact>({ state: 'unknown' })
+  const slow = shallowRef(false)
   let running: AbortController | null = null
   let wake = () => {}
   let again = false
@@ -87,8 +94,14 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       const operations = await store.pending(BLOCK)
       const [first] = operations
       blame = 'offline'
+      const askedAt = clock.now()
+      void clock.sleep(SLOW, attempt.signal).then(() => {
+        if (!attempt.signal.aborted && blame === 'offline') slow.value = true
+      })
       const { status, data } = await send({ cursor, types: OPERATION_TYPES, ...(first && { role: first.author, operations }) }, attempt.signal)
       const answeredAt = clock.now()
+      // Only a prompt answer ends it: with a slow network it would go on and off at each attempt.
+      if (answeredAt - askedAt < SLOW) slow.value = false
       if (status === 401 || status === 403) return 'signed-out'
       // The server's log is not the one this cursor comes from. What is on the device stays until the new data is here.
       if (status === 409 && !rebuild) {
@@ -171,6 +184,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
   return {
     status: readonly(status),
     operator: readonly(operator),
+    slow: readonly(slow),
     start() {
       running?.abort()
       running = new AbortController()
@@ -181,6 +195,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       running = null
       // From now on the last outcome says nothing about the present.
       status.value = 'waiting'
+      slow.value = false
     },
     now() {
       again = true

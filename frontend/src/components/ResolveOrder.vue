@@ -57,6 +57,7 @@ async function resolve() {
       <div :inert="settling || busy || !needed" :class="['flex flex-col gap-2', !needed && 'invisible']">
         <h3 id="money-question" class="flex items-end text-xl leading-7 font-semibold">Che fine hanno fatto i soldi?</h3>
         <MoneyChoice v-model="money" :cents="totalCents(order.lines)" />
+        <p class="leading-7 font-semibold">Dopo la conferma questa scelta non si può più cambiare.</p>
       </div>
       <SavingProblem :slow="slow" :failed="failed" />
       <DialogFooter :inert="settling || busy">

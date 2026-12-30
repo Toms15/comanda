@@ -24,7 +24,7 @@ import UnseenCount from './UnseenCount.vue'
 /** Delivered orders on the screen at first, and added each time: there can be hundreds. */
 const DELIVERED = 30
 const SLOW_MS = 4000
-/** A card that has become another one has to be read before its buttons, in the place of the others, can be pressed. */
+/** A cancelled order that has just appeared under the finger, whether it was known or not, has to be read before its buttons can be pressed. */
 const CANCELLED_MS = 1000
 /** The second tap on what closes the stock must not press the order behind it. */
 const SETTLE_MS = 500
@@ -106,9 +106,10 @@ watch(
   () => {
     const own = mine !== null && !byStatus.value[mine.from].some(({ id }) => id === mine!.id)
     if (own) mine = null
-    steady.slid(slidUnder(before, places()), own ? OWN_MOVE_MS : SURPRISE_MS)
+    const slid = slidUnder(before, places())
+    steady.slid(slid, own ? OWN_MOVE_MS : SURPRISE_MS)
     const ids = cancelled.value.map(({ id }) => id)
-    steady.slid(ids.filter((id) => !knownCancelled.has(id)), CANCELLED_MS)
+    steady.slid(ids.filter((id) => !knownCancelled.has(id) || slid.includes(id)), CANCELLED_MS)
     knownCancelled = new Set(ids)
     showBlocked()
   },

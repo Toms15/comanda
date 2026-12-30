@@ -15,8 +15,11 @@ import DeliveryLabel from './DeliveryLabel.vue'
 import OrderNote from './OrderNote.vue'
 import ResolveOrder from './ResolveOrder.vue'
 
-/** `order` is kept while the window goes away. `selling`: there is another order in progress, whose place one done again would take. */
-const props = defineProps<{ open: boolean; order: TrackedOrder | undefined; selling: boolean }>()
+/**
+ * `order` is kept while the window goes away. `serving`: there is an evening open. `selling`: there is another order in progress,
+ * whose place one done again would take.
+ */
+const props = defineProps<{ open: boolean; order: TrackedOrder | undefined; serving: boolean; selling: boolean }>()
 const emit = defineEmits<{ close: []; redo: [order: TrackedOrder] }>()
 const now = useMinute()
 
@@ -63,11 +66,12 @@ const cancelled = computed(() => !!props.order?.cancellation)
         <span>Totale</span>
         <strong class="text-3xl leading-none tabular-nums">{{ formatPrice(totalCents(order.lines)) }} €</strong>
       </p>
-      <p v-if="cancelled" class="text-base leading-snug">
+      <p v-if="cancelled && !serving" class="text-base leading-snug">Per rifarlo apri prima una serata in «Vendita».</p>
+      <p v-else-if="cancelled" class="text-base leading-snug">
         {{ selling ? "Per rifarlo finisci o svuota prima l'ordine in corso in «Vendita»." : 'Se lo rifai usa un foglietto nuovo: i prodotti hanno i prezzi di adesso.' }}
       </p>
       <DialogFooter :inert="settling">
-        <Button v-if="cancelled" type="button" variant="outline" size="lg" class="touch-manipulation" :disabled="selling" @click="emit('redo', order)">Rifai l'ordine</Button>
+        <Button v-if="cancelled" type="button" variant="outline" size="lg" class="touch-manipulation" :disabled="!serving || selling" @click="emit('redo', order)">Rifai l'ordine</Button>
         <Button v-else type="button" variant="outline" size="lg" class="mr-auto touch-manipulation border-2 border-destructive text-destructive" @click="asking = 'cancel'">Annulla l'ordine…</Button>
         <Button type="button" variant="outline" size="lg" class="touch-manipulation" @click="emit('close')">Chiudi</Button>
       </DialogFooter>

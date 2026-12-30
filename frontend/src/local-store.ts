@@ -147,6 +147,9 @@ export type LocalStore = {
   rebuild: (after: number, page: SyncPage, at: number) => Promise<boolean>
 }
 
+/** The first reception takes a few seconds, whatever the number of pages. */
+const FIRST_RECEPTION_MS = 60_000
+
 type Options = { role: () => Role | undefined; now: () => number }
 
 /** Once a version is on the devices it never changes: new tables and indexes go in a new `version()`, which keeps the data. */
@@ -291,9 +294,24 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     await db.queue.bulkAdd([...evenings, ...others].filter(({ id, author }) => author === role() && !known.has(id)))
   }
 
+  /**
+   * On a device that has just received everything for the first time, the cancelled orders of the past evenings are no news.
+   * Those whose evening is not known for sure are still told, and so are those this device has already worked on.
+   */
+  const seePast = async () => {
+    const current = await readCurrentEvening()
+    if (!current) return
+    const device = await db.meta.get('device')
+    const past = new Set((await db.evenings.toArray()).flatMap(({ id, open }) => (open && id !== current.id ? id : [])))
+    const isOver = ({ create, cancel, status }: OrderRow) => !!cancel && !!create && past.has(create.data.evening_id) && status?.device !== device
+    await db.orders.filter(isOver).modify({ cancelSeen: true })
+  }
+
   /** `tell`: what the operator says is news for the cashier. */
   const save = async (page: SyncPage, at: number, tell: boolean) => {
     const news: StockNews[] = []
+    const { syncedAt } = await readSyncState()
+    if (syncedAt === null && (await db.orders.count()) === 0) await db.meta.put(at, 'receiving')
     // In order: the latest entry about the same item wins.
     for (const { type, data } of page.entries) {
       if (type === 'category') await db.categories.put(data)
@@ -304,10 +322,15 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
       const before = await readNews()
       await db.meta.put({ at, items: [...(before && !before.seen ? before.items : []), ...news], seen: false } satisfies NewsBatch, 'stockNews')
     }
-    const { syncedAt } = await readSyncState()
     await db.meta.put({ cursor: page.cursor, syncedAt: page.more ? syncedAt : at }, 'sync')
     // Not before the last page, which may say that they were already confirmed.
-    if (!page.more) await confirmReceived()
+    if (page.more) return
+    await confirmReceived()
+    if (syncedAt !== null) return
+    // Interrupted for long, the operator may have seen, or begun, an order cancelled only later.
+    const since = at - (((await db.meta.get('receiving')) as number | undefined) ?? -Infinity)
+    if (since >= 0 && since <= FIRST_RECEPTION_MS) await seePast()
+    await db.meta.delete('receiving')
   }
 
   return {

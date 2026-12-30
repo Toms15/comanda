@@ -120,6 +120,30 @@ describe('rhythm', () => {
     expect(sync.status.value).toBe('online')
   })
 
+  test('after 3 seconds without an answer the server is slow, until it answers promptly', async () => {
+    const answers = [Promise.withResolvers<object>(), Promise.withResolvers<object>()]
+    const server = createServer(drinks, () => answers[0]!.promise, () => answers[1]!.promise)
+    const { sync, clock, idleFor } = openApp(server)
+    await idleFor(3000)
+    for (const [turn, answer] of answers.entries()) {
+      clock.pass(3000)
+      await vi.waitFor(() => expect(server.open()).toBe(1))
+      await vi.waitFor(() => expect(clock.waits()).toHaveLength(2))
+      clock.pass(2999)
+      await Promise.resolve()
+      expect(sync.slow.value).toBe(turn === 1)
+      clock.pass(1)
+      await vi.waitFor(() => expect(sync.slow.value).toBe(true))
+      expect(sync.status.value).toBe('online')
+      answer.resolve(news(3))
+      // A late answer does not end it.
+      await idleFor(3000)
+      expect(sync.slow.value).toBe(true)
+    }
+    clock.pass(3000)
+    await vi.waitFor(() => expect(sync.slow.value).toBe(false))
+  })
+
   test('back in the foreground it starts at once, dropping a request left hanging', async () => {
     const server = createServer(drinks, 'silent')
     const { sync, clock, idleFor } = openApp(server)
