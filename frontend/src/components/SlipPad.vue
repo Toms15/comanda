@@ -60,7 +60,7 @@ function press({ key }: KeyboardEvent) {
       </DialogHeader>
       <output
         aria-label="Numero scritto"
-        :class="['flex h-16 items-center justify-center rounded-md border-2 border-input text-5xl font-bold tabular-nums', !typed && 'text-muted-foreground opacity-50']"
+        :class="['flex h-16 items-center justify-center rounded-md border-2 border-input text-5xl font-bold tabular-nums', !typed && 'text-muted-foreground/70']"
       >{{ typed || number }}</output>
       <!-- Always as tall, so the keys stay still. -->
       <div class="h-12 leading-6">

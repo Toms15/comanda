@@ -21,8 +21,8 @@ const busy = ref(false)
 async function open() {
   if (busy.value) return
   const typed = firstNumber.value.trim()
-  if (!/^\d{1,5}$/.test(typed) || Number(typed) === 0) {
-    problem.value = 'Scrivi il numero stampato sul primo foglietto, da 1 a 99999.'
+  if (!/^\d{1,6}$/.test(typed) || Number(typed) === 0) {
+    problem.value = 'Scrivi il numero stampato sul primo foglietto, da 1 a 999999.'
     return
   }
   busy.value = true
@@ -57,7 +57,7 @@ async function open() {
               v-model="firstNumber"
               inputmode="numeric"
               autocomplete="off"
-              maxlength="5"
+              maxlength="6"
               class="h-16 text-3xl font-bold tabular-nums"
               :aria-invalid="problem !== null"
               :aria-describedby="problem ? 'first-number-problem' : 'first-number-help'"

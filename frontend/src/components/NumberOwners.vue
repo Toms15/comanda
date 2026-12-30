@@ -18,7 +18,7 @@ const stateOf = ({ status }: Order) => STATUS_TEXT[status].name.toLowerCase()
     <template v-else-if="owners[0]">
       <span class="shrink-0">{{ waiting ? 'È di' : 'Era di' }}</span>
       <span class="min-w-0 truncate">{{ owners[0].customer }}</span>
-      <span class="-ml-1.5 shrink-0">, {{ stateOf(owners[0]) }}</span>
+      <span class="shrink-0">({{ stateOf(owners[0]) }})</span>
     </template>
     <span v-else class="truncate"><slot /></span>
   </p>

@@ -6,7 +6,7 @@ import { freeDatabase, keepDatabaseBusy } from './offline'
 const PRODUCT = 'Salamella'
 const slip = (page: Page) => cart(page).getByRole('button', { name: /Foglietto n\./ })
 const pad = (page: Page) => page.getByRole('dialog', { name: 'Numero del foglietto' })
-const question = (page: Page) => page.getByRole('dialog', { name: /è di un altro ordine aperto/ })
+const question = (page: Page) => page.getByRole('dialog', { name: /è già di un altro ordine/ })
 const useIt = (page: Page) => pad(page).getByRole('button', { name: 'Usa il numero' })
 const shareIt = (page: Page) => question(page).getByRole('button', { name: 'Usa lo stesso' })
 
@@ -126,10 +126,10 @@ test('a correction that is given up with its order never reaches the next one', 
 test('a number of an open order is used only after answering, once for each of those orders', async ({ page }) => {
   const kitchen = await openStand(page, [{ number: 8, customer: 'Mario', status: 'preparing' }, { number: 9, customer: 'Zoë', status: 'ready' }])
   await correct(page, '8')
-  await expect(cart(page)).toContainText('È diMario, in preparazione')
+  await expect(cart(page)).toContainText('È diMario(in preparazione)')
   await fill(page, 'Anna')
   await confirmButton(page).click()
-  await expect(question(page)).toContainText('Mario: in preparazione')
+  await expect(question(page)).toContainText('Mario in preparazione')
   await page.keyboard.press('Escape')
   await expect(question(page)).toBeVisible()
   await expect(shareIt(page)).toBeEnabled()
@@ -142,7 +142,7 @@ test('a number of an open order is used only after answering, once for each of t
   kitchen.create(8)
   await expect(cart(page)).toContainText('2 ordini ancora aperti con questo numero', { timeout: 5000 })
   await shareIt(page).click()
-  await expect(question(page)).toContainText('Cliente 8: nuovo')
+  await expect(question(page)).toContainText('Cliente 8 nuovo')
   await expect(question(page)).not.toContainText('Mario')
   await shareIt(page).click()
   await finish(page, '8')
@@ -151,7 +151,7 @@ test('a number of an open order is used only after answering, once for each of t
   await expect(slip(page)).toContainText('9')
   await fill(page, 'Bruno')
   await confirmButton(page).click()
-  await expect(question(page)).toContainText('Zoë: pronto')
+  await expect(question(page)).toContainText('Zoë pronto')
   await question(page).getByRole('button', { name: 'Correggi il numero' }).click()
   await expect(question(page)).toBeHidden()
   await type(page, '12')
@@ -160,13 +160,45 @@ test('a number of an open order is used only after answering, once for each of t
   await finish(page, '12')
 })
 
+test('an answer is only for one order: the next one with the same number asks again', async ({ page }) => {
+  await openStand(page, [{ number: 8, customer: 'Mario' }])
+  for (const customer of ['Anna', 'Bruno']) {
+    await correct(page, '8')
+    await fill(page, customer)
+    await confirmButton(page).click()
+    await expect(question(page)).toContainText('Mario nuovo')
+    await shareIt(page).click()
+    await finish(page, '8')
+  }
+})
+
+for (const [device, viewport] of Object.entries({ iPad: { width: 1080, height: 810 }, iPhone: { width: 390, height: 844 } })) {
+  test(`on ${device} if the other order is delivered while asking, the question stays true, still and answered`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    const long = 'Massimiliano Bartolomeo della Rovere Con'
+    const kitchen = await openStand(page, [{ number: 8, customer: long, status: 'preparing' }])
+    await correct(page, '8')
+    await fill(page, 'Anna')
+    await confirmButton(page).click()
+    // Once the window has stopped opening.
+    await shareIt(page).click({ trial: true })
+    const place = await shareIt(page).boundingBox()
+    kitchen.status(1, 'delivered')
+    await expect(question(page)).toContainText(`${long} consegnato`, { timeout: 5000 })
+    await expect(question(page)).not.toContainText(/apert|aspettano/)
+    expect(await shareIt(page).boundingBox()).toEqual(place)
+    await shareIt(page).click()
+    await finish(page, '8')
+  })
+}
+
 test('what happens to the other order while the cart is open counts, and an answer is not asked again', async ({ page }) => {
   const kitchen = await openStand(page, [{ number: 1, customer: 'Mario' }])
   await correct(page, '1')
   await fill(page, 'Anna')
   await confirmButton(page).click()
   kitchen.status(1, 'ready')
-  await expect(question(page)).toContainText('Mario: pronto', { timeout: 5000 })
+  await expect(question(page)).toContainText('Mario pronto', { timeout: 5000 })
   // Accepted, but something else is still missing: asked no more.
   await nameField(page).evaluate((field: HTMLInputElement) => {
     field.value = ''
@@ -184,9 +216,9 @@ test('what happens to the other order while the cart is open counts, and an answ
   await expect(cart(page)).toContainText('2 ordini ancora aperti')
   await correct(page, '3')
   kitchen.create(3)
-  await expect(cart(page)).toContainText('È diCliente 3, nuovo', { timeout: 5000 })
+  await expect(cart(page)).toContainText('È diCliente 3(nuovo)', { timeout: 5000 })
   kitchen.status(3, 'delivered')
-  await expect(cart(page)).toContainText('Era diCliente 3, consegnato', { timeout: 5000 })
+  await expect(cart(page)).toContainText('Era diCliente 3(consegnato)', { timeout: 5000 })
   await confirmButton(page).click()
   await finish(page, '3')
 })
@@ -220,10 +252,10 @@ for (const [device, viewport] of Object.entries({ iPad: { width: 1080, height: 8
     const kitchen = await openStand(page, [{ number: 57, customer: long }])
     await correct(page, '57')
     await fill(page, 'Anna')
-    await expect(cart(page)).toContainText(`È di${long}, nuovo`)
+    await expect(cart(page)).toContainText(`È di${long}(nuovo)`)
     const before = await places(page)
     kitchen.status(1, 'delivered')
-    await expect(cart(page)).toContainText(`Era di${long}, consegnato`, { timeout: 5000 })
+    await expect(cart(page)).toContainText(`Era di${long}(consegnato)`, { timeout: 5000 })
     expect(await places(page)).toEqual(before)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
     await confirmButton(page).click()
@@ -245,7 +277,7 @@ test('with a product that has run out too, one question follows the other, and t
   kitchen.create(50)
   await expect(cart(page)).toContainText('È diCliente 21', { timeout: 5000 })
   await force.getByRole('button', { name: 'Vendi lo stesso' }).click()
-  await expect(question(page)).toContainText('Cliente 21: nuovo')
+  await expect(question(page)).toContainText('Cliente 21 nuovo')
   await expect(force).toBeHidden()
   await shareIt(page).click()
   await finish(page, '21')

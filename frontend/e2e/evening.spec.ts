@@ -22,3 +22,17 @@ test('the cashier opens the evening offline, and it is still open after reloadin
   await context.setOffline(false)
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
 })
+
+test('the first slip can have any number the server accepts', async ({ page }) => {
+  // A server of its own: the evening of the other tests is another one.
+  await page.route('**/api/sync', (route) => route.fulfill({ json: { accepted: [], refused: [], entries: [], cursor: 0, more: false } }))
+  await login(page, 'cashier')
+  const field = page.getByLabel('Numero del primo foglietto')
+  await field.fill('0')
+  await page.getByRole('button', { name: 'Apri serata' }).click()
+  await expect(page.getByRole('alert')).toContainText('da 1 a 999999.')
+  await field.fill('')
+  await field.pressSequentially('999999')
+  await page.getByRole('button', { name: 'Apri serata' }).click()
+  await expect(page.getByRole('heading', { name: 'Foglietto n. 999999' })).toBeVisible()
+})
