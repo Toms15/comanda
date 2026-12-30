@@ -160,7 +160,7 @@ final class OperationIntake
     private function changeStatus(Operation $operation): void
     {
         ['order_id' => $orderId, 'status' => $status, 'sequence' => $sequence] = $operation->data;
-        $known = DB::table('orders')->where('id', $orderId)->first(['status_sequence', 'status_at', 'status_operation_id']);
+        $known = DB::table('orders')->where('id', $orderId)->first(['number', 'status', 'status_sequence', 'status_at', 'status_operation_id']);
         if ($known && ! $this->comesAfter($operation, $known->status_sequence, $known->status_at, $known->status_operation_id)) {
             return;
         }
@@ -170,6 +170,10 @@ final class OperationIntake
             'status_at' => $operation->at,
             'status_operation_id' => $operation->id,
         ]);
+        // It had been delivered by mistake: its number may have been given to somebody else in the meantime.
+        if ($known?->number && $known->status === OrderStatus::Delivered->value) {
+            $this->flagSameNumber($orderId, $known->number);
+        }
     }
 
     /** A load also puts the product back on sale. A correction only changes the quantity. */
@@ -207,14 +211,18 @@ final class OperationIntake
         return [$operation->data['sequence'], $operation->at, $operation->id] >= [$sequence, $at, $id];
     }
 
-    /** Only while both customers are waiting: once an order is delivered its number can come back, with a new block of slips. */
+    /**
+     * Only if, as far as the server knows, both customers have been waiting at the same time: once an order is delivered its
+     * number can come back, with a new block of slips. A delivery that arrives later does not take the anomaly away.
+     */
     private function flagSameNumber(string $orderId, int $number): void
     {
         $delivered = OrderStatus::Delivered->value;
         if (DB::table('orders')->where('id', $orderId)->where('status', $delivered)->exists()) {
             return;
         }
-        foreach (DB::table('orders')->where('number', $number)->where('status', '!=', $delivered)->pluck('id') as $other) {
+        $others = DB::table('orders')->where('number', $number)->where('id', '!=', $orderId)->where('status', '!=', $delivered)->pluck('id');
+        foreach ($others as $other) {
             $pair = [$orderId, $other];
             sort($pair);
             $this->flag('duplicate-number', ['number' => $number, 'order_ids' => $pair]);

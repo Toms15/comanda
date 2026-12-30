@@ -229,6 +229,39 @@ test('two orders with the same number are an anomaly only while both customers a
     'this one is already delivered' => [[[1, 'delivered']], false],
 ]);
 
+test('two orders seen open together with the same number are one anomaly, whatever comes later or again', function (array $statuses) {
+    $evening = opening();
+    $first = order($evening['id']);
+    // Of another evening: who is still waiting has no evening.
+    $second = order(opening()['id']);
+    sendEach([$evening, $first]);
+    $changes = array_map(fn (array $change, int $index) => status([$first, $second][$change[0]]['id'], $change[1], $index + 1), $statuses, array_keys($statuses));
+    $middle = array_search([1, 'created'], $statuses, true);
+    unset($changes[$middle]);
+    $all = [...array_slice($changes, 0, $middle), $second, ...array_slice($changes, $middle)];
+    sendEach($all);
+    sendEach($all);
+
+    $pair = [$first['id'], $second['id']];
+    sort($pair);
+    $duplicates = array_values(array_filter(anomalies(), fn (array $anomaly) => $anomaly[0] === 'duplicate-number'));
+    expect($duplicates)->toEqual([['duplicate-number', ['number' => 1, 'order_ids' => $pair]]]);
+})->with([
+    'the other is delivered later' => [[[1, 'created'], [0, 'delivered']]],
+    'this one is delivered later' => [[[1, 'created'], [1, 'delivered']]],
+    'the other had been delivered by mistake' => [[[0, 'delivered'], [1, 'created'], [0, 'ready']]],
+    'this one had been delivered by mistake' => [[[1, 'delivered'], [1, 'created'], [1, 'preparing']]],
+    'delivered by mistake again and again' => [[[1, 'created'], [0, 'delivered'], [0, 'ready'], [0, 'delivered'], [0, 'new']]],
+]);
+
+test('going back from delivered is not an anomaly if the other order is over, or if an older state arrives late', function () {
+    $evening = opening();
+    [$first, $second] = [order($evening['id']), order($evening['id'])];
+    sendEach([$evening, $first, status($first['id'], 'delivered', 5), $second]);
+    sendEach([status($first['id'], 'ready', 2), status($second['id'], 'delivered', 1), status($first['id'], 'ready', 6)]);
+    expect(anomalies())->toBe([]);
+});
+
 test('operations reach the other device exactly as they were sent', function () {
     $evening = opening();
     $order = order($evening['id'], ['customer' => "  \u{200B}Zoë 🍺 ", 'note' => ' Senza  sale ']);

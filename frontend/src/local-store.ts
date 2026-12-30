@@ -4,6 +4,7 @@ import {
   currentEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
 } from './merge'
 import { nextNumber } from './numbering'
+import { isOpen } from './open-orders'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
 import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, operation as operationSchema, type Operation, type OrderStatus, type ProductStatus } from './operations'
 import type { Role } from './session'
@@ -70,7 +71,11 @@ export type LocalStore = {
   orders: () => Promise<Order[]>
   /** Does nothing if there is already one open. */
   openEvening: (firstNumber: number) => Promise<void>
-  confirmOrder: (order: NewOrder) => Promise<void>
+  /**
+   * If other open orders have the same number, saves nothing and answers with them, except for those the cashier has already
+   * accepted. Looked for in the same transaction, so none can slip in between.
+   */
+  confirmOrder: (order: NewOrder, accepted?: string[]) => Promise<Order[]>
   /** Does nothing if the order is no longer where the operator saw it: so a second tap never moves it twice. */
   moveOrder: (orderId: string, from: OrderStatus, to: OrderStatus) => Promise<void>
   /** The last move made on this device, until it is undone or another device moves the same order. */
@@ -281,11 +286,14 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         if (await readCurrentEvening()) return
         await perform('evening.open', 'cashier', { first_number: firstNumber })
       }),
-    confirmOrder: ({ id, number, customer, note, lines }) =>
+    confirmOrder: ({ id, number, customer, note, lines }, accepted = []) =>
       db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
-        if ((await db.orders.get(id))?.create) return
+        if ((await db.orders.get(id))?.create) return []
         const evening = await readCurrentEvening()
         if (!evening) throw new Error('No evening open')
+        const waiting = toOrders(await db.orders.toArray()).filter((order) => order.number === number && isOpen(order))
+        const unanswered = waiting.filter((order) => !accepted.includes(order.id))
+        if (unanswered.length > 0) return unanswered
         const cleanNote = cleanText(note, MAX_NOTE_LENGTH)
         const data = {
           evening_id: evening.id,
@@ -301,6 +309,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         }
         await perform('order.create', 'cashier', data, id)
         await db.meta.put({ evening: evening.id, last: number } satisfies Numbering, 'numbering')
+        return []
       }),
 
     moveOrder: (orderId, from, to) =>

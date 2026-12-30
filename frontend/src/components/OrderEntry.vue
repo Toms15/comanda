@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useElementVisibility } from '@vueuse/core'
-import { CircleAlert, Hourglass, Minus, Plus, Users } from '@lucide/vue'
+import { CircleAlert, Hourglass, Minus, Pencil, Plus, Users } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardTitle } from '@/components/ui/card'
@@ -16,7 +16,8 @@ import { useLive } from '../live'
 import type { Evening, NewOrder } from '../local-store'
 import { formatPrice } from '../money'
 import type { ProductOnSale } from '../on-sale'
-import { sameNameOrders } from '../open-orders'
+import { numberAfter } from '../numbering'
+import { ownersOf, sameNameOrders } from '../open-orders'
 import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH } from '../operations'
 import { availability, changesOf, notEnough, shortageOf, type Shortage } from '../stock'
 import { useStockNews } from '../stock-news'
@@ -24,8 +25,11 @@ import CartChanges from './CartChanges.vue'
 import ChangeCalculator from './ChangeCalculator.vue'
 import ForceSale from './ForceSale.vue'
 import HiddenRows from './HiddenRows.vue'
+import NumberOwners from './NumberOwners.vue'
 import OrderConfirmation from './OrderConfirmation.vue'
 import ProductGrid from './ProductGrid.vue'
+import SameNumber from './SameNumber.vue'
+import SlipPad from './SlipPad.vue'
 import StockNews from './StockNews.vue'
 
 const SLOW_MS = 4000
@@ -47,16 +51,26 @@ const note = ref('')
 const received = ref<number | null>(null)
 const total = computed(() => totalCents(lines.value))
 const count = computed(() => countAll(lines.value))
-const started = computed(() => lines.value.length > 0 || !!customer.value || !!note.value || received.value !== null)
-const sameName = computed(() =>
-  // Not the one being saved, which may already be among them.
-  sameNameOrders(orders.value ?? [], customer.value).filter((order) => order.id !== id.value),
+/** Not the one being saved, which may already be among them. */
+const others = computed(() => (orders.value ?? []).filter((order) => order.id !== id.value))
+const sameName = computed(() => sameNameOrders(others.value, customer.value))
+
+/** Read by the cashier on the paper slip. It belongs to this order: if this is given up, the next one is proposed as if nothing had been typed. */
+const corrected = ref<number | null>(null)
+const correcting = ref(false)
+/** The number on the screen at the tap on «Conferma», kept until the order is saved or the question that follows is given up. */
+const tapped = ref<number | null>(null)
+const number = computed(() => tapped.value ?? corrected.value ?? props.evening.nextNumber)
+const owners = computed(() => ownersOf(others.value, number.value))
+const started = computed(
+  () => lines.value.length > 0 || !!customer.value || !!note.value || received.value !== null || corrected.value !== null,
 )
 
 /** What is being saved, as it was when confirmed: whatever arrives meanwhile does not change it. */
 const saving = ref<NewOrder | null>(null)
 const busy = computed(() => saving.value !== null)
-const number = computed(() => saving.value?.number ?? props.evening.nextNumber)
+/** What was proposed when it was confirmed: it tells, after a restart, whether the order had been saved. */
+const proposed = ref(0)
 const confirmed = ref<NewOrder | null>(null)
 const nameMissing = ref(false)
 const failed = ref(false)
@@ -92,6 +106,30 @@ function ask(shortages: Shortage[], go: () => void) {
   asking.value = true
 }
 
+/** The open orders with the same number, by id: those the cashier is asked about, and those already accepted for this order. */
+const sharing = shallowRef<string[]>([])
+const askingNumber = ref(false)
+const accepted = ref<string[]>([])
+
+function share() {
+  askingNumber.value = false
+  accepted.value = [...accepted.value, ...sharing.value]
+  settle()
+  void confirm()
+}
+
+function correct() {
+  askingNumber.value = false
+  tapped.value = null
+  correcting.value = true
+}
+
+function useNumber(typed: number) {
+  correcting.value = false
+  corrected.value = typed === props.evening.nextNumber ? null : typed
+  settle()
+}
+
 function force() {
   asking.value = false
   forced.value = [...forced.value, ...asked.value.shortages.map(({ productId }) => productId)]
@@ -100,8 +138,12 @@ function force() {
   asked.value.go()
 }
 
-function keepOut() {
+/** Back to the cart as it was, whichever question was open. */
+function giveUp() {
   asking.value = false
+  askingNumber.value = false
+  correcting.value = false
+  tapped.value = null
   settle()
 }
 
@@ -112,7 +154,7 @@ const hidden = useHiddenRows(list, () => lines.value)
 /** Up to the middle of the screen. */
 const cartReached = useElementVisibility(cart, { rootMargin: '0px 0px -50% 0px' })
 const keyboard = useKeyboardArea()
-const { items: news, at: newsAt, fresh } = useStockNews(() => !confirmed.value && !keyboard.value)
+const { items: news, at: newsAt, fresh } = useStockNews(() => !confirmed.value && !keyboard.value && !asking.value && !askingNumber.value && !correcting.value)
 const newsChanges = computed(() => changesOf(news.value, priceList.value ?? []))
 /** The room the cart had: it is kept while the cart moves above the keyboard. */
 const room = ref({ width: 0, height: 0 })
@@ -153,6 +195,8 @@ function startOver() {
   received.value = null
   changes.value = []
   forced.value = []
+  corrected.value = null
+  accepted.value = []
   nameMissing.value = false
   failed.value = false
   clearing.value = false
@@ -180,7 +224,10 @@ function acknowledge(seen: CartChange[]) {
 const showChanges = () => (document.activeElement as HTMLElement | null)?.blur()
 
 async function confirm() {
-  if (busy.value || count.value === 0 || changes.value.length > 0) return
+  if (busy.value) return
+  const shown = number.value
+  tapped.value = null
+  if (count.value === 0 || changes.value.length > 0) return
   nameMissing.value = !customer.value.trim()
   if (nameMissing.value) {
     typingAmount.value = false
@@ -188,21 +235,28 @@ async function confirm() {
     document.getElementById('customer')?.focus()
     return
   }
+  tapped.value = shown
   // Another device may have sold the last ones while they were in this cart.
   const shortages = missing.value.filter(({ productId }) => !forced.value.includes(productId))
   if (shortages.length > 0) return ask(shortages, confirm)
   const order = {
     id: id.value,
-    number: number.value,
+    number: shown,
     customer: customer.value.trim(),
     note: note.value.trim(),
     lines: inCart(lines.value),
   }
   saving.value = order
+  proposed.value = props.evening.nextNumber
   failed.value = false
   const timer = setTimeout(() => (slow.value = true), SLOW_MS)
   try {
-    await store.confirmOrder(order)
+    const unanswered = await store.confirmOrder(order, [...accepted.value])
+    if (unanswered.length > 0) {
+      sharing.value = unanswered.map((other) => other.id)
+      askingNumber.value = true
+      return
+    }
     const given = received.value
     startOver()
     received.value = given
@@ -217,6 +271,7 @@ async function confirm() {
     clearTimeout(timer)
     slow.value = false
     saving.value = null
+    if (!askingNumber.value) tapped.value = null
   }
 }
 
@@ -256,20 +311,38 @@ function next() {
            needed to type and confirm, in the part of the screen left free. -->
       <Card
         :class="[
-          'gap-2.5 px-4 py-3',
+          'gap-2.5 px-4 py-3 lg:py-2',
           keyboard ? 'fixed z-20 overflow-y-auto shadow-xl' : 'relative lg:h-full lg:min-h-fit',
         ]"
         :style="keyboard && { top: `${keyboard.top + 8}px`, height: `${keyboard.height - 16}px`, width: `${room.width}px` }"
       >
         <div class="flex shrink-0 items-center justify-between gap-4">
-          <CardTitle id="cart-title" as="h2" class="flex items-baseline gap-3">
-            <span>Foglietto n.</span>
-            <span class="text-4xl leading-none tabular-nums">{{ number }}</span>
+          <CardTitle id="cart-title" as="h2" class="flex min-w-0">
+            <Button
+              type="button"
+              variant="outline"
+              :class="['h-12 w-full touch-manipulation gap-2.5 px-3 py-0 max-sm:gap-1.5 max-sm:px-2', corrected !== null && 'border-2 border-foreground bg-note hover:bg-note']"
+              :disabled="busy"
+              @click="correcting = true"
+            >
+              <span class="flex flex-col text-left text-base leading-5">
+                <span>Foglietto n.</span>
+                <span v-if="corrected !== null">corretto</span>
+              </span>
+              {{ ' ' }}
+              <span :class="['leading-none font-bold tabular-nums', number > 99_999 ? 'text-3xl max-sm:text-2xl' : 'text-4xl']">{{ number }}</span>
+              <Pencil role="img" aria-label="Correggi" class="max-sm:sr-only" />
+            </Button>
           </CardTitle>
           <Button v-if="!keyboard" type="button" variant="outline" size="sm" :disabled="busy || !started" @click="clearing = true">
             Svuota<span class="sr-only"> carrello</span>
           </Button>
         </div>
+
+        <!-- Always one line, whatever it says. -->
+        <NumberOwners v-show="!keyboard" :owners="owners" class="-my-2 shrink-0">
+          {{ corrected === null ? 'Tocca il numero se il foglietto è diverso.' : `Al posto del n. ${evening.nextNumber}, quello proposto.` }}
+        </NumberOwners>
 
         <div v-show="!keyboard" ref="list" class="relative min-h-16 shrink-0 grow border-y lg:shrink lg:basis-0 lg:overflow-y-auto">
           <ul v-if="lines.length > 0" aria-label="Carrello" class="divide-y">
@@ -319,8 +392,14 @@ function next() {
           <Alert v-if="slow" class="shrink-0">
             <Hourglass aria-hidden="true" />
             <AlertDescription>
-              Sto ancora salvando: aspetta. Se non cambia nulla, chiudi l'app e riaprila, senza eliminarla. Se propone ancora
-              il foglietto n. {{ number }}, rifai l'ordine; altrimenti è già salvato.
+              Sto ancora salvando: aspetta. Se non cambia nulla, chiudi l'app e riaprila, senza eliminarla.
+              <template v-if="numberAfter(number) !== proposed">
+                Se propone ancora il foglietto n. {{ proposed }}, rifai l'ordine; altrimenti è già salvato.
+              </template>
+              <!-- The slip just before the one proposed: afterwards the same one is proposed, saved or not. -->
+              <template v-else>
+                Poi scrivi {{ number }} come numero: se risulta di {{ customer }}, l'ordine è già salvato; altrimenti rifallo.
+              </template>
             </AlertDescription>
           </Alert>
           <Alert v-if="failed" variant="destructive" class="shrink-0">
@@ -427,13 +506,26 @@ function next() {
     </div>
   </div>
 
-  <ForceSale :open="asking" :shortages="asked.shortages" @force="force" @close="keepOut" />
+  <ForceSale :open="asking" :shortages="asked.shortages" @force="force" @close="giveUp" />
+  <SameNumber
+    :open="askingNumber"
+    :number="number"
+    :asked="sharing"
+    :orders="others.filter((order) => sharing.includes(order.id))"
+    @accept="share"
+    @correct="correct"
+    @close="giveUp"
+  />
+  <SlipPad :open="correcting" :number="number" :orders="others" @use="useNumber" @close="giveUp" />
 
   <Dialog :open="clearing" @update:open="clearing = $event">
     <DialogContent :aria-describedby="undefined">
       <DialogHeader>
         <DialogTitle>Svuotare il carrello?</DialogTitle>
       </DialogHeader>
+      <p v-if="corrected !== null">
+        Il numero corretto non vale più: il foglietto torna al n. {{ evening.nextNumber }}.
+      </p>
       <p>Si cancellano anche il nome, la nota e il resto. Gli ordini già confermati non cambiano.</p>
       <DialogFooter>
         <Button type="button" variant="outline" size="lg" @click="clearing = false">Continua l'ordine</Button>

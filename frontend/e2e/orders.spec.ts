@@ -9,6 +9,7 @@ import {
   expectTotal,
   nameField,
   notice,
+  openCashier,
   openOperator,
   order,
   setKeyboard,
@@ -17,7 +18,6 @@ import {
   tile,
   unique,
 } from './cashier'
-import { login } from './login'
 import { freeDatabase, keepDatabaseBusy, readyOffline } from './offline'
 
 test.afterEach(closeOtherDevices)
@@ -27,7 +27,7 @@ test('an order reaches the operator within 5 seconds, and the cashier sees what 
   const customer = unique('Zoë')
   await (await openAdmin(browser)).addProduct(product, 550)
   const operator = await openOperator(browser)
-  await login(page, 'cashier')
+  await openCashier(page)
 
   // On an iPad the cart is always beside the products.
   const products = (await tile(page, product).boundingBox())!
@@ -79,7 +79,7 @@ test('five orders made offline survive a reload and all arrive once', async ({ p
   const customer = unique('Offline')
   await (await openAdmin(browser)).addProduct(product, 600)
   const operator = await openOperator(browser)
-  await login(page, 'cashier')
+  await openCashier(page)
   await expect(tile(page, product)).toBeVisible()
   await readyOffline(page)
 
@@ -103,7 +103,7 @@ test('when the answer is lost after saving, the order arrives once', async ({ pa
   const product = unique('Crepe')
   const customer = unique('Persa')
   await (await openAdmin(browser)).addProduct(product, 400)
-  await login(page, 'cashier')
+  await openCashier(page)
   await expect(tile(page, product)).toBeVisible()
 
   let lost = 0
@@ -126,7 +126,7 @@ test('a price changed by the admin counts for the new orders, and never for the 
   const customer = unique('Prezzo')
   const change = await (await openAdmin(browser)).addProduct(product, 450)
   const operator = await openOperator(browser)
-  await login(page, 'cashier')
+  await openCashier(page)
   await order(page, product, customer)
   await tile(page, product).click()
   await nameField(page).fill(customer)
@@ -168,7 +168,7 @@ test('a product renamed or no longer on sale changes the open cart only with a n
   const admin = await openAdmin(browser)
   const rename = await admin.addProduct(kept, 300)
   const remove = await admin.addProduct(gone, 200)
-  await login(page, 'cashier')
+  await openCashier(page)
   await tile(page, kept).click()
   await tile(page, gone).click()
   await nameField(page).fill('Mario')
@@ -188,7 +188,7 @@ test('a note reaches the operator, well in sight', async ({ page, browser }) => 
   const note = `Allergia alle noci. ${'x'.repeat(130)}`
   await (await openAdmin(browser)).addProduct(product, 700)
   const operator = await openOperator(browser)
-  await login(page, 'cashier')
+  await openCashier(page)
   await tile(page, product).click()
   await nameField(page).fill(customer)
   // As typed: `fill` ignores the limit of the field.
@@ -206,7 +206,7 @@ test('the change stays on the screen until the next order, and nowhere else', as
   const product = unique('Piatto')
   const customer = unique('Contanti')
   await (await openAdmin(browser)).addProduct(product, 1150)
-  await login(page, 'cashier')
+  await openCashier(page)
   const bodies: string[] = []
   page.on('request', (request) => bodies.push(request.postData() ?? ''))
   const change = cart(page).getByRole('group', { name: 'Resto' })
@@ -248,7 +248,7 @@ test('an open order with the same name is only a notice', async ({ page, browser
   const product = unique('Calzone')
   const customer = unique('Zoë')
   await (await openAdmin(browser)).addProduct(product, 500)
-  await login(page, 'cashier')
+  await openCashier(page)
   const number = await order(page, product, customer)
 
   const notice = cart(page).getByRole('status')
@@ -265,7 +265,7 @@ test('the cart is changed line by line, and emptied only after asking', async ({
   const admin = await openAdmin(browser)
   await admin.addProduct(first, 100)
   await admin.addProduct(second, 200)
-  await login(page, 'cashier')
+  await openCashier(page)
   await tile(page, first).click()
   await tile(page, second).click()
   await page.getByRole('button', { name: `Aggiungi un ${first}` }).click()
@@ -300,7 +300,7 @@ for (const [device, width, height, left] of [
     await (await openAdmin(browser)).addProduct(product, 250)
     await simulateKeyboard(page)
     await page.setViewportSize({ width, height })
-    await login(page, 'cashier')
+    await openCashier(page)
     await tile(page, product).click()
     // From the products, which the other tests make longer in the meantime.
     const place = () =>
@@ -331,7 +331,7 @@ test('on an iPhone the cart is below the products, one tap away', async ({ page,
   const admin = await openAdmin(browser)
   for (const name of [product, ...more]) await admin.addProduct(name, 250)
   await page.setViewportSize({ width: 390, height: 844 })
-  await login(page, 'cashier')
+  await openCashier(page)
   await tile(page, product).click()
   const products = (await tile(page, product).boundingBox())!
   expect((await cart(page).boundingBox())!.y).toBeGreaterThan(products.y + products.height)
@@ -354,7 +354,7 @@ test('when the device is slow to save, the cashier knows what to do and cannot c
   const customer = unique('Lento')
   await (await openAdmin(browser)).addProduct(product, 350)
   const operator = await openOperator(browser)
-  await login(page, 'cashier')
+  await openCashier(page)
   await tile(page, product).click()
   await nameField(page).fill(customer)
 

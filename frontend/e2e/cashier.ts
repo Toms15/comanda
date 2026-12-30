@@ -4,6 +4,37 @@ import { login } from './login'
 /** Every test shares the server, so each one has names of its own. */
 export const unique = (name: string) => `${name} ${Math.random().toString(36).slice(2, 7)}`
 
+let cashiers = 0
+/**
+ * A cashier with a block of slips of its own. The tests share the evening: with the same numbers, each would be asked about
+ * the orders of the others.
+ */
+export async function openCashier(page: Page) {
+  await login(page, 'cashier')
+  await expect(cart(page)).toBeVisible()
+  await page.evaluate(
+    (last) =>
+      new Promise<void>((done) => {
+        const opening = indexedDB.open('comanda')
+        opening.onsuccess = () => {
+          const transaction = opening.result.transaction(['evenings', 'meta'], 'readwrite')
+          transaction.objectStore('evenings').getAll().onsuccess = (event) => {
+            const evenings = (event.target as IDBRequest).result.filter(({ open }: { open?: object }) => open)
+            const { id } = evenings.sort((a: { open: { at: number } }, b: { open: { at: number } }) => b.open.at - a.open.at)[0]
+            transaction.objectStore('meta').put({ evening: id, last }, 'numbering')
+          }
+          transaction.oncomplete = () => {
+            opening.result.close()
+            // Dexie reads again whatever is on the screen.
+            dispatchEvent(new CustomEvent('x-storagemutated-1', { detail: { all: { d: 1, from: -Infinity, to: [[]] } } }))
+            done()
+          }
+        }
+      }),
+    100_000 + 10_000 * (Number(process.env.TEST_WORKER_INDEX) % 80) + 100 * (cashiers++ % 100),
+  )
+}
+
 export async function openOperator(browser: Browser) {
   const page = await (await browser.newContext()).newPage()
   await login(page, 'operator')

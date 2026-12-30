@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
-import { cart, confirmation, confirmButton, nameField, openOperator, order, tile, unique } from './cashier'
+import { cart, confirmation, confirmButton, nameField, openCashier, openOperator, order, tile, unique } from './cashier'
 import { openKitchen } from './kitchen'
 import { login } from './login'
 import { freeDatabase, keepDatabaseBusy, readyOffline } from './offline'
@@ -29,7 +29,7 @@ test('what the operator loads or marks reaches the cashier by itself, and nothin
   const admin = await openAdmin(browser)
   await admin.addProduct(product, 550, { initial_quantity: 30 })
   await admin.addProduct(free, 100)
-  await login(page, 'cashier')
+  await openCashier(page)
   await expect(tile(page, product)).toContainText('30 pz')
   for (let i = 0; i < 28; i++) await tile(page, product).click()
   await nameField(page).fill(customer)
@@ -179,7 +179,7 @@ test('what arrives while the order is on the screen is told once the products ar
 test('with no network everything works, and arrives once the network is back', async ({ page, browser }) => {
   const product = unique('Porchetta')
   await (await openAdmin(browser)).addProduct(product, 600, { initial_quantity: 0 })
-  await login(page, 'cashier')
+  await openCashier(page)
   await expect(tile(page, product)).toContainText('Esaurito')
   const operator = await openOperator(browser)
   await readyOffline(operator)
@@ -346,7 +346,7 @@ test('a device that receives everything for the first time, a page after the oth
 test('what is in the cart and has just been marked as sold out is asked about before confirming', async ({ page, browser }) => {
   const product = unique('Cassone')
   await (await openAdmin(browser)).addProduct(product, 600)
-  await login(page, 'cashier')
+  await openCashier(page)
   // So the operator has an order to see.
   await order(page, product, unique('Anna'))
   await tile(page, product).click()

@@ -1,26 +1,13 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { useSettling } from '../settling'
 import type { Shortage } from '../stock'
-
-/** Its buttons wait whenever there is something new to read: a finger may still be tapping on what was there before. */
-const SETTLE_MS = 500
 
 const props = defineProps<{ open: boolean; shortages: Shortage[] }>()
 const emit = defineEmits<{ force: []; close: [] }>()
 
-const settling = ref(false)
-let timer: ReturnType<typeof setTimeout> | undefined
-watch(
-  // Also when it asks about something else without closing.
-  () => [props.open, props.shortages] as const,
-  ([open]) => {
-    clearTimeout(timer)
-    settling.value = open
-    if (open) timer = setTimeout(() => (settling.value = false), SETTLE_MS)
-  },
-)
+const settling = useSettling(() => props.open, () => props.shortages)
 
 const wantedText = ({ wanted }: Shortage) => (wanted === 1 ? 'ne serve 1' : `ne servono ${wanted}`)
 const leftText = ({ left, state }: Shortage) =>

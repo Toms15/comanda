@@ -8,11 +8,11 @@ import {
   expectTotal,
   nameField,
   notice,
+  openCashier,
   simulateKeyboard,
   tile,
   unique,
 } from './cashier'
-import { login } from './login'
 
 test.afterEach(closeOtherDevices)
 
@@ -33,7 +33,7 @@ async function fillCart(page: Page, browser: Browser, screen: Screen, count: num
   const changes = []
   for (const product of products) changes.push(await admin.addProduct(product, 550))
   await page.setViewportSize(screen)
-  await login(page, 'cashier')
+  await openCashier(page)
   for (const product of products) await tile(page, product).click()
   return { products, changes }
 }
@@ -205,8 +205,23 @@ for (const [device, screen] of Object.entries(SCREENS)) {
   }
 }
 
+/** As a device that has only received the orders: the number follows the highest it knows. */
+const forgetNumbering = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const opening = indexedDB.open('comanda')
+        opening.onsuccess = () => {
+          const transaction = opening.result.transaction('meta', 'readwrite')
+          transaction.objectStore('meta').delete('numbering')
+          transaction.oncomplete = () => done(opening.result.close())
+        }
+      }),
+  )
+
 test('while saving, the number stays the one confirmed even if the next one changes', async ({ page, browser }) => {
   await fillCart(page, browser, SCREENS['iPad 10.2'], 1)
+  await forgetNumbering(page)
   await nameField(page).fill('Lento')
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
 
@@ -230,7 +245,7 @@ test('while saving, the number stays the one confirmed even if the next one chan
           saving.objectStore('evenings').getAll().onsuccess = (event) => {
             const [{ id: evening }] = (event.target as IDBRequest).result
             const id = crypto.randomUUID()
-            const data = { evening_id: evening, number: 5000, customer: 'Altra cassa', lines: [] }
+            const data = { evening_id: evening, number: 990_000, customer: 'Altra cassa', lines: [] }
             orders.put({ id, evening, create: { id, type: 'order.create', author: 'cashier', device: id, at: 1, data } })
             hold(orders, () => confirmed)
             hold(db.transaction('queue', 'readwrite').objectStore('queue'), () => document.title === 'libero')
@@ -243,7 +258,7 @@ test('while saving, the number stays the one confirmed even if the next one chan
       }),
   )
   const number = await cart(page).getByRole('heading').locator('span').last().textContent()
-  expect(number).not.toBe('5001')
+  expect(number).not.toBe('990001')
   await confirmButton(page).click()
   await expect(page.getByRole('alert')).toContainText(`foglietto n. ${number},`, { timeout: 6000 })
   await expect(cart(page).getByRole('heading')).toContainText(number!)

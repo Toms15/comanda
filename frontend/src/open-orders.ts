@@ -12,4 +12,11 @@ export function sameNameOrders(orders: Order[], customer: string): Order[] {
   return name ? orders.filter((order) => isOpen(order) && spoken(order.customer) === name) : []
 }
 
+/** Who already has this number: the open orders, whose customers are waiting, or else the last one that is over. */
+export function ownersOf(orders: Order[], number: number): Order[] {
+  const same = orders.filter((order) => order.number === number)
+  const open = same.filter(isOpen)
+  return open.length > 0 ? open : same.slice(-1)
+}
+
 const spoken = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase()

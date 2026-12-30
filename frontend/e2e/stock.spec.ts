@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
-import { cart, confirmation, confirmButton, expectTotal, nameField, order, tile, unique } from './cashier'
+import { cart, confirmation, confirmButton, expectTotal, nameField, openCashier, order, tile, unique } from './cashier'
 import { login } from './login'
 
 test.afterEach(closeOtherDevices)
@@ -12,15 +12,15 @@ const force = (page: Page) => question(page).getByRole('button', { name: 'Vendi 
 async function openStand(page: Page, browser: Browser, initial_quantity: number, low_stock_threshold = 0) {
   const product = unique('Panino')
   const change = await (await openAdmin(browser)).addProduct(product, 550, { initial_quantity, low_stock_threshold })
-  await login(page, 'cashier')
+  await openCashier(page)
   await expect(page.getByRole('region', { name: 'Sincronizzazione' }).getByRole('paragraph').first()).toHaveText('Online')
   await expect(tile(page, product)).toBeVisible()
   return { product, change }
 }
 
-async function openCashier(browser: Browser) {
+async function anotherCashier(browser: Browser) {
   const page = await (await browser.newContext()).newPage()
-  await login(page, 'cashier')
+  await openCashier(page)
   return page
 }
 
@@ -118,7 +118,7 @@ test('a second product that runs out is asked about too, and the tap meant for t
   const admin = await openAdmin(browser)
   const [first, second] = [unique('Tortellini'), unique('Tortelloni')]
   const sellOut = [await admin.addProduct(first, 800, { initial_quantity: 1 }), await admin.addProduct(second, 900, { initial_quantity: 1 })]
-  await login(page, 'cashier')
+  await openCashier(page)
   for (const product of [first, second]) await tile(page, product).click()
   await nameField(page).fill('Mario')
 
@@ -159,7 +159,7 @@ for (const [device, viewport] of Object.entries({ iPad: { width: 1080, height: 8
 
 test('two cashiers sell the last one: the second is asked before confirming, or offline both succeed', async ({ page, context, browser }) => {
   const { product } = await openStand(page, browser, 1)
-  const other = await openCashier(browser)
+  const other = await anotherCashier(browser)
   await tile(page, product).click()
   await nameField(page).fill('Anna')
   await order(other, product, unique('Bruno'))
@@ -192,7 +192,7 @@ test('two cashiers sell the last one: the second is asked before confirming, or 
 test('a product without a quantity is sold as always', async ({ page, browser }) => {
   const product = unique('Acqua')
   await (await openAdmin(browser)).addProduct(product, 100)
-  await login(page, 'cashier')
+  await openCashier(page)
   for (let i = 0; i < 3; i++) await tile(page, product).click()
   await expect(tile(page, product)).not.toContainText(/pz|Esaurito/)
   await expectTotal(page, '3,00', 3)
@@ -202,7 +202,7 @@ test('the admin gives a product a quantity, and sees what has been sold', async 
   const product = unique('Focaccina')
   const admin = await openAdmin(browser)
   await admin.addProduct(product, 300)
-  const cashier = await openCashier(browser)
+  const cashier = await anotherCashier(browser)
   await tile(cashier, product).click()
   await tile(cashier, product).click()
   await nameField(cashier).fill('Mario')

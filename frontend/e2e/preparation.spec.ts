@@ -1,8 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
-import { cards, cart, nameField, openOperator, order, tile, unique } from './cashier'
+import { cards, cart, nameField, openCashier, openOperator, order, tile, unique } from './cashier'
 import { openKitchen, type Example } from './kitchen'
-import { login } from './login'
 import { freeDatabase, keepDatabaseBusy, readyOffline } from './offline'
 
 test.afterEach(closeOtherDevices)
@@ -25,7 +24,7 @@ test('an order goes from new to delivered without network, and everybody knows o
   const admin = await openAdmin(browser)
   await admin.addProduct(food, 550)
   await admin.addProduct(drink, 100)
-  await login(page, 'cashier')
+  await openCashier(page)
   await tile(page, drink).click()
   await tile(page, drink).click()
   const number = await order(page, food, customer)

@@ -7,7 +7,8 @@ import { addOne, addProduct, countOf, followPriceList, inCart, removeOne, totalC
 import { changeFor } from './change'
 import { openDatabase, type LocalStore } from './local-store'
 import type { Order } from './merge'
-import { sameNameOrders } from './open-orders'
+import { readSlip, typeDigit } from './numbering'
+import { ownersOf, sameNameOrders } from './open-orders'
 import type { Operation, OrderStatus } from './operations'
 import { category, createDatabase, createDevice, createServer, createTabs, drinks, news, openApp, product } from './sync-fakes'
 
@@ -189,6 +190,104 @@ describe('confirming an order', () => {
     await openApp(createServer(news(9, (await queue()).map(entry))), other).idleFor(3000)
 
     expect((await other.evening())!.nextNumber).toBe(43)
+  })
+})
+
+describe('the number of the slip', () => {
+  const next = async (store: LocalStore) => (await store.evening())!.nextNumber
+  const give = (store: LocalStore, number: number, accepted: string[] = [], id = uuid()) =>
+    store.confirmOrder({ id, number, customer: `Cliente ${number}`, note: '', lines: [acqua] }, accepted)
+  /** What the operator's device says about an order, received from the server. */
+  const said = (orderId: string, status: OrderStatus, sequence = 1) =>
+    entry({ id: uuid(), type: 'order.status', author: 'operator', device: uuid(), at: 1, data: { order_id: orderId, status, sequence } })
+  async function receive(store: LocalStore, ...entries: unknown[]) {
+    const { cursor } = await store.syncState()
+    const app = openApp(createServer(news(cursor + entries.length, entries)), store)
+    await app.idleFor(3000)
+    app.sync.stop()
+  }
+
+  test('goes on from the last one used, not from the highest: also in another tab and after receiving everything again', async () => {
+    const { db, store, queue } = await openStand(57)
+    await confirm(store)
+    await give(store, 1)
+    expect(await next(store)).toBe(2)
+    expect(await next(createDevice('cashier', db))).toBe(2)
+
+    const all = (await queue()).map(entry)
+    const app = openApp(createServer({ status: 409 }, news(9, [...drinks.data.entries, ...all])), store)
+    await app.idleFor(3000)
+    app.sync.stop()
+    expect(await next(store)).toBe(2)
+    expect((await queue()).map(({ id }) => id)).toEqual([])
+  })
+
+  test('starts again from 1 after the highest the server accepts', async () => {
+    const { store } = await openStand()
+    await give(store, 999_999)
+    expect(await next(store)).toBe(1)
+  })
+
+  test('if it belongs to an open order nothing is saved, until the cashier accepts to share it with that order', async () => {
+    const { store } = await openStand(57)
+    const first = await confirm(store)
+    const id = uuid()
+    expect(await give(store, 57, [], id)).toMatchObject([{ id: first, customer: 'Mario', status: 'new' }])
+    expect(await store.orders()).toHaveLength(1)
+    expect(await store.queued()).toBe(2)
+    expect(await next(store)).toBe(58)
+
+    expect(await give(store, 57, [first], id)).toEqual([])
+    expect(await give(store, 57, [], id)).toEqual([])
+    expect(await store.orders()).toHaveLength(2)
+
+    // A third one: only what has not been answered yet.
+    expect(await give(store, 57, [first])).toMatchObject([{ id }])
+  })
+
+  test('is free again once its order is delivered, and taken if the operator goes back', async () => {
+    const { store } = await openStand(57)
+    const first = await confirm(store)
+    await receive(store, said(first, 'delivered'))
+    expect(await give(store, 57)).toEqual([])
+
+    const { store: other } = await openStand(57)
+    const undone = await confirm(other)
+    await receive(other, said(undone, 'delivered'), said(undone, 'ready', 2))
+    expect(await give(other, 57)).toMatchObject([{ id: undone, status: 'ready' }])
+  })
+
+  test('is taken also by an open order of an earlier evening', async () => {
+    const { store } = await openStand(57)
+    const first = await confirm(store)
+    const evening = { id: uuid(), type: 'evening.open', author: 'cashier', device: uuid(), at: Date.UTC(2030, 0), data: { first_number: 57 } }
+    await receive(store, entry(evening))
+    expect(await store.evening()).toEqual({ id: evening.id, nextNumber: 57 })
+    expect(await confirmProposed(store)).toMatchObject([{ id: first }])
+  })
+  const confirmProposed = async (store: LocalStore) => give(store, await next(store))
+
+  test('belongs to the orders still open, or else to the last one that is over', () => {
+    const order = (id: string, number: number, status: OrderStatus): Order => ({
+      id, eveningId: 'any', number, customer: id, note: null, lines: [], confirmedAt: 0, receivedAt: null, status, statusAt: null,
+    })
+    const orders = [order('a', 1, 'delivered'), order('b', 1, 'delivered'), order('c', 2, 'ready'), order('d', 2, 'delivered'), order('e', 2, 'new')]
+    const owners = (number: number) => ownersOf(orders, number).map(({ id }) => id)
+    expect([owners(1), owners(2), owners(3)]).toEqual([['b'], ['c', 'e'], []])
+  })
+
+  test('is typed one digit at a time, as printed', () => {
+    const type = (digits: string) => [...digits].reduce((typed, digit) => typeDigit(typed, digit) ?? typed, '')
+    expect(readSlip(type('41'))).toEqual({ number: 41 })
+    // Many blocks are printed with zeros in front.
+    expect(type('0041')).toBe('41')
+    expect(readSlip(type('999999'))).toEqual({ number: 999_999 })
+    expect(typeDigit('999999', '9')).toBeNull()
+    expect(typeDigit('100000', '0')).toBeNull()
+  })
+
+  test.each([['', 'Scrivi il numero'], ['0', 'parte da 1'], ['1000000', '999999']])('«%s» is explained', (typed, problem) => {
+    expect(readSlip(typed)).toEqual({ problem: expect.stringContaining(problem) })
   })
 })
 
