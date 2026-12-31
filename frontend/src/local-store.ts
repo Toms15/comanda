@@ -1,8 +1,9 @@
 import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie'
 import { isToVerify, type CancelChoice } from './cancellation'
 import type { Line } from './cart'
+import { sameUnfinished, type Unfinished } from './closing'
 import {
-  currentEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
+  currentEvening, lastChange, lastEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
 } from './merge'
 import { deliveryOf, sendingOf, type Delivery, type TrackedOrder } from './delivery'
 import { nextNumber } from './numbering'
@@ -64,6 +65,9 @@ type Database = Dexie & {
 /** The evening in progress and the slip for the next order. */
 export type Evening = { id: string; nextNumber: number }
 
+/** The last evening, once closed. `nextNumber` is that of the slip after the last one used. */
+export type ClosedEvening = Evening & { openedAt: number; closedAt: number; orders: number }
+
 /** The id is chosen when the order is started, so confirming twice creates one order. The rest is what the screen shows. */
 export type NewOrder = { id: string; number: number; customer: string; note: string; lines: Line[] }
 
@@ -80,6 +84,14 @@ export type LocalStore = {
   delivery: (orderId: string) => Promise<Delivery | undefined>
   /** Does nothing if there is already one open. */
   openEvening: (firstNumber: number) => Promise<void>
+  /** Null while an evening is open, or if there has never been one. */
+  closedEvening: () => Promise<ClosedEvening | null>
+  /** What the cashier has to know before closing. */
+  unfinished: (eveningId: string) => Promise<Unfinished>
+  /** Saves nothing, and answers false, if the evening is no longer in progress or something is not as the cashier has seen it. */
+  closeEvening: (eveningId: string, seen: Unfinished) => Promise<boolean>
+  /** Only the last one, and only if none is open: otherwise saves nothing, and answers false. */
+  reopenEvening: (eveningId: string) => Promise<boolean>
   /**
    * If other open orders have the same number, saves nothing and answers with them, except for those the cashier has already
    * accepted. Looked for in the same transaction, so none can slip in between.
@@ -190,6 +202,12 @@ export function openDatabase(options?: DexieOptions): Database {
     const sync = await meta.get('sync')
     if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
   })
+  // The server left out the closings and reopenings too, which the previous app did not know.
+  db.version(8).upgrade(async (transaction) => {
+    const meta = transaction.table<SyncState, string>('meta')
+    const sync = await meta.get('sync')
+    if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
+  })
   return db
 }
 
@@ -248,13 +266,30 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
   }
 
   /** Checked before saving: what the server would refuse must never be confirmed to the customer. */
-  const perform = async (type: Operation['type'], author: Role, data: object, id: string = crypto.randomUUID()) => {
+  const perform = async (type: Operation['type'], author: Role, data: object, id: string = crypto.randomUUID(), at = now()) => {
     let device = await db.meta.get('device')
     if (!device) await db.meta.put((device = crypto.randomUUID()), 'device')
-    const operation = operationSchema.parse({ id, type, author, device, at: now(), data })
+    const operation = operationSchema.parse({ id, type, author, device, at, data })
     await apply(operation, false)
     await db.queue.add(operation)
     return operation.id
+  }
+
+  const changeEvening = async (type: 'evening.close' | 'evening.reopen', id: string) => {
+    const sequence = sequenceOf(lastChange((await db.evenings.get(id))!)) + 1
+    await perform(type, 'cashier', { evening_id: id, sequence })
+  }
+
+  const readUnfinished = async (eveningId: string): Promise<Unfinished> => {
+    const orders = toOrders(await db.orders.toArray())
+    return {
+      open: orders.filter(isOpen).length,
+      toVerify: orders.filter(isToVerify).length,
+      queued: await db.queue.count(),
+      refused: await db.refused.count(),
+      doubtful: await isDoubtful(),
+      another: currentEvening((await db.evenings.toArray()).filter(({ id }) => id !== eveningId)) !== null,
+    }
   }
 
   /** Always with a higher sequence than any known: what was done before stays in the log. */
@@ -279,6 +314,10 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     }
   }
 
+  /**
+   * Before what is already waiting, which is newer. The closings come after everything else, and the reopenings before: an order
+   * must never seem to have arrived after the closing only because it is sent again. The sequences say what counts in the end.
+   */
   const requeueLost = async (page: SyncPage) => {
     const known = new Set([
       ...page.entries.flatMap(({ type, data }) => (type === 'operation' ? data.id : [])),
@@ -291,7 +330,13 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     // A load can also be the last word on its product.
     const states = (await db.productStates.toArray()).flatMap((product) => operationsOf({ product })).filter(({ type }) => type === 'product.status')
     const others = [...orders, ...movements, ...states].sort((a, b) => a.at - b.at)
-    await db.queue.bulkAdd([...evenings, ...others].filter(({ id, author }) => author === role() && !known.has(id)))
+    const isClosing = ({ type }: Operation) => type === 'evening.close'
+    const lost = [...evenings.filter((operation) => !isClosing(operation)), ...others, ...evenings.filter(isClosing)]
+      .filter(({ id, author }) => author === role() && !known.has(id))
+    if (lost.length === 0) return
+    const waiting = await db.queue.toArray()
+    await db.queue.clear()
+    await db.queue.bulkAdd([...lost, ...waiting])
   }
 
   /**
@@ -299,10 +344,12 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
    * Those whose evening is not known for sure are still told, and so are those this device has already worked on.
    */
   const seePast = async () => {
-    const current = await readCurrentEvening()
+    const evenings = await db.evenings.toArray()
+    // Once closed, the last one still counts as this one: somebody may still be waiting.
+    const current = currentEvening(evenings) ?? lastEvening(evenings)
     if (!current) return
     const device = await db.meta.get('device')
-    const past = new Set((await db.evenings.toArray()).flatMap(({ id, open }) => (open && id !== current.id ? id : [])))
+    const past = new Set(evenings.flatMap(({ id, open }) => (open && id !== current.id ? id : [])))
     const isOver = ({ create, cancel, status }: OrderRow) => !!cancel && !!create && past.has(create.data.evening_id) && status?.device !== device
     await db.orders.filter(isOver).modify({ cancelSeen: true })
   }
@@ -365,8 +412,38 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
 
     openEvening: (firstNumber) =>
       db.transaction('rw', db.evenings, db.orders, db.queue, db.meta, async () => {
-        if (await readCurrentEvening()) return
-        await perform('evening.open', 'cashier', { first_number: firstNumber })
+        const evenings = await db.evenings.toArray()
+        if (currentEvening(evenings)) return
+        // Always the last one, even if the clock has gone back.
+        const at = Math.max(now(), (lastEvening(evenings)?.at ?? -1) + 1)
+        await perform('evening.open', 'cashier', { first_number: firstNumber }, undefined, at)
+      }),
+    closedEvening: () =>
+      db.transaction('r', db.evenings, db.orders, db.meta, async () => {
+        const evenings = await db.evenings.toArray()
+        const last = lastEvening(evenings)
+        if (!last || currentEvening(evenings)) return null
+        const { id, at: openedAt, data } = last
+        const orders = toOrders(await db.orders.where('evening').equals(id).toArray())
+        const numbering = (await db.meta.get('numbering')) as Numbering | undefined
+        const lastUsed = numbering?.evening === id ? numbering.last : (orders.at(-1)?.number ?? null)
+        const closedAt = lastChange(evenings.find((evening) => evening.id === id)!)!.at
+        return { id, openedAt, closedAt, orders: orders.length, nextNumber: nextNumber(data.first_number, lastUsed, []) }
+      }),
+    unfinished: (eveningId) =>
+      db.transaction('r', [db.evenings, db.orders, db.queue, db.refused, db.meta], () => readUnfinished(eveningId)),
+    closeEvening: (eveningId, seen) =>
+      db.transaction('rw', [db.evenings, db.orders, db.queue, db.refused, db.meta], async () => {
+        if ((await readCurrentEvening())?.id !== eveningId || !sameUnfinished(seen, await readUnfinished(eveningId))) return false
+        await changeEvening('evening.close', eveningId)
+        return true
+      }),
+    reopenEvening: (eveningId) =>
+      db.transaction('rw', db.evenings, db.queue, db.meta, async () => {
+        const evenings = await db.evenings.toArray()
+        if (currentEvening(evenings) || lastEvening(evenings)?.id !== eveningId) return false
+        await changeEvening('evening.reopen', eveningId)
+        return true
       }),
     confirmOrder: ({ id, number, customer, note, lines }, accepted = []) =>
       db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
@@ -475,10 +552,14 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     queued: () => db.queue.count(),
     refused: () => db.refused.count(),
     pending: (limit) =>
-      db.queue
-        .filter(({ author }) => author === role())
-        .limit(limit)
-        .toArray(),
+      db.transaction('r', db.queue, db.meta, async () => {
+        // A closing waits until it is known which orders the server has lost: they have to get there first.
+        const doubtful = await isDoubtful()
+        return db.queue
+          .filter(({ author, type }) => author === role() && !(doubtful && type === 'evening.close'))
+          .limit(limit)
+          .toArray()
+      }),
     settle: (accepted, refused) =>
       db.transaction('rw', db.queue, db.refused, async () => {
         for (const { id, reason } of refused) {

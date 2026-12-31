@@ -148,6 +148,10 @@ final readonly class Operation
 
         return match ($type) {
             OperationType::EveningOpen => ['first_number' => $number],
+            OperationType::EveningClose, OperationType::EveningReopen => [
+                'evening_id' => ['bail', 'required', 'string', self::UUID],
+                'sequence' => $sequence,
+            ],
             OperationType::OrderCreate => [
                 'evening_id' => ['bail', 'required', 'string', self::UUID],
                 'number' => $number,

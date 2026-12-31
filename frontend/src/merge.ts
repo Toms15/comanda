@@ -1,6 +1,6 @@
 import type { Line } from './cart'
 import type {
-  EveningOpen, Money, Operation, OrderCancel, OrderCreate, OrderReceived, OrderResolve, OrderStatus, OrderStatusChange, ProductStatusChange, StockMovement,
+  EveningChange, EveningOpen, Money, Operation, OrderCancel, OrderCreate, OrderReceived, OrderResolve, OrderStatus, OrderStatusChange, ProductStatusChange, StockMovement,
 } from './operations'
 
 // A record is what is known so far about one evening, order or product: each operation fills in its own part. So nothing
@@ -8,7 +8,12 @@ import type {
 // The server does the same in backend/app/Sync/OperationIntake.php: both are tested on shared/merge-cases.json.
 
 /** Without `open` it is provisional: known only from its orders. */
-export type EveningRecord = { id: string; open?: EveningOpen }
+export type EveningRecord = {
+  id: string
+  open?: EveningOpen
+  /** Every closing and reopening, and not only the one that counts: if the server loses them, all are sent again. */
+  changes?: EveningChange[]
+}
 /** Without `create` the order itself has not arrived yet. */
 export type OrderRecord = {
   id: string
@@ -61,6 +66,9 @@ export function subjects(operation: Operation): { evening?: string; order?: stri
   switch (operation.type) {
     case 'evening.open':
       return { evening: operation.id }
+    case 'evening.close':
+    case 'evening.reopen':
+      return { evening: operation.data.evening_id }
     case 'order.create':
       return { evening: operation.data.evening_id, order: operation.id }
     case 'order.cancel':
@@ -84,6 +92,14 @@ export function merge(operation: Operation, known: Records, fromServer: boolean)
     case 'evening.open': {
       const open = fromServer ? operation : (known.evening?.open ?? operation)
       return { evening: { ...known.evening, id: operation.id, open } }
+    }
+    case 'evening.close':
+    case 'evening.reopen': {
+      const id = operation.data.evening_id
+      const changes = known.evening?.changes ?? []
+      const same = changes.find((change) => change.id === operation.id)
+      const change = fromServer ? operation : (same ?? operation)
+      return { evening: { ...known.evening, id, changes: [...changes.filter((other) => other !== same), change] } }
     }
     case 'order.create': {
       const create = fromServer ? operation : (known.order?.create ?? operation)
@@ -128,22 +144,22 @@ function earliest(known: OrderReceived | undefined, other: OrderReceived): Order
 }
 
 /**
- * The highest sequence counts. Two devices of the operator may use the same one: then the later by their clocks, then the
+ * The highest sequence counts. Two devices of the same role may use the same one: then the later by their clocks, then the
  * higher id. Any rule would do, as long as everybody follows the same one.
  */
-function highest<T extends OrderStatusChange | ProductStatusChange | StockMovement>(known: T | undefined, other: T): T {
+function highest<T extends EveningChange | OrderStatusChange | ProductStatusChange | StockMovement>(known: T | undefined, other: T): T {
   if (!known) return other
   const difference = sequenceOf(other) - sequenceOf(known) || other.at - known.at
   return difference > 0 || (difference === 0 && other.id >= known.id) ? other : known
 }
 
-/** The place of a state or of a load among those of its order or product: the next one takes the following. Corrections have none. */
-export const sequenceOf = (operation: OrderStatusChange | ProductStatusChange | StockMovement | undefined): number =>
+/** The place of a state or of a load among those of its evening, order or product: the next one takes the following. Corrections have none. */
+export const sequenceOf = (operation: EveningChange | OrderStatusChange | ProductStatusChange | StockMovement | undefined): number =>
   operation && 'sequence' in operation.data ? operation.data.sequence : 0
 
 /** The operations a record is made of. */
 export const operationsOf = ({ evening, order, product, movement }: Records): Operation[] =>
-  [evening?.open, order?.create, order?.cancel, order?.resolve, order?.received, order?.status, movement, product?.last].filter((operation) => operation !== undefined)
+  [evening?.open, ...(evening?.changes ?? []), order?.create, order?.cancel, order?.resolve, order?.received, order?.status, movement, product?.last].filter((operation) => operation !== undefined)
 
 /** Oldest first. */
 export function toOrders(records: OrderRecord[]): Order[] {
@@ -182,8 +198,19 @@ export function toOrders(records: OrderRecord[]): Order[] {
     .sort((a, b) => a.confirmedAt - b.confirmedAt || a.number - b.number || (a.id < b.id ? -1 : 1))
 }
 
-/** The one opened last. */
-export function currentEvening(records: EveningRecord[]): EveningOpen | null {
+/** The closing or reopening that counts. Without any, the evening is open. */
+export const lastChange = ({ changes = [] }: EveningRecord) =>
+  changes.reduce<EveningChange | undefined>((last, change) => highest(last, change), undefined)
+const isClosed = (record: EveningRecord) => lastChange(record)?.type === 'evening.close'
+
+/**
+ * The one in progress: among those still open, the one opened last. There may be two, if two devices could not talk to each
+ * other: closing one brings the other back, with its orders and its numbers.
+ */
+export const currentEvening = (records: EveningRecord[]) => lastEvening(records.filter((record) => !isClosed(record)))
+
+/** The one opened last, even if closed. */
+export function lastEvening(records: EveningRecord[]): EveningOpen | null {
   const opened = records.flatMap(({ open }) => open ?? [])
   return opened.reduce<EveningOpen | null>(
     (last, open) => (last && (last.at > open.at || (last.at === open.at && last.id > open.id)) ? last : open),

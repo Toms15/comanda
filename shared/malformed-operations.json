@@ -9,7 +9,9 @@
     "productStatus": {"id": "f1000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730460010, "data": {"product_id": 1, "status": "reworking", "sequence": 1, "expected": 30}},
     "cancel": {"id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83", "type": "order.cancel", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730480000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "restock": true, "reason": "Cliente andato via"}},
     "cancelDelivered": {"id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83", "type": "order.cancel", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730480000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "restock": false, "money": "kept"}},
-    "resolve": {"id": "6e723d39-5ece-5cbd-8b37-badfb6f68955", "type": "order.resolve", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730500000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "money": "refunded"}}
+    "resolve": {"id": "6e723d39-5ece-5cbd-8b37-badfb6f68955", "type": "order.resolve", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730500000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "money": "refunded"}},
+    "close": {"id": "ec000000-0000-4000-8000-000000000001", "type": "evening.close", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786734000000, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "sequence": 1}},
+    "reopen": {"id": "ec000000-0000-4000-8000-000000000002", "type": "evening.reopen", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786734060000, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "sequence": 2}}
   },
   "cases": [
     {"name": "unknown type", "base": "opening", "set": {"type": "order.discount"}},
@@ -89,6 +91,15 @@
     {"name": "outcome without its order", "base": "resolve", "unset": ["data.order_id"]},
     {"name": "no outcome", "base": "resolve", "unset": ["data.money"]},
     {"name": "unknown outcome", "base": "resolve", "set": {"data.money": "lost"}},
-    {"name": "outcome with an id of its own", "base": "resolve", "set": {"id": "a1000000-0000-4000-8000-000000000001"}}
+    {"name": "outcome with an id of its own", "base": "resolve", "set": {"id": "a1000000-0000-4000-8000-000000000001"}},
+    {"name": "closing by the operator", "base": "close", "set": {"author": "operator"}},
+    {"name": "closing without its evening", "base": "close", "unset": ["data.evening_id"]},
+    {"name": "closing of something that is not a UUID", "base": "close", "set": {"data.evening_id": "1"}},
+    {"name": "closing without a sequence", "base": "close", "unset": ["data.sequence"]},
+    {"name": "closing with sequence zero", "base": "close", "set": {"data.sequence": 0}},
+    {"name": "reopening by the operator", "base": "reopen", "set": {"author": "operator"}},
+    {"name": "reopening without its evening", "base": "reopen", "unset": ["data.evening_id"]},
+    {"name": "reopening with a sequence as text", "base": "reopen", "set": {"data.sequence": "2"}},
+    {"name": "reopening with a sequence too high", "base": "reopen", "set": {"data.sequence": 1000001}}
   ]
 }

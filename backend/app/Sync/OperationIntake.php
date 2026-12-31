@@ -101,6 +101,8 @@ final class OperationIntake
         $this->log->appendOperation($operation);
         match ($operation->type) {
             OperationType::EveningOpen => $this->openEvening($operation),
+            OperationType::EveningClose => $this->changeEvening($operation, closed: true),
+            OperationType::EveningReopen => $this->changeEvening($operation, closed: false),
             OperationType::OrderCreate => $this->createOrder($operation),
             OperationType::OrderCancel => $this->cancelOrder($operation),
             OperationType::OrderResolve => $this->resolveOrder($operation),
@@ -119,13 +121,34 @@ final class OperationIntake
         ]);
     }
 
+    /** It may arrive before the evening itself. Two evenings may be open at once: it has already happened, so nothing is refused. */
+    private function changeEvening(Operation $operation, bool $closed): void
+    {
+        ['evening_id' => $eveningId, 'sequence' => $sequence] = $operation->data;
+        $known = DB::table('evenings')->where('id', $eveningId)->first(['state_sequence', 'state_at', 'state_operation_id']);
+        if ($known && ! $this->comesAfter($operation, $known->state_sequence, $known->state_at, $known->state_operation_id)) {
+            return;
+        }
+        DB::table('evenings')->updateOrInsert(['id' => $eveningId], [
+            'closed' => $closed,
+            'state_sequence' => $sequence,
+            'state_at' => $operation->at,
+            'state_operation_id' => $operation->id,
+        ]);
+    }
+
     private function createOrder(Operation $operation): void
     {
         ['evening_id' => $eveningId, 'number' => $number, 'lines' => $lines] = $operation->data;
 
-        if (DB::table('evenings')->where('id', $eveningId)->doesntExist()) {
+        // With every column there is: until the migration that adds the closing is run, an order must be stored all the same.
+        $evening = DB::table('evenings')->where('id', $eveningId)->first();
+        if (! $evening) {
             DB::table('evenings')->insert(['id' => $eveningId]);
             $this->flag('unknown-evening', ['evening_id' => $eveningId, 'order_id' => $operation->id]);
+        } elseif ($evening->closed ?? false) {
+            // By the order of arrival, not by the clocks: what was made before the closing on the same device is sent before it.
+            $this->flag('order-after-close', ['evening_id' => $eveningId, 'order_id' => $operation->id]);
         }
         $this->flagSameNumber($operation->id, $number);
         $this->flagNotOnSale($operation->id, array_column($lines, 'product_id'));
@@ -269,7 +292,7 @@ final class OperationIntake
     }
 
     /**
-     * The highest sequence counts, whatever the order of arrival. Two devices of the operator may use the same one: then the
+     * The highest sequence counts, whatever the order of arrival. Two devices of the same role may use the same one: then the
      * later by their clocks, then the higher id. Any rule would do, as long as every device follows the same one.
      */
     private function comesAfter(Operation $operation, int $sequence, ?int $at, ?string $id): bool

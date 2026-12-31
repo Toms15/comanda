@@ -73,7 +73,11 @@ export function freshnessText(status: SyncStatus, syncedAt: number | null, opera
   return { kind: 'fresh', text: `Stati di preparazione aggiornati ${atTime(syncedAt, now)}.`, warn: false }
 }
 
+const date = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', weekday: 'long', day: 'numeric', month: 'long' })
+/** «venerdì 14 agosto». */
+export const formatDate = (at: number) => date.format(at)
+
 const isToday = (at: number, now: number) => day.format(at) === day.format(now)
 /** «alle 20:41», or «al 14/08, 20:41». */
-const atTime = (at: number, now: number) => `${isToday(at, now) ? 'alle' : 'al'} ${formatSyncTime(at, now)}`
+export const atTime = (at: number, now: number) => `${isToday(at, now) ? 'alle' : 'al'} ${formatSyncTime(at, now)}`
 const ofTime = (at: number, now: number) => `${isToday(at, now) ? 'delle' : 'del'} ${formatSyncTime(at, now)}`

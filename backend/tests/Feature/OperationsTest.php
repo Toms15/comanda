@@ -31,7 +31,8 @@ function serverState(): array
     $lines = DB::table('order_lines')->orderBy('position')->get()->groupBy('order_id');
 
     return [
-        'evenings' => DB::table('evenings')->orderBy('id')->get(['id', 'first_number', 'opened_at'])->map(fn ($row) => (array) $row)->all(),
+        'evenings' => DB::table('evenings')->orderBy('id')->get(['id', 'first_number', 'opened_at', 'closed'])
+            ->map(fn ($row) => [...(array) $row, 'closed' => (bool) $row->closed])->all(),
         'orders' => DB::table('orders')->whereNotNull('number')->orderBy('id')->get()->map(fn ($order) => [
             'id' => $order->id,
             'evening_id' => $order->evening_id,
@@ -67,7 +68,8 @@ function loggedOperations(): array
 test('the result is the same in every order of arrival', function (array $operations, array $expected) {
     sendEach($operations);
 
-    expect(serverState())->toEqual($expected);
+    // Which evening is in progress is up to the devices.
+    expect(serverState())->toEqual(Arr::except($expected, 'current_evening'));
 })->with(function () {
     foreach (shared('merge-cases') as $case) {
         foreach (permutations($case['operations']) as $index => $operations) {
@@ -101,6 +103,8 @@ test('each role can only send its own types of operation', function (array $oper
     send([$operation], $author)->assertOk()->assertJson(['accepted' => [$operation['id']], 'refused' => []]);
 })->with([
     'evening.open' => fn () => [opening(), Role::Cashier],
+    'evening.close' => fn () => [closing((string) Str::uuid()), Role::Cashier],
+    'evening.reopen' => fn () => [reopening((string) Str::uuid()), Role::Cashier],
     'order.create' => fn () => [order((string) Str::uuid()), Role::Cashier],
     'order.cancel' => fn () => [cancel((string) Str::uuid()), Role::Cashier],
     'order.resolve' => fn () => [outcome((string) Str::uuid(), 'kept'), Role::Cashier],
@@ -191,11 +195,11 @@ test('an order of an unknown evening is stored, and the evening is completed lat
     $order = order($evening['id'], ['number' => 41]);
 
     send([$order])->assertOk()->assertJson(['accepted' => [$order['id']]]);
-    expect(serverState()['evenings'])->toBe([['id' => $evening['id'], 'first_number' => null, 'opened_at' => null]]);
+    expect(serverState()['evenings'])->toBe([['id' => $evening['id'], 'first_number' => null, 'opened_at' => null, 'closed' => false]]);
     expect(anomalies())->toEqual([['unknown-evening', ['evening_id' => $evening['id'], 'order_id' => $order['id']]]]);
 
     send([$evening])->assertOk();
-    expect(serverState()['evenings'])->toBe([['id' => $evening['id'], 'first_number' => 41, 'opened_at' => $evening['at']]]);
+    expect(serverState()['evenings'])->toBe([['id' => $evening['id'], 'first_number' => 41, 'opened_at' => $evening['at'], 'closed' => false]]);
 });
 
 test('an order is never refused for its number, its products or its prices, only reported', function () {
@@ -317,6 +321,49 @@ test('the reason of a cancellation the server cannot save never ends up in the l
 
     expect($log)->toContain($broken['id'])->not->toContain('Segretissimo');
     expect(serverState()['orders'][0]['cancellation'])->toBeNull();
+});
+
+test('an order that arrives after the closing is stored and reported once, without the name or the note', function () {
+    $evening = opening();
+    [$before, $late] = [order($evening['id']), order($evening['id'], ['number' => 2, 'customer' => 'Zoe', 'note' => 'Allergia'])];
+    sendEach([$evening, $before, closing($evening['id']), $before, $late, $late]);
+
+    expect(DB::table('orders')->whereNotNull('number')->count())->toBe(2);
+    expect(anomalies())->toBe([['order-after-close', ['order_id' => $late['id'], 'evening_id' => $evening['id']]]]);
+});
+
+test('an order sent before the closing, or after a reopening, is no anomaly, even in the same request', function () {
+    $evening = opening();
+    [$first, $second] = [order($evening['id']), order($evening['id'], ['number' => 2])];
+    $operations = [$evening, $first, closing($evening['id']), reopening($evening['id']), $second, closing($evening['id'], 3)];
+    send($operations)->assertOk()->assertJson(['accepted' => array_column($operations, 'id'), 'refused' => []]);
+
+    expect(anomalies())->toBe([]);
+    expect((bool) DB::table('evenings')->value('closed'))->toBeTrue();
+});
+
+test('an order of an evening known only from its closing is stored and reported', function () {
+    $evening = opening();
+    $order = order($evening['id']);
+    sendEach([closing($evening['id']), $order, $evening]);
+
+    expect(array_column(anomalies(), 0))->toBe(['order-after-close']);
+    expect((bool) DB::table('evenings')->value('closed'))->toBeTrue();
+});
+
+test('an evening is opened or reopened even if another one is open: it has already happened', function () {
+    [$first, $second] = [opening(), opening(50)];
+    sendEach([$first, closing($first['id']), $second, reopening($first['id'])]);
+
+    expect(DB::table('evenings')->where('closed', false)->count())->toBe(2);
+});
+
+test('an app that does not know closings keeps working, and is not told about them', function () {
+    $evening = opening();
+    sendEach([$evening, closing($evening['id']), reopening($evening['id'])]);
+
+    $entries = send([order($evening['id'])], Role::Cashier)->json('entries');
+    expect(array_column(array_column($entries, 'data'), 'type'))->not->toContain('evening.close', 'evening.reopen');
 });
 
 test('an app that does not know cancellations keeps working, and is not told about them', function () {

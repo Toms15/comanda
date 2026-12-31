@@ -45,6 +45,11 @@ const eveningOpen = z.object({
   data: z.object({ first_number: slip }),
 })
 
+/** Closings and reopenings of an evening share one sequence: the highest counts. */
+const eveningChange = z.object({ evening_id: uuid, sequence })
+const eveningClose = z.object({ ...base, type: z.literal('evening.close'), author: cashier, data: eveningChange })
+const eveningReopen = z.object({ ...base, type: z.literal('evening.reopen'), author: cashier, data: eveningChange })
+
 /** Its id is the id of the order. */
 const orderCreate = z.object({
   ...base,
@@ -149,7 +154,7 @@ const productStatus = z.object({
   }),
 })
 
-const operations = [eveningOpen, orderCreate, orderCancel, orderResolve, orderReceived, orderStatus, stockMovement, productStatus] as const
+const operations = [eveningOpen, eveningClose, eveningReopen, orderCreate, orderCancel, orderResolve, orderReceived, orderStatus, stockMovement, productStatus] as const
 
 /** Something the cashier or the operator has done, exactly as it is saved, queued and sent. It never changes. */
 export const operation = z.discriminatedUnion('type', operations)
@@ -157,6 +162,7 @@ export const operation = z.discriminatedUnion('type', operations)
 export const OPERATION_TYPES = operations.map(({ shape }) => shape.type.def.values[0]!)
 
 export type EveningOpen = z.infer<typeof eveningOpen>
+export type EveningChange = z.infer<typeof eveningClose> | z.infer<typeof eveningReopen>
 export type OrderCreate = z.infer<typeof orderCreate>
 export type OrderCancel = z.infer<typeof orderCancel>
 export type OrderResolve = z.infer<typeof orderResolve>

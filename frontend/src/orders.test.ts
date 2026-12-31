@@ -6,10 +6,10 @@ import mergeCases from '../../shared/merge-cases.json'
 import { addOne, addProduct, countOf, followPriceList, inCart, removeOne, totalCents, type Line } from './cart'
 import { changeFor } from './change'
 import { openDatabase, type LocalStore } from './local-store'
-import type { Order } from './merge'
+import { currentEvening, lastChange, type Order } from './merge'
 import { readSlip, typeDigit } from './numbering'
 import { ownersOf, sameNameOrders } from './open-orders'
-import type { Operation, OrderStatus } from './operations'
+import { cancelId, type Operation, type OrderStatus } from './operations'
 import { category, createDatabase, createDevice, createServer, createTabs, drinks, news, openApp, product } from './sync-fakes'
 
 const acqua = { productId: 1, name: 'Acqua', priceCents: 100, quantity: 2 }
@@ -83,6 +83,239 @@ describe('evening', () => {
     await expect(store.openEvening(number)).rejects.toThrow()
     expect(await store.evening()).toBeNull()
     expect(await store.queued()).toBe(0)
+  })
+})
+
+describe('closing the evening', () => {
+  /** With whatever is unfinished, as the cashier does with «Chiudi lo stesso». */
+  const close = async (store: LocalStore) => {
+    const { id } = (await store.evening())!
+    return store.closeEvening(id, await store.unfinished(id))
+  }
+  const receive = async (store: LocalStore, ...operations: unknown[]) => {
+    const { cursor } = await store.syncState()
+    const app = openApp(createServer(news(cursor + operations.length, operations.map(entry))), store)
+    await app.idleFor(3000)
+    app.sync.stop()
+  }
+  const opening = (at: number, first_number = 1) => ({ id: uuid(), type: 'evening.open', author: 'cashier', device: uuid(), at, data: { first_number } })
+  const change = (kind: 'close' | 'reopen', evening_id: string, sequence: number, at = 1) =>
+    ({ id: uuid(), type: `evening.${kind}`, author: 'cashier', device: uuid(), at, data: { evening_id, sequence } })
+
+  test('is saved on the device alone and sent after the orders, which stay in sight', async () => {
+    const { store, queue } = await openStand(41)
+    await confirm(store)
+    const { id } = (await store.evening())!
+    expect(await close(store)).toBe(true)
+
+    expect(await store.evening()).toBeNull()
+    expect(await store.closedEvening()).toMatchObject({ id, orders: 1, nextNumber: 42 })
+    expect(await summary(store)).toEqual(['41 Mario'])
+    expect((await queue()).map(({ type }) => type)).toEqual(['evening.open', 'order.create', 'evening.close'])
+    expect((await queue())[2]!.data).toEqual({ evening_id: id, sequence: 1 })
+  })
+
+  test('tells what is unfinished, each apart, and never prevents it', async () => {
+    const { db, store } = await openStand()
+    const [, , cancelled] = [await confirm(store), await confirm(store), await confirm(store)]
+    await store.cancelOrder(cancelled!, 'new', { restock: false, reason: '', money: null })
+    const [operation] = await db.queue.toArray()
+    await db.refused.put({ id: uuid(), reason: 'malformed', operation: operation! })
+    const { id } = (await store.evening())!
+    const before = { open: 2, toVerify: 0, queued: 5, refused: 1, doubtful: false, another: false }
+    expect(await store.unfinished(id)).toEqual(before)
+
+    // Delivered by an operator who did not know, while the cashier is reading.
+    await receive(store, { id: uuid(), type: 'order.status', author: 'operator', device: uuid(), at: 1, data: { order_id: cancelled, status: 'delivered', sequence: 1 } })
+    expect(await store.unfinished(id)).toEqual({ ...before, toVerify: 1, queued: 0 })
+    expect(await store.closeEvening(id, before)).toBe(false)
+    expect(await store.evening()).toMatchObject({ id })
+    expect(await store.queued()).toBe(0)
+    expect(await close(store)).toBe(true)
+  })
+
+  test('a second tap, or another tab, closes it once', async () => {
+    const { db, store, queue } = await openStand()
+    const { id } = (await store.evening())!
+    const seen = await store.unfinished(id)
+    expect(await Promise.all([store.closeEvening(id, seen), createDevice('cashier', db).closeEvening(id, seen)])).toEqual([true, false])
+    expect(await queue()).toHaveLength(2)
+  })
+
+  test('with an order being confirmed at the same moment, either the order is in or nothing is saved', async () => {
+    const { store } = await openStand()
+    const { id } = (await store.evening())!
+    const seen = await store.unfinished(id)
+    const order = { id: uuid(), number: 1, customer: 'Mario', note: '', lines: [acqua] }
+    const [, closed] = await Promise.all([store.confirmOrder(order), store.closeEvening(id, seen)])
+    expect(closed).toBe(false)
+
+    const again = await store.unfinished(id)
+    const [done, late] = await Promise.allSettled([store.closeEvening(id, again), store.confirmOrder({ ...order, id: uuid(), number: 2 })])
+    expect([done, late.status]).toEqual([{ status: 'fulfilled', value: true }, 'rejected'])
+    expect(await summary(store)).toEqual(['1 Mario'])
+  })
+
+  test('by mistake: it is reopened, with the same id, orders and numbers, as many times as needed', async () => {
+    const { store, queue } = await openStand(57)
+    await confirm(store)
+    await store.confirmOrder({ id: uuid(), number: 1, customer: 'Anna', note: '', lines: [acqua] })
+    const { id } = (await store.evening())!
+    for (let i = 0; i < 2; i++) {
+      await close(store)
+      expect(await store.reopenEvening(id)).toBe(true)
+      expect(await store.reopenEvening(id)).toBe(false)
+    }
+    expect(await store.evening()).toEqual({ id, nextNumber: 2 })
+    expect(await store.closedEvening()).toBeNull()
+    expect((await queue()).slice(3).map(({ type, data }) => [type, (data as { sequence: number }).sequence])).toEqual([
+      ['evening.close', 1], ['evening.reopen', 2], ['evening.close', 3], ['evening.reopen', 4],
+    ])
+  })
+
+  test('the next one goes on from the last slip used, even after a correction, and can start elsewhere', async () => {
+    const { store } = await openStand(57)
+    await confirm(store)
+    await store.confirmOrder({ id: uuid(), number: 3, customer: 'Anna', note: '', lines: [acqua] })
+    await close(store)
+    expect((await store.closedEvening())!.nextNumber).toBe(4)
+    await store.openEvening(100)
+    expect(await store.evening()).toMatchObject({ nextNumber: 100 })
+    // With no orders at all, its own first slip has not been used.
+    await close(store)
+    expect((await store.closedEvening())!.nextNumber).toBe(100)
+  })
+
+  test('also on a device that has only received them, and after the last number there is', async () => {
+    const { store, queue } = await openStand(999_998)
+    await confirm(store)
+    await confirm(store)
+    await close(store)
+    expect((await store.closedEvening())!.nextNumber).toBe(1)
+    const other = createDevice()
+    await receive(other, ...(await queue()))
+    expect((await other.closedEvening())!.nextNumber).toBe(1)
+  })
+
+  test('only the last one is reopened, and only if no other is open', async () => {
+    const { store } = await openStand()
+    const first = (await store.evening())!.id
+    await close(store)
+    await store.openEvening(1)
+    const second = (await store.evening())!.id
+    expect(await store.reopenEvening(first)).toBe(false)
+    await close(store)
+    expect(await store.reopenEvening(first)).toBe(false)
+    expect(await store.reopenEvening(second)).toBe(true)
+  })
+
+  test('the evening opened last is the last one even if the clock has gone back', async () => {
+    let now = 2_000_000
+    const store = createDevice('cashier', createDatabase(), () => now)
+    await store.openEvening(1)
+    await close(store)
+    now = 1_000_000
+    await store.openEvening(50)
+    const { id } = (await store.evening())!
+    await close(store)
+    expect(await store.closedEvening()).toMatchObject({ id })
+  })
+
+  test('two devices that could not talk leave two evenings open: all see the last one, and closing it brings the other back', async () => {
+    const [first, second] = [opening(1000), opening(2000, 50)]
+    for (const arrival of permutations([first, second])) {
+      const store = createDevice()
+      await receive(store, ...arrival)
+      expect(await store.evening()).toEqual({ id: second.id, nextNumber: 50 })
+      expect(await store.unfinished(second.id)).toMatchObject({ another: true })
+      expect(await store.reopenEvening(first.id)).toBe(false)
+      await close(store)
+      expect(await store.evening()).toEqual({ id: first.id, nextNumber: 1 })
+      await close(store)
+      expect(await store.closedEvening()).toMatchObject({ id: second.id })
+    }
+  })
+
+  test('the closing of one evening can arrive after the opening of the next', async () => {
+    const [first, second] = [opening(1000), opening(2000)]
+    const store = createDevice('operator')
+    await receive(store, second, first)
+    expect(await store.evening()).toMatchObject({ id: second.id })
+    await receive(store, change('close', first.id, 1))
+    expect(await store.evening()).toMatchObject({ id: second.id })
+  })
+
+  test('on a new device the cancelled orders of the evenings before the last one closed are no news', async () => {
+    const [first, second] = [opening(1000), opening(2000)]
+    const create = mergeCases[0]!.operations[1]!
+    const sale = (evening_id: string, number: number) => ({ ...create, id: uuid(), data: { ...create.data, evening_id, number } })
+    const sales = [sale(first.id, 1), sale(second.id, 2)]
+    const cancelled = sales.map(({ id }) => ({ id: cancelId(id), type: 'order.cancel', author: 'cashier', device: uuid(), at: 3000, data: { order_id: id, restock: false } }))
+    const store = createDevice('operator')
+    await receive(store, first, change('close', first.id, 1), second, change('close', second.id, 1), ...sales, ...cancelled)
+    expect((await store.orders()).map(({ number, cancellation }) => [number, cancellation!.seen])).toEqual([[1, true], [2, false]])
+  })
+
+  describe('when the server has gone back in time', () => {
+    const list = [category(1, 'Bibite'), product(1, 'Acqua')]
+    /** Everything the server has been sent, in the order it got there. */
+    const arrived = (server: ReturnType<typeof createServer>) => server.sent.flat().map(({ type }) => type)
+    /** Never closed when an order gets there, unless it is for good. */
+    async function lose(prepare: (store: LocalStore) => Promise<unknown>, offline: (store: LocalStore) => Promise<unknown>, kept = 0) {
+      const { store, queue } = await openStand()
+      await prepare(store)
+      const known = await queue()
+      const first = openApp(createServer(news(9, [...list, ...known.map(entry)])), store)
+      await first.idleFor(3000)
+      first.sync.stop()
+      await offline(store)
+      const before = [(await store.evening())?.id, (await store.closedEvening())?.id]
+      // Nothing is looked at together with a cursor the server does not have.
+      const refusing = createServer({ status: 409 }, 'offline')
+      const interrupted = openApp(refusing, store)
+      await interrupted.idleFor(3000)
+      interrupted.sync.stop()
+      const server = createServer(news(3, [...list, ...known.slice(0, kept).map(entry)]))
+      await openApp(server, store).idleFor(3000)
+      expect(await store.queued()).toBe(0)
+      expect([(await store.evening())?.id, (await store.closedEvening())?.id]).toEqual(before)
+      return arrived(server)
+    }
+
+    test('orders are sent again before the closing', async () => {
+      expect(await lose(async (store) => (await confirm(store), await close(store)), async () => {})).toEqual(['evening.open', 'order.create', 'evening.close'])
+    })
+
+    test('also if the closing was still waiting to be sent for the first time', async () => {
+      expect(await lose(confirm, close)).toEqual(['evening.open', 'order.create', 'evening.close'])
+    })
+
+    test('a reopening is sent again before the orders, so the closing the server still has does not make them late', async () => {
+      const reopenAndSell = async (store: LocalStore) => {
+        await close(store)
+        await store.reopenEvening((await store.closedEvening())!.id)
+        await confirm(store)
+        await close(store)
+      }
+      expect(await lose(reopenAndSell, async () => {}, 2)).toEqual(['evening.reopen', 'order.create', 'evening.close'])
+    })
+  })
+
+  test('a closing this app did not understand before the update is received again', async () => {
+    const options = { indexedDB: new IDBFactory(), IDBKeyRange }
+    const old = new Dexie('comanda', options)
+    old.version(7).stores({ categories: 'id', products: 'id', queue: '++, id', meta: '', evenings: 'id', orders: 'id, evening, unconfirmed', refused: 'id', movements: 'id, productId, operation.at', productStates: 'id' })
+    const open = opening(1000)
+    await old.table('evenings').add({ id: open.id, open })
+    await old.table('meta').put({ cursor: 4, syncedAt: 5 }, 'sync')
+    old.close()
+
+    const store = createDevice('cashier', openDatabase(options))
+    expect(await store.evening()).toMatchObject({ id: open.id })
+    const all = [category(1, 'Bibite'), product(1, 'Acqua'), entry(open), entry(change('close', open.id, 1))]
+    await openApp(createServer(({ cursor }) => (cursor > 4 ? { status: 409 } : news(4)), news(4, all)), store).idleFor(3000)
+    expect(await store.evening()).toBeNull()
+    expect(await store.closedEvening()).toMatchObject({ id: open.id })
   })
 })
 
@@ -376,7 +609,7 @@ describe('orders with the same name', () => {
 
 describe('merging', () => {
   test.each(mergeCases)('$name: the result is the same in every order of arrival', async ({ operations, expected }) => {
-    for (const arrival of permutations(operations)) {
+    for (const arrival of permutations<object>(operations)) {
       const db = createDatabase()
       const store = createDevice('cashier', db)
       const server = createServer(...arrival.map((operation, index) => news(index + 1, [entry(operation)], index + 1 < arrival.length)))
@@ -400,12 +633,14 @@ describe('merging', () => {
           money: order.cancellation.money,
         },
       }))
-      const evenings = (await db.evenings.toArray()).map(({ id, open }) => ({
-        id,
-        first_number: open?.data.first_number ?? null,
-        opened_at: open?.at ?? null,
+      const records = await db.evenings.toArray()
+      const evenings = records.map((record) => ({
+        id: record.id,
+        first_number: record.open?.data.first_number ?? null,
+        opened_at: record.open?.at ?? null,
+        closed: lastChange(record)?.type === 'evening.close',
       }))
-      expect({ evenings, orders }).toEqual(expected)
+      expect({ evenings, current_evening: currentEvening(records)?.id ?? null, orders }).toEqual(expected)
     }
   })
 

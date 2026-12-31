@@ -6,6 +6,9 @@ enum OperationType: string
 {
     /** Its id is the id of the evening. */
     case EveningOpen = 'evening.open';
+    /** Closings and reopenings of an evening share one sequence: the highest counts. */
+    case EveningClose = 'evening.close';
+    case EveningReopen = 'evening.reopen';
     /** Its id is the id of the order. */
     case OrderCreate = 'order.create';
     /** One for each order at most, with an id that comes from it. So does the outcome. */
@@ -25,7 +28,7 @@ enum OperationType: string
     public function author(): Role
     {
         return match ($this) {
-            self::EveningOpen, self::OrderCreate, self::OrderCancel, self::OrderResolve => Role::Cashier,
+            self::EveningOpen, self::EveningClose, self::EveningReopen, self::OrderCreate, self::OrderCancel, self::OrderResolve => Role::Cashier,
             self::OrderReceived, self::OrderStatus, self::StockMovement, self::ProductStatus => Role::Operator,
         };
     }

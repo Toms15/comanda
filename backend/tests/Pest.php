@@ -62,7 +62,7 @@ function operation(string $type, array $data, array $more = []): array
     return [
         'id' => (string) Str::uuid(),
         'type' => $type,
-        'author' => in_array($type, ['evening.open', 'order.create', 'order.cancel', 'order.resolve'], true) ? 'cashier' : 'operator',
+        'author' => in_array($type, ['evening.open', 'evening.close', 'evening.reopen', 'order.create', 'order.cancel', 'order.resolve'], true) ? 'cashier' : 'operator',
         'device' => 'd0000000-0000-4000-8000-000000000001',
         'at' => 1786730400000,
         'data' => $data,
@@ -73,6 +73,16 @@ function operation(string $type, array $data, array $more = []): array
 function opening(int $first = 1): array
 {
     return operation('evening.open', ['first_number' => $first]);
+}
+
+function closing(string $evening, int $sequence = 1, array $more = []): array
+{
+    return operation('evening.close', ['evening_id' => $evening, 'sequence' => $sequence], $more);
+}
+
+function reopening(string $evening, int $sequence = 2, array $more = []): array
+{
+    return operation('evening.reopen', ['evening_id' => $evening, 'sequence' => $sequence], $more);
 }
 
 function order(string $evening, array $data = [], array $more = []): array
