@@ -12,6 +12,8 @@ let cashiers = 0
 export async function openCashier(page: Page) {
   await login(page, 'cashier')
   await expect(cart(page)).toBeVisible()
+  // The evening has just arrived: for an instant the screen does not answer, as after any change of screen.
+  await expect(page.locator('main [inert]')).toHaveCount(0)
   await page.evaluate(
     (last) =>
       new Promise<void>((done) => {

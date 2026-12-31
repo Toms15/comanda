@@ -10,6 +10,17 @@ Gestione degli ordini di uno stand per un singolo evento di due serate: la cassa
 Il periodo di vendita aperto e chiuso dalla cassa, a cui appartiene ogni ordine. L'evento ne ha due.
 _Avoid_: Sessione, turno, servizio, `session`
 
+**Chiusura** (`evening.close`):
+La fine di una serata, decisa dalla cassa anche se resta qualcosa in sospeso. Dopo la chiusura non si confermano altri ordini.
+_Avoid_: Fine turno
+
+**Riapertura** (`evening.reopen`):
+Il ritorno all'ultima serata chiusa per errore, con gli stessi ordini, incasso e numeri. Possibile solo se nessun'altra è aperta.
+_Avoid_: Nuova serata
+
+**Ordine tardivo**:
+Un ordine arrivato al server dopo la chiusura della sua serata. Vale come gli altri, ma viene segnalato.
+
 **Sessione** (`session`):
 L'accesso autenticato di un utente su un dispositivo.
 _Avoid_: Usarlo per indicare la serata

@@ -21,6 +21,22 @@ test('the cashier opens the evening offline, and it is still open after reloadin
 
   await context.setOffline(false)
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
+
+  // Closed and reopened offline too: the other tests go on with this same evening.
+  await context.setOffline(true)
+  await page.getByRole('button', { name: 'Ordini' }).click()
+  await page.getByRole('button', { name: 'Chiudi serata…' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Nessun ordine in sospeso e niente da inviare.')
+  await page.getByRole('dialog').getByRole('button', { name: 'Chiudi serata' }).click()
+  await expect(page.getByRole('heading', { name: 'Apri una nuova serata' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Numero del primo foglietto')).toHaveValue('41')
+  await page.getByRole('button', { name: "Riapri l'ultima serata…" }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Riapri serata' }).click()
+  await expect(page.getByRole('heading', { name: 'Foglietto n. 41' })).toBeVisible()
+  await expect(page.getByText('Operazioni in coda: 2')).toBeVisible()
+  await context.setOffline(false)
+  await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
 })
 
 test('the first slip can have any number the server accepts', async ({ page }) => {

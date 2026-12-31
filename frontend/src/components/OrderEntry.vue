@@ -302,7 +302,10 @@ function redo(order: Order) {
 }
 /** Once confirmed there is nothing left to lose. */
 const inProgress = computed(() => started.value && !confirmed.value)
-defineExpose({ inProgress, redo })
+/** The last order is still on the screen, for its slip and its change. */
+const showing = computed(() => confirmed.value !== null)
+const giving = computed(() => showing.value && received.value !== null)
+defineExpose({ inProgress, showing, giving, redo, next })
 </script>
 
 <template>

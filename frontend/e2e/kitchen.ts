@@ -63,6 +63,9 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
   /** As the cashier does, or another one. */
   const cancel = (number: number, cancelled: Cancelled = {}) =>
     arrive(operation(nameUuid(idOf('a', number), 'cancel'), 'order.cancel', 'cashier', Date.now(), { order_id: idOf('a', number), restock: false, ...cancelled }))
+  /** As another device of the cashier would do. */
+  const changeEvening = (kind: 'close' | 'reopen', sequence: number) =>
+    arrive(operation(crypto.randomUUID(), `evening.${kind}`, 'cashier', Date.now(), { evening_id: EVENING, sequence }))
   const create = (number: number) =>
     arrive(
       operation(idOf('a', number), 'order.create', 'cashier', Date.now(), {
@@ -85,7 +88,7 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
   const correct = (loadId: string, quantity: number) =>
     arrive(operation(crypto.randomUUID(), 'stock.movement', 'operator', Date.now(), { product_id: 1, kind: 'correction', quantity, corrects: loadId }))
   const receive = (id: string) => arrive(operation(crypto.randomUUID(), 'order.received', 'operator', now, { order_id: id }))
-  const kitchen = { offline: false, silent: false, refuse: false, operatorSeenAgo: 1000 as number | null, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, create, load, mark, correct, reprice }
+  const kitchen = { offline: false, silent: false, refuse: false, operatorSeenAgo: 1000 as number | null, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, changeEvening, create, load, mark, correct, reprice }
   await page.route('**/api/sync', (route) => {
     if (kitchen.offline) return route.abort()
     // The app gives up by itself.

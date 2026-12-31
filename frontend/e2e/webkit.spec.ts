@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
 import { openCashier, order, tile, unique } from './cashier'
+import { openKitchen } from './kitchen'
 import { login } from './login'
 import { readyOffline } from './offline'
 
@@ -53,4 +54,22 @@ test('in the engine of the iPads, an order is cancelled offline, and is still ca
   await expect(page.getByText('Operazioni in coda: 1')).toBeVisible()
   await context.setOffline(false)
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible({ timeout: 20_000 })
+})
+
+test.describe('without the service worker, which would hide the requests from the test', () => {
+  test.use({ serviceWorkers: 'block' })
+
+  test('in the engine of the iPads, an evening is closed and reopened, and its state stays after a reload', async ({ page }) => {
+    const kitchen = await openKitchen(page, [{}], { stock: [{ name: 'Salamella' }], role: 'cashier' })
+    await page.getByRole('button', { name: /^Ordini/ }).click()
+    await page.getByRole('button', { name: 'Chiudi serata…' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Chiudi lo stesso' }).click()
+    await expect(page.getByRole('heading', { name: 'Apri una nuova serata' })).toBeVisible()
+    await page.reload()
+    await expect(page.getByLabel('Numero del primo foglietto')).toHaveValue('2')
+    await page.getByRole('button', { name: "Riapri l'ultima serata…" }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Riapri serata' }).click()
+    await expect(page.getByRole('heading', { name: 'Foglietto n. 2' })).toBeVisible()
+    await expect.poll(() => kitchen.sent.map(({ type }) => type)).toEqual(['evening.close', 'evening.reopen'])
+  })
 })

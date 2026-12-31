@@ -26,9 +26,12 @@ import ToVerifyCount from './ToVerifyCount.vue'
 const PAGE = 30
 const SLOW_MS = 1000
 
-/** `eveningId` is undefined when there is none. `selling`: there is an order in progress. */
-const props = defineProps<{ eveningId: string | undefined; selling: boolean }>()
-const emit = defineEmits<{ redo: [order: TrackedOrder] }>()
+/**
+ * `eveningId`: the one in progress or, until another is opened, the last one closed. `serving`: it is in progress. `selling`: there is an
+ * order in progress.
+ */
+const props = defineProps<{ eveningId: string | undefined; serving: boolean; selling: boolean }>()
+const emit = defineEmits<{ redo: [order: TrackedOrder]; closeEvening: [] }>()
 const store = useLocalStore()
 const { status, operator } = useSync()
 const orders = useLive(store.trackedOrders)
@@ -202,12 +205,14 @@ function read(order: TrackedOrder) {
         Mostra altri ({{ found.length - shown }})
       </Button>
     </div>
-    <div class="hidden h-12 shrink-0 items-center gap-4 lg:flex">
-      <HiddenRows v-bind="hidden" :words="['altro', 'altri']" class="grow" />
+    <div class="flex shrink-0 items-center gap-4 lg:h-12">
+      <HiddenRows v-bind="hidden" :words="['altro', 'altri']" class="grow max-lg:hidden" />
+      <!-- Here and not among what is used all the time: it is touched once in an evening. -->
+      <Button v-if="serving" type="button" variant="outline" class="touch-manipulation max-lg:w-full" @click="emit('closeEvening')">Chiudi serata…</Button>
       <!-- In the header there is no room for it. -->
-      <Button as-child variant="outline"><RouterLink to="/prova-qr">Prova lettura QR</RouterLink></Button>
+      <Button as-child variant="outline" class="max-lg:hidden"><RouterLink to="/prova-qr">Prova lettura QR</RouterLink></Button>
     </div>
 
-    <OrderDetail :open="reading" :order="detail" :serving="eveningId !== undefined" :selling="selling" @close="reading = false" @redo="(order) => emit('redo', order)" />
+    <OrderDetail :open="reading" :order="detail" :serving="serving" :selling="selling" @close="reading = false" @redo="(order) => emit('redo', order)" />
   </section>
 </template>

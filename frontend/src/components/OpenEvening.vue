@@ -6,6 +6,13 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/c
 import { Input } from '@/components/ui/input'
 import { useLocalStore, useSync } from '../injection'
 import { useLive } from '../live'
+import { useSaving } from '../saving'
+import { formatDate } from '../sync-text'
+import ReopenEvening from './ReopenEvening.vue'
+import SavingProblem from './SavingProblem.vue'
+
+/** `waiting`: an order had been started when the evening was closed on another device. */
+defineProps<{ waiting: boolean }>()
 
 const store = useLocalStore()
 const sync = useSync()
@@ -14,41 +21,41 @@ const state = useLive(store.syncState)
 /** The evening may already be open on the server, and this device cannot know. */
 const neverSynced = computed(() => state.value?.syncedAt === null)
 
-const firstNumber = ref('')
+/** The last one, now closed. Null if there has never been one. */
+const previous = useLive(store.closedEvening)
+const reopening = ref(false)
+
+/** Null until the cashier touches it: the number proposed goes on from the last evening. */
+const typed = ref<string | null>(null)
+const firstNumber = computed({
+  get: () => typed.value ?? previous.value?.nextNumber.toString() ?? '',
+  set: (value: string) => (typed.value = value),
+})
 const problem = ref<string | null>(null)
-const busy = ref(false)
+const { busy, slow, failed, save } = useSaving()
 
 async function open() {
-  if (busy.value) return
-  const typed = firstNumber.value.trim()
-  if (!/^\d{1,6}$/.test(typed) || Number(typed) === 0) {
-    problem.value = 'Scrivi il numero stampato sul primo foglietto, da 1 a 999999.'
-    return
-  }
-  busy.value = true
-  problem.value = null
-  try {
-    await store.openEvening(Number(typed))
-    sync.now()
-  } catch (error) {
-    console.error('Evening not saved', error)
-    problem.value = "Non è stato possibile salvare la serata su questo dispositivo. Riprova. Se succede ancora, chiudi l'app e riaprila."
-  } finally {
-    busy.value = false
-  }
+  const number = firstNumber.value.trim()
+  problem.value = /^\d{1,6}$/.test(number) && Number(number) > 0 ? null : 'Scrivi il numero stampato sul primo foglietto, da 1 a 999999.'
+  if (problem.value) return
+  await save(() => store.openEvening(Number(number)))
+  sync.now()
 }
 </script>
 
 <template>
   <Card class="mx-auto mb-6 w-full max-w-lg">
     <CardHeader>
-      <CardTitle as="h2">Apri la serata</CardTitle>
+      <CardTitle as="h2">{{ previous ? 'Apri una nuova serata' : 'Apri la serata' }}</CardTitle>
     </CardHeader>
     <CardContent>
       <form novalidate @submit.prevent="open">
         <FieldGroup>
           <p v-if="neverSynced" class="font-medium">
             Questo dispositivo non ha ancora ricevuto i dati dal server. Se la serata è già aperta, aspetta che arrivi da sola.
+          </p>
+          <p v-if="waiting" role="alert" class="rounded-md border-2 border-foreground bg-note px-3 py-2 font-semibold">
+            La serata è stata chiusa. L'ordine che stavi facendo non è perso: lo ritrovi appena riapri la serata o ne apri un'altra.
           </p>
           <Field :data-invalid="problem !== null">
             <FieldLabel for="first-number">Numero del primo foglietto</FieldLabel>
@@ -64,12 +71,19 @@ async function open() {
             />
             <FieldError v-if="problem" id="first-number-problem">{{ problem }}</FieldError>
             <FieldDescription v-else id="first-number-help">
-              È il numero stampato sul primo foglietto del blocco. Gli ordini proseguono da lì.
+              <template v-if="previous && typed === null">Prosegue dalla serata precedente. Se il blocco è nuovo, scrivi il suo primo numero.</template>
+              <template v-else>È il numero stampato sul primo foglietto del blocco. Gli ordini proseguono da lì.</template>
             </FieldDescription>
           </Field>
-          <Button type="submit" size="lg" :disabled="busy">Apri serata</Button>
+          <SavingProblem :slow="slow" :failed="failed" />
+          <Button type="submit" size="lg" class="touch-manipulation" :disabled="busy">Apri serata</Button>
         </FieldGroup>
       </form>
+      <div v-if="previous" class="mt-6 flex flex-col gap-3 border-t pt-4">
+        <p>Hai chiuso per errore la serata di {{ formatDate(previous.openedAt) }}?</p>
+        <Button type="button" variant="outline" size="lg" class="touch-manipulation" :disabled="busy" @click="reopening = true">Riapri l'ultima serata…</Button>
+        <ReopenEvening :open="reopening" :evening="previous" @close="reopening = false" />
+      </div>
     </CardContent>
   </Card>
 </template>

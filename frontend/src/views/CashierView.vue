@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch, type ComputedRef } from 'vue'
 import { Button } from '@/components/ui/button'
 import AreaLayout from '../components/AreaLayout.vue'
+import CloseEvening from '../components/CloseEvening.vue'
 import OpenEvening from '../components/OpenEvening.vue'
 import OperatorPresence from '../components/OperatorPresence.vue'
 import OrderEntry from '../components/OrderEntry.vue'
@@ -11,12 +12,15 @@ import SyncStatusBar from '../components/SyncStatusBar.vue'
 import ToVerifyCount from '../components/ToVerifyCount.vue'
 import { useLocalStore } from '../injection'
 import { useLive } from '../live'
+import type { Evening } from '../local-store'
 import type { Order } from '../merge'
+import { useSettling } from '../settling'
 
 const store = useLocalStore()
 const evening = useLive(store.evening)
+const closedEvening = useLive(store.closedEvening)
 const toVerify = useLive(store.toVerify)
-const entry = useTemplateRef('entry')
+const entry = useTemplateRef<InstanceType<typeof OrderEntry>>('entry')
 
 const listing = ref(false)
 const selling = computed(() => !listing.value)
@@ -31,6 +35,31 @@ async function show(list: boolean) {
   listing.value = list
   await nextTick()
   window.scrollTo({ top: list ? 0 : scrolled })
+}
+
+/**
+ * Another device may close the evening at any moment. An order already started stays as it is, hidden until there is an evening
+ * again, and the last one confirmed stays on the screen until the cashier has done with it.
+ */
+const last = shallowRef<Evening>()
+watch(evening, (now) => now && (last.value = now), { immediate: true, flush: 'sync' })
+const working: ComputedRef<Evening | undefined> = computed(() => evening.value ?? (evening.value === null && (entry.value?.inProgress || entry.value?.showing) ? last.value : undefined))
+
+/** The whole screen changes when the evening is opened or closed: a second tap must not press what has come under it. */
+const turns = ref(0)
+watch(evening, (now, before) => before !== undefined && !now !== !before && turns.value++)
+const settling = useSettling(() => turns.value > 0, () => turns.value, 700)
+
+/** The evening the cashier is asked about: the window goes on speaking of it until it has an answer. */
+const closing = ref<string | null>(null)
+function leave() {
+  closing.value = null
+  entry.value?.next()
+  void show(false)
+}
+function sell() {
+  closing.value = null
+  void show(false)
 }
 
 /** With a new slip: the products and the name are already there, still to be confirmed. */
@@ -64,12 +93,31 @@ function redo(order: Order) {
     <template #status>
       <SyncStatusBar class="lg:order-2 lg:min-w-0 lg:border-0 lg:p-0"><OperatorPresence :serving="!!evening" /></SyncStatusBar>
     </template>
-    <OrderList v-if="listing" :evening-id="evening?.id" :selling="entry?.inProgress ?? true" @redo="redo" />
+    <OrderList
+      v-if="listing"
+      :evening-id="evening?.id ?? closedEvening?.id"
+      :serving="!!evening"
+      :selling="entry?.inProgress ?? true"
+      @redo="redo"
+      @close-evening="closing = evening?.id ?? null"
+    />
     <!-- Only hidden, so that whatever has been started is found as it was. -->
-    <div v-show="selling" class="contents">
-      <OrderEntry v-if="evening" ref="entry" :evening="evening" :active="selling" />
-      <OpenEvening v-else-if="evening === null" />
-      <StorageProblem v-else />
+    <div v-show="selling" class="contents" :inert="settling">
+      <div v-if="working" v-show="evening || entry?.showing" class="contents">
+        <OrderEntry ref="entry" :evening="working" :active="selling && !!evening" />
+      </div>
+      <OpenEvening v-if="evening === null && !entry?.showing" :waiting="entry?.inProgress ?? false" />
+      <StorageProblem v-else-if="!evening && !working" />
     </div>
+    <CloseEvening
+      v-if="closing"
+      :evening-id="closing"
+      :current="evening?.id"
+      :selling="entry?.inProgress ?? false"
+      :change="entry?.giving ?? false"
+      @close="closing = null"
+      @closed="leave"
+      @sell="sell"
+    />
   </AreaLayout>
 </template>
