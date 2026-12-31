@@ -32,7 +32,7 @@ async function reopen() {
         <DialogTitle>Riaprire la serata di {{ formatDate(evening.openedAt) }}?</DialogTitle>
       </DialogHeader>
       <p>
-        Chiusa {{ atTime(evening.closedAt, Date.now()) }}, con {{ evening.orders === 1 ? '1 ordine' : `${evening.orders} ordini` }}.
+        Chiusa {{ atTime(evening.closedAt, Date.now()) }}, {{ evening.orders === 0 ? 'senza ordini' : evening.orders === 1 ? 'con 1 ordine' : `con ${evening.orders} ordini` }}.
       </p>
       <p>Ordini, incasso e numeri proseguono da dove erano. Il prossimo foglietto è il <strong class="whitespace-nowrap">n. {{ evening.nextNumber }}</strong>.</p>
       <SavingProblem :slow="slow" :failed="failed" />

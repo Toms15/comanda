@@ -10,7 +10,7 @@ import { nextNumber } from './numbering'
 import { isOpen } from './open-orders'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
 import {
-  cancelId, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, type Money, type Operation, type OrderStatus,
+  cancelId, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, type EveningOpen, type Money, type Operation, type OrderStatus,
   type ProductStatus,
 } from './operations'
 import type { Role } from './session'
@@ -219,6 +219,14 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
 
   // From here on, only inside a transaction.
 
+  /** Of the slip after the last one used: the same whether the evening is in progress or closed. */
+  const nextNumberOf = async ({ id, data }: EveningOpen) => {
+    const numbering = (await db.meta.get('numbering')) as Numbering | undefined
+    if (numbering?.evening === id) return nextNumber(data.first_number, numbering.last, [])
+    const received = toOrders(await db.orders.where('evening').equals(id).toArray())
+    return nextNumber(data.first_number, null, received.map(({ number }) => number))
+  }
+
   const track = async (records: OrderRecord[]): Promise<TrackedOrder[]> => {
     // Both are nearly always empty.
     const queued = new Set((await db.queue.toArray()).map(({ id }) => id))
@@ -314,8 +322,26 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     }
   }
 
+  /** In front of what is already waiting, which is newer. */
+  const putFirst = async (operations: Operation[]) => {
+    if (operations.length === 0) return
+    const waiting = await db.queue.toArray()
+    await db.queue.clear()
+    await db.queue.bulkAdd([...operations, ...waiting])
+  }
+
   /**
-   * Before what is already waiting, which is newer. The closings come after everything else, and the reopenings before: an order
+   * The server may have lost them, and still have the closing before: the orders waiting would seem late. So they go first, without
+   * waiting to know, which would hold paid orders back. If it has them already, nothing changes.
+   */
+  const resendReopenings = async () => {
+    const known = new Set([...(await db.queue.toArray()), ...(await db.refused.toArray())].map(({ id }) => id))
+    const changes = (await db.evenings.toArray()).flatMap((evening) => evening.changes ?? [])
+    await putFirst(changes.filter(({ id, type, author }) => type === 'evening.reopen' && author === role() && !known.has(id)))
+  }
+
+  /**
+   * The closings come after everything else, and the reopenings before: an order
    * must never seem to have arrived after the closing only because it is sent again. The sequences say what counts in the end.
    */
   const requeueLost = async (page: SyncPage) => {
@@ -333,10 +359,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     const isClosing = ({ type }: Operation) => type === 'evening.close'
     const lost = [...evenings.filter((operation) => !isClosing(operation)), ...others, ...evenings.filter(isClosing)]
       .filter(({ id, author }) => author === role() && !known.has(id))
-    if (lost.length === 0) return
-    const waiting = await db.queue.toArray()
-    await db.queue.clear()
-    await db.queue.bulkAdd([...lost, ...waiting])
+    await putFirst(lost)
   }
 
   /**
@@ -396,11 +419,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
       db.transaction('r', db.evenings, db.orders, db.meta, async () => {
         const evening = await readCurrentEvening()
         if (!evening) return null
-        const { id, data } = evening
-        const numbering = (await db.meta.get('numbering')) as Numbering | undefined
-        if (numbering?.evening === id) return { id, nextNumber: nextNumber(data.first_number, numbering.last, []) }
-        const received = toOrders(await db.orders.where('evening').equals(id).toArray())
-        return { id, nextNumber: nextNumber(data.first_number, null, received.map(({ number }) => number)) }
+        return { id: evening.id, nextNumber: await nextNumberOf(evening) }
       }),
     orders: async () => toOrders(await db.orders.toArray()),
     trackedOrders: () => db.transaction('r', db.orders, db.queue, db.refused, db.meta, async () => track(await db.orders.toArray())),
@@ -423,12 +442,10 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         const evenings = await db.evenings.toArray()
         const last = lastEvening(evenings)
         if (!last || currentEvening(evenings)) return null
-        const { id, at: openedAt, data } = last
+        const { id, at: openedAt } = last
         const orders = toOrders(await db.orders.where('evening').equals(id).toArray())
-        const numbering = (await db.meta.get('numbering')) as Numbering | undefined
-        const lastUsed = numbering?.evening === id ? numbering.last : (orders.at(-1)?.number ?? null)
         const closedAt = lastChange(evenings.find((evening) => evening.id === id)!)!.at
-        return { id, openedAt, closedAt, orders: orders.length, nextNumber: nextNumber(data.first_number, lastUsed, []) }
+        return { id, openedAt, closedAt, orders: orders.length, nextNumber: await nextNumberOf(last) }
       }),
     unfinished: (eveningId) =>
       db.transaction('r', [db.evenings, db.orders, db.queue, db.refused, db.meta], () => readUnfinished(eveningId)),
@@ -575,7 +592,11 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
       if (!db.isOpen()) await db.open()
       return readSyncState()
     },
-    doubtServer: async () => void (await db.meta.put(true, 'doubtful')),
+    doubtServer: () =>
+      db.transaction('rw', [db.evenings, db.queue, db.refused, db.meta], async () => {
+        await db.meta.put(true, 'doubtful')
+        await resendReopenings()
+      }),
     doubtsServer: isDoubtful,
     applyPage: (after, page, at) =>
       db.transaction('rw', db.tables, async () => {

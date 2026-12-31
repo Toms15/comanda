@@ -236,6 +236,38 @@ describe('closing the evening', () => {
     }
   })
 
+  test('an evening that is not the one in progress cannot be closed', async () => {
+    const [first, second] = [opening(1000), opening(2000)]
+    const store = createDevice()
+    await receive(store, first, second)
+    expect(await store.closeEvening(first.id, await store.unfinished(first.id))).toBe(false)
+    expect(await store.queued()).toBe(0)
+  })
+
+  test('if the server holds another version of a closing, its version counts', async () => {
+    const { store, queue } = await openStand()
+    const { id } = (await store.evening())!
+    await close(store)
+    await receive(store, { ...(await queue())[1]!, type: 'evening.reopen' })
+    expect(await store.evening()).toMatchObject({ id })
+  })
+
+  test('the number promised is the one proposed after the reopening, also on a device that has only received the orders', async () => {
+    const { store, queue } = await openStand(500)
+    await confirm(store)
+    await confirm(store)
+    for (const number of [100, 101]) await store.confirmOrder({ id: uuid(), number, customer: 'Anna', note: '', lines: [acqua] })
+    await close(store)
+    const other = createDevice()
+    await receive(other, ...(await queue()))
+    for (const [device, number] of [[store, 102], [other, 502]] as const) {
+      const { id, nextNumber } = (await device.closedEvening())!
+      expect(nextNumber).toBe(number)
+      await device.reopenEvening(id)
+      expect(await device.evening()).toEqual({ id, nextNumber })
+    }
+  })
+
   test('the closing of one evening can arrive after the opening of the next', async () => {
     const [first, second] = [opening(1000), opening(2000)]
     const store = createDevice('operator')
@@ -275,7 +307,7 @@ describe('closing the evening', () => {
       const interrupted = openApp(refusing, store)
       await interrupted.idleFor(3000)
       interrupted.sync.stop()
-      const server = createServer(news(3, [...list, ...known.slice(0, kept).map(entry)]))
+      const server = createServer(({ operations: sent = [] }) => news(9, [...list, ...known.slice(0, kept).map(entry), ...sent.map(entry)]))
       await openApp(server, store).idleFor(3000)
       expect(await store.queued()).toBe(0)
       expect([(await store.evening())?.id, (await store.closedEvening())?.id]).toEqual(before)
@@ -298,6 +330,54 @@ describe('closing the evening', () => {
         await close(store)
       }
       expect(await lose(reopenAndSell, async () => {}, 2)).toEqual(['evening.reopen', 'order.create', 'evening.close'])
+    })
+  })
+
+  describe('when the server still has the closing but not the reopening, and an order is waiting', () => {
+    const list = [category(1, 'Bibite'), product(1, 'Acqua')]
+    /** What the server is sent before it has said everything it has. */
+    async function lostReopening() {
+      const { store, queue } = await openStand()
+      await close(store)
+      await store.reopenEvening((await store.closedEvening())!.id)
+      const known = await queue()
+      const first = openApp(createServer(news(9, [...list, ...known.map(entry)])), store)
+      await first.idleFor(3000)
+      first.sync.stop()
+      await confirm(store)
+      return { store, kept: known.slice(0, 2).map(entry) }
+    }
+    const types = (sent: Operation[][]) => sent.map((operations) => operations.map(({ type }) => type))
+
+    test('the reopening gets there first, even before anything has been received again', async () => {
+      const { store, kept } = await lostReopening()
+      // As the real one: what it is sent is in the last page too.
+      const log: unknown[] = [...kept]
+      const server = createServer({ status: 409 }, ({ operations: sent = [] }) => (log.push(...sent.map(entry)), news(2, list, true)), () => news(9, log))
+      await openApp(server, store).idleFor(3000)
+      expect(types(server.sent)).toEqual([['order.create'], ['evening.reopen', 'order.create']])
+      expect(await store.queued()).toBe(0)
+      expect(await store.evening()).toMatchObject({ nextNumber: 2 })
+    })
+
+    test('also if the rebuild is interrupted and the app is restarted', async () => {
+      const { store, kept } = await lostReopening()
+      const interrupted = openApp(createServer({ status: 409 }, 'offline'), store)
+      await interrupted.idleFor(3000)
+      interrupted.sync.stop()
+      const server = createServer(({ operations: sent = [] }) => news(9, [...list, ...kept, ...sent.map(entry)]))
+      await openApp(server, store).idleFor(3000)
+      expect(types(server.sent)).toEqual([['evening.reopen', 'order.create']])
+      expect(await store.queued()).toBe(0)
+    })
+
+    test('and the order leaves at once even if the price list never comes back', async () => {
+      const { store, kept } = await lostReopening()
+      const server = createServer({ status: 409 }, news(2, kept))
+      const { sync, idleFor } = openApp(server, store)
+      await idleFor(3000)
+      expect(sync.status.value).toBe('failing')
+      expect(types(server.sent)[1]).toEqual(['evening.reopen', 'order.create'])
     })
   })
 

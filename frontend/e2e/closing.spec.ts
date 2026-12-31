@@ -125,6 +125,70 @@ test('closed by another device, an order in progress is found again when there i
   await expect(newEvening(page)).toBeVisible()
 })
 
+for (const question of ['number', 'stock', 'clearing'] as const) {
+  test(`closed by another device while the cashier is asked about the ${question}: the question goes away and the cart stays`, async ({ page }) => {
+    const kitchen = await openKitchen(page, [{ number: 5 }], { stock: [{ name: 'Salamella', ...(question === 'stock' && { quantity: 2 }) }], role: 'cashier' })
+    await tile(page, 'Salamella').click()
+    await nameField(page).fill('Anna')
+    if (question === 'number') {
+      await cart(page).getByRole('button', { name: /Correggi/ }).click()
+      await dialog(page).getByRole('button', { name: '5', exact: true }).click()
+      await dialog(page).getByRole('button', { name: 'Usa il numero' }).click()
+      await page.getByRole('button', { name: 'Conferma ordine' }).click()
+    } else if (question === 'stock') await tile(page, 'Salamella').click()
+    else await page.getByRole('button', { name: 'Svuota' }).click()
+    await expect(dialog(page)).toBeVisible()
+    kitchen.changeEvening('close', 1)
+    await expect(page.getByText("L'ordine che stavi facendo non è perso")).toBeVisible()
+    await expect(dialog(page)).toBeHidden()
+    await page.getByRole('button', { name: "Riapri l'ultima serata…" }).click()
+    await dialog(page).getByRole('button', { name: 'Riapri serata' }).click()
+    await expect(cart(page)).toContainText('Salamella')
+    await expect(nameField(page)).toHaveValue('Anna')
+    await expect(page.getByText("L'ordine non è stato salvato")).toBeHidden()
+    await expect(dialog(page)).toBeHidden()
+  })
+}
+
+for (const [width, height] of [[390, 844], [810, 1080], [1080, 810]] as const) {
+  test(`with the evening closed by another device, a double tap on «Nuovo ordine» asks nothing: ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    const kitchen = await openStand(page)
+    await tile(page, 'Salamella').click()
+    await nameField(page).fill('Anna')
+    await page.getByRole('button', { name: 'Conferma ordine' }).click()
+    kitchen.changeEvening('close', 1)
+    await page.getByRole('button', { name: /^Ordini/ }).click()
+    await expect(page.getByRole('button', { name: 'Chiudi serata…' })).toBeHidden()
+    await page.getByRole('button', { name: 'Vendita' }).click()
+    const next = page.getByRole('button', { name: 'Nuovo ordine' })
+    await next.scrollIntoViewIfNeeded()
+    const box = (await next.boundingBox())!
+    await next.click()
+    await expect(newEvening(page)).toBeVisible()
+    // On whatever has come there, all over the place of the button.
+    for (const part of [0.1, 0.5, 0.9]) await page.mouse.click(box.x + box.width / 2, box.y + box.height * part)
+    await page.waitForTimeout(300)
+    await expect(dialog(page)).toBeHidden()
+    await expect(newEvening(page)).toBeVisible()
+  })
+}
+
+test('one of each is said in the singular', async ({ page }) => {
+  const kitchen = await openStand(page, [{}])
+  await expect(slip(page, 2)).toBeVisible()
+  kitchen.offline = true
+  await askToClose(page)
+  await expect(dialog(page)).toContainText('1 ordine apertoSi vede ancora')
+  await dialog(page).getByRole('button', { name: 'Chiudi lo stesso' }).click()
+  await page.getByRole('button', { name: "Riapri l'ultima serata…" }).click()
+  await expect(dialog(page)).toContainText('con 1 ordine.')
+  await dialog(page).getByRole('button', { name: 'Riapri serata' }).click()
+  await expect(slip(page, 2)).toBeVisible()
+  await askToClose(page)
+  await expect(dialog(page)).toContainText('2 operazioni non ancora inviatePartono da sole')
+})
+
 test('what is confirmed is what has been read, and the window goes away if another device closes first', async ({ page }) => {
   const kitchen = await openStand(page, [{}])
   await askToClose(page)

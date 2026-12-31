@@ -23,10 +23,10 @@ const rows = computed(() => {
   if (!unfinished.value) return []
   const { open, toVerify, queued, refused, doubtful } = unfinished.value
   return [
-    open > 0 && { title: open === 1 ? '1 ordine aperto' : `${open} ordini aperti`, text: "Si vedono ancora in «Ordini», e l'operatore può consegnare anche dopo la chiusura." },
+    open > 0 && { title: open === 1 ? '1 ordine aperto' : `${open} ordini aperti`, text: `${open === 1 ? 'Si vede' : 'Si vedono'} ancora in «Ordini», e l'operatore può consegnare anche dopo la chiusura.` },
     toVerify > 0 && { title: toVerify === 1 ? '1 ordine da verificare' : `${toVerify} ordini da verificare`, text: "Manca l'esito dei soldi. Puoi dirlo anche dopo, in «Ordini»." },
-    queued > 0 && { title: queued === 1 ? '1 operazione non ancora inviata' : `${queued} operazioni non ancora inviate`, text: "Partono da sole con la rete: lascia aperta l'app." },
-    refused > 0 && { title: refused === 1 ? '1 operazione rifiutata dal server' : `${refused} operazioni rifiutate dal server`, text: "Non partono da sole: non eliminare l'app e avvisa chi la gestisce." },
+    queued > 0 && { title: queued === 1 ? '1 operazione non ancora inviata' : `${queued} operazioni non ancora inviate`, text: `${queued === 1 ? 'Parte da sola' : 'Partono da sole'} con la rete: lascia aperta l'app.` },
+    refused > 0 && { title: refused === 1 ? '1 operazione rifiutata dal server' : `${refused} operazioni rifiutate dal server`, text: `${refused === 1 ? 'Non parte da sola' : 'Non partono da sole'}: non eliminare l'app e avvisa chi la gestisce.` },
     doubtful && { title: 'Dati da ricontrollare con il server', text: "Si ricontrollano da soli con la rete: lascia aperta l'app." },
   ].filter((row) => row !== false)
 })

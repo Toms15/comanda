@@ -2502,5 +2502,48 @@
       "current_evening": "e0000000-0000-4000-8000-000000000001",
       "orders": []
     }
+  },
+  {
+    "name": "two evenings opened at the same moment: the higher id is in progress",
+    "operations": [
+      {
+        "id": "e0000000-0000-4000-8000-000000000002",
+        "type": "evening.open",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000003",
+        "at": 1786730400000,
+        "data": {
+          "first_number": 58
+        }
+      },
+      {
+        "id": "e0000000-0000-4000-8000-000000000001",
+        "type": "evening.open",
+        "author": "cashier",
+        "device": "d0000000-0000-4000-8000-000000000001",
+        "at": 1786730400000,
+        "data": {
+          "first_number": 41
+        }
+      }
+    ],
+    "expected": {
+      "evenings": [
+        {
+          "id": "e0000000-0000-4000-8000-000000000001",
+          "first_number": 41,
+          "opened_at": 1786730400000,
+          "closed": false
+        },
+        {
+          "id": "e0000000-0000-4000-8000-000000000002",
+          "first_number": 58,
+          "opened_at": 1786730400000,
+          "closed": false
+        }
+      ],
+      "current_evening": "e0000000-0000-4000-8000-000000000002",
+      "orders": []
+    }
   }
 ]

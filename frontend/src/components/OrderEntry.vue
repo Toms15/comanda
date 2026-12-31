@@ -37,8 +37,8 @@ const SLOW_MS = 4000
 /** After a change of screen, the second tap of a nervous finger must not press what has come under it. */
 const SETTLE_MS = 500
 
-/** `active` is false while the list of the orders is in its place. */
-const props = defineProps<{ evening: Evening; active: boolean }>()
+/** `active` is false while something else is in its place. `serving` is false once the evening is closed: then nothing can be confirmed. */
+const props = defineProps<{ evening: Evening; active: boolean; serving: boolean }>()
 const store = useLocalStore()
 const sync = useSync()
 const priceList = useLive(store.priceList)
@@ -148,6 +148,13 @@ function giveUp() {
   tapped.value = null
   settle()
 }
+
+// Closed by another device: whatever was being asked no longer makes sense. The order stays as it is, and the screen says so.
+watch(() => props.serving, () => {
+  giveUp()
+  clearing.value = false
+  failed.value = false
+})
 
 const cart = useTemplateRef<HTMLElement>('cart')
 const list = useTemplateRef<HTMLElement>('list')
@@ -274,7 +281,8 @@ async function confirm() {
     sync.now()
   } catch (error) {
     console.error('Order not saved', error)
-    failed.value = true
+    // Without an evening the screen already says why, and the order can be confirmed as soon as there is one.
+    failed.value = props.serving
   } finally {
     clearTimeout(timer)
     slow.value = false

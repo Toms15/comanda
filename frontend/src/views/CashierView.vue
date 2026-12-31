@@ -45,9 +45,10 @@ const last = shallowRef<Evening>()
 watch(evening, (now) => now && (last.value = now), { immediate: true, flush: 'sync' })
 const working: ComputedRef<Evening | undefined> = computed(() => evening.value ?? (evening.value === null && (entry.value?.inProgress || entry.value?.showing) ? last.value : undefined))
 
-/** The whole screen changes when the evening is opened or closed: a second tap must not press what has come under it. */
+/** Whether an evening has to be opened. The whole screen changes: a second tap must not press what has come under it. */
+const opening = computed(() => evening.value !== undefined && !evening.value && !entry.value?.showing)
 const turns = ref(0)
-watch(evening, (now, before) => before !== undefined && !now !== !before && turns.value++)
+watch(opening, () => turns.value++)
 const settling = useSettling(() => turns.value > 0, () => turns.value, 700)
 
 /** The evening the cashier is asked about: the window goes on speaking of it until it has an answer. */
@@ -104,9 +105,9 @@ function redo(order: Order) {
     <!-- Only hidden, so that whatever has been started is found as it was. -->
     <div v-show="selling" class="contents" :inert="settling">
       <div v-if="working" v-show="evening || entry?.showing" class="contents">
-        <OrderEntry ref="entry" :evening="working" :active="selling && !!evening" />
+        <OrderEntry ref="entry" :evening="working" :active="selling && !!evening" :serving="!!evening" />
       </div>
-      <OpenEvening v-if="evening === null && !entry?.showing" :waiting="entry?.inProgress ?? false" />
+      <OpenEvening v-if="opening" :waiting="entry?.inProgress ?? false" />
       <StorageProblem v-else-if="!evening && !working" />
     </div>
     <CloseEvening
