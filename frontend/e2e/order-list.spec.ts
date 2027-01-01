@@ -184,11 +184,15 @@ for (const width of [390, 375, 320]) {
       return (await notice.boundingBox())!.height
     }
     // The header is always one row high, also with «Aggiorna» in place of the name, as in `UpdateButton.vue`.
-    const outside = await page.getByRole('banner').evaluate((header) => {
+    const outside = await page.getByRole('banner').evaluate(async (header) => {
+      // The button just pressed changes its border little by little, and so its width.
+      await Promise.all(header.getAnimations({ subtree: true }).map(({ finished }) => finished))
       const last = [...header.querySelectorAll('button')].at(-1)!
       const update = last.cloneNode() as HTMLElement
       update.textContent = 'Aggiorna'
-      Object.assign(update.style, { paddingInline: '0.75rem', fontSize: '1rem', borderWidth: '2px' })
+      // With classes and not with a style, which would win over the narrower padding of the header on a small phone.
+      update.classList.remove('px-5', 'text-lg', 'border')
+      update.classList.add('px-3', 'text-base', 'border-2')
       const user = last.previousElementSibling!
       const before = [...user.childNodes]
       user.classList.remove('truncate')
