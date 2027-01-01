@@ -10,7 +10,7 @@ import { byUrgency, ofEvening } from './order-search'
 import { ownersOf } from './open-orders'
 import type { Money, Operation, OrderStatus } from './operations'
 import { cancelId, resolveId } from './operations'
-import type { OperatorContact } from './operator-contact'
+import type { Contact } from './contact'
 import { toPrepare } from './preparation'
 import { movementsOf } from './stock'
 import type { SyncStatus } from './sync'
@@ -377,11 +377,11 @@ describe('the operator', () => {
 })
 
 describe('putting the products back in stock', () => {
-  const here: OperatorContact = { state: 'here', seenAt: 0, ago: 0 }
-  const away: OperatorContact = { state: 'away', seenAt: 0, ago: 20_000 }
-  const unsteady: OperatorContact = { state: 'unsteady', seenAt: 0, ago: 0 }
+  const here: Contact = { state: 'here', seenAt: 0, ago: 0 }
+  const away: Contact = { state: 'away', seenAt: 0, ago: 20_000 }
+  const unsteady: Contact = { state: 'unsteady', seenAt: 0, ago: 0 }
 
-  test.each<[string, OrderStatus, Delivery, SyncStatus, OperatorContact, boolean, string]>([
+  test.each<[string, OrderStatus, Delivery, SyncStatus, Contact, boolean, string]>([
     ['nobody has started, for sure', 'new', 'received', 'online', here, true, 'non ha ancora iniziato'],
     ['being prepared', 'preparing', 'received', 'online', here, false, 'sta già preparando'],
     ['ready, whatever the network', 'ready', 'received', 'offline', { state: 'unknown' }, false, 'già pronto'],

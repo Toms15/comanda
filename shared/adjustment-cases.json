@@ -1,0 +1,44 @@
+[
+  {
+    "name": "both count the same",
+    "offline": [[7], [7]],
+    "later": [],
+    "operations": [
+      {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730600001, "data": {"product_id": 1, "quantity": -3, "sequence": 1}},
+      {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730600002, "data": {"product_id": 1, "quantity": -3, "sequence": 1}}
+    ],
+    "expected": {"stock": 7, "anomalies": 0}
+  },
+  {
+    "name": "they differ: the first to arrive counts",
+    "offline": [[7], [6]],
+    "later": [],
+    "operations": [
+      {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730600001, "data": {"product_id": 1, "quantity": -3, "sequence": 1}},
+      {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730600002, "data": {"product_id": 1, "quantity": -4, "sequence": 1}}
+    ],
+    "expected": {"stock": 7, "anomalies": 1}
+  },
+  {
+    "name": "they differ, and it is counted again once they agree",
+    "offline": [[7], [6]],
+    "later": [6],
+    "operations": [
+      {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730600001, "data": {"product_id": 1, "quantity": -3, "sequence": 1}},
+      {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730600002, "data": {"product_id": 1, "quantity": -4, "sequence": 1}},
+      {"id": "e05cc822-5da7-5bb6-83a0-30a402242d78", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730600003, "data": {"product_id": 1, "quantity": -1, "sequence": 2}}
+    ],
+    "expected": {"stock": 6, "anomalies": 1}
+  },
+  {
+    "name": "the second has counted twice: what follows the count left out still counts",
+    "offline": [[7], [6, 8]],
+    "later": [],
+    "operations": [
+      {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730600001, "data": {"product_id": 1, "quantity": -3, "sequence": 1}},
+      {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730600002, "data": {"product_id": 1, "quantity": -4, "sequence": 1}},
+      {"id": "e05cc822-5da7-5bb6-83a0-30a402242d78", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730600003, "data": {"product_id": 1, "quantity": 2, "sequence": 2}}
+    ],
+    "expected": {"stock": 9, "anomalies": 1}
+  }
+]

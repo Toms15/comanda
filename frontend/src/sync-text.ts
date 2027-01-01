@@ -1,4 +1,4 @@
-import type { OperatorContact } from './operator-contact'
+import type { Contact } from './contact'
 import type { SyncStatus } from './sync'
 
 /** What the status bar says: the state in one or two words and, if something is wrong, what to do. */
@@ -37,7 +37,7 @@ export function formatSyncTime(at: number, now: number): string {
 }
 
 /** What the cashier reads about the operator. `warn`: they have not been heard of for too long. */
-export function operatorText(status: SyncStatus, operator: OperatorContact, now: number): { text: string; warn: boolean } {
+export function operatorText(status: SyncStatus, operator: Contact, now: number): { text: string; warn: boolean } {
   // Without the server the operator may well be there.
   if (status !== 'online' || operator.state === 'unknown') return { text: 'non si sa', warn: false }
   if (operator.state === 'never') return { text: 'mai visto', warn: true }
@@ -58,7 +58,7 @@ function longAgo(ago: number, at: number, now: number): string {
 export type Freshness = { kind: 'never' | 'waiting' | 'unsynced' | 'away' | 'fresh'; text: string; warn: boolean }
 
 /** Whether the states of the orders can be trusted, and since when they are what they are. */
-export function freshnessText(status: SyncStatus, syncedAt: number | null, operator: OperatorContact, now: number): Freshness {
+export function freshnessText(status: SyncStatus, syncedAt: number | null, operator: Contact, now: number): Freshness {
   if (syncedAt === null) return { kind: 'never', text: 'Gli stati di preparazione non sono ancora arrivati dal server.', warn: true }
   if (status === 'waiting') {
     return { kind: 'waiting', text: `Stati di preparazione ${ofTime(syncedAt, now)}. Controllo se sono cambiati…`, warn: false }

@@ -8,6 +8,9 @@ export const MAX_NOTE_LENGTH = 140
 export const MAX_REASON_LENGTH = 140
 /** Of one line of an order, or of one load. */
 export const MAX_QUANTITY = 999
+/** The pieces of a product that can be counted. */
+export const MAX_COUNTED = 99_999
+const MAX_ADJUSTMENT = 999_999
 const MAX_SEQUENCE = 1_000_000
 
 /** Where the operator has got to with an order, one step after the other. */
@@ -140,6 +143,31 @@ const stockMovement = z.object({
   ]),
 })
 
+/** The same as in backend/app/Sync/Operation.php. */
+const ADJUSTMENTS = 'c0a1e7d0-5f1b-4c7e-9a52-3b7f1d8e6a90'
+/**
+ * The n-th count of a product has one id, whoever makes it: two that come after the same one have both taken the same
+ * difference into account, so only one may count. The server keeps the first it gets.
+ */
+export const adjustmentId = (productId: number, sequence: number) => nameUuid(ADJUSTMENTS, `adjustment:${productId}:${sequence}`)
+
+/**
+ * The difference between the pieces counted and the stock known, never the pieces themselves: what arrives later still adds up.
+ * Apart from the other movements, because the previous apps already know those and would refuse the whole page.
+ */
+const stockAdjustment = z
+  .object({
+    ...base,
+    type: z.literal('stock.adjustment'),
+    author: z.enum(['operator', 'admin']),
+    data: z.object({
+      product_id: productId,
+      quantity: integer(-MAX_ADJUSTMENT, MAX_ADJUSTMENT).check(z.refine((difference) => difference !== 0)),
+      sequence,
+    }),
+  })
+  .check(z.refine(({ id, data }) => id === adjustmentId(data.product_id, data.sequence)))
+
 /** The highest sequence of a product counts, among its states and its loads. */
 const productStatus = z.object({
   ...base,
@@ -154,7 +182,7 @@ const productStatus = z.object({
   }),
 })
 
-const operations = [eveningOpen, eveningClose, eveningReopen, orderCreate, orderCancel, orderResolve, orderReceived, orderStatus, stockMovement, productStatus] as const
+const operations = [eveningOpen, eveningClose, eveningReopen, orderCreate, orderCancel, orderResolve, orderReceived, orderStatus, stockMovement, stockAdjustment, productStatus] as const
 
 /** Something the cashier or the operator has done, exactly as it is saved, queued and sent. It never changes. */
 export const operation = z.discriminatedUnion('type', operations)
@@ -169,5 +197,6 @@ export type OrderResolve = z.infer<typeof orderResolve>
 export type OrderReceived = z.infer<typeof orderReceived>
 export type OrderStatusChange = z.infer<typeof orderStatus>
 export type StockMovement = z.infer<typeof stockMovement>
+export type StockAdjustment = z.infer<typeof stockAdjustment>
 export type ProductStatusChange = z.infer<typeof productStatus>
 export type Operation = z.infer<typeof operation>

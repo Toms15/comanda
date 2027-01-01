@@ -29,5 +29,6 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/categories/{category}/products/order', 'orderProducts');
         Route::post('/products', 'storeProduct');
         Route::patch('/products/{product}', 'updateProduct');
+        Route::post('/products/{product}/count', 'countProduct');
     });
 });

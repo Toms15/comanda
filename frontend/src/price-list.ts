@@ -1,7 +1,9 @@
 import { readonly, shallowRef, type Ref } from 'vue'
 import type { Api, ApiResult } from './api'
+import { followContact, type Contact } from './contact'
+import { formatDifference } from './counting'
 import { parsePrice } from './money'
-import { PRODUCT_STATUSES, type ProductStatus } from './operations'
+import { MAX_COUNTED, PRODUCT_STATUSES, type ProductStatus } from './operations'
 
 export type Product = {
   id: number
@@ -17,6 +19,12 @@ export type Product = {
   sold: number
   /** By the operator, less the corrections. As above, in all the evenings. */
   loaded: number
+  /** What the counts have added, or taken away. As above. */
+  adjusted: number
+  /** The sequence of the last count, or 0. */
+  lastAdjustment: number
+  /** In the orders still open: out of the stock, and maybe still there. */
+  undelivered: number
   status: ProductStatus
 }
 export type Category = { id: number; name: string; active: boolean; products: Product[] }
@@ -53,6 +61,12 @@ export type Attempt = {
 /** Why a save failed, in Italian: next to each field, or as a whole. */
 export type Refusal = { fields: Partial<Record<'name' | 'price' | 'category' | 'initial' | 'threshold', string>>; message: string | null }
 
+/** What the admin has to know before counting, when the list was last received. */
+export type Stand = { eveningOpen: boolean; cashier: Contact; operator: Contact }
+
+/** Why a count is not registered. `unsure`: the server did not answer, so it may be. */
+export type CountProblem = { message: string; unsure: boolean }
+
 /** An Italian message telling the user what to do, or null when all went well. */
 type Problem = string | null
 
@@ -63,9 +77,12 @@ export type PriceList = {
   uncertain: Readonly<Ref<boolean>>
   /** When the list was last received. The stock on screen is that of then. */
   receivedAt: Readonly<Ref<number | null>>
+  stand: Readonly<Ref<Stand>>
   load: () => Promise<Problem>
   saveCategory: (form: CategoryForm, original: CategoryOriginal | null, attempt?: Attempt) => Promise<Refusal | null>
   saveProduct: (form: ProductForm, original: ProductOriginal | null, attempt?: Attempt) => Promise<Refusal | null>
+  /** Registers the difference with the stock this product has on the screen. Sent again after a lost answer, it counts once. */
+  countStock: (product: Pick<Product, 'id' | 'stock' | 'lastAdjustment'>, counted: number) => Promise<CountProblem | null>
   moveCategory: (id: number, step: -1 | 1) => Promise<Problem>
   moveProduct: (id: number, step: -1 | 1) => Promise<Problem>
 }
@@ -79,6 +96,7 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
   const categories = shallowRef<Category[] | null>(null)
   const uncertain = shallowRef(false)
   const receivedAt = shallowRef<number | null>(null)
+  const stand = shallowRef<Stand>({ eveningOpen: true, cashier: { state: 'unknown' }, operator: { state: 'unknown' } })
   /** The last list received, to go back to when a move fails. */
   let saved: Category[] | null = null
   /** Orders already on screen and not yet sent: only the latest of each list matters. */
@@ -100,6 +118,7 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
       saved = received
       uncertain.value = false
       receivedAt.value = Date.now()
+      stand.value = readStand(result!.data, receivedAt.value)
       if (orders.size === 0) categories.value = received
     }
     if (result?.status === 401 || result?.status === 403) void checkSession()
@@ -182,6 +201,7 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
     categories: readonly(categories) as PriceList['categories'],
     uncertain: readonly(uncertain),
     receivedAt: readonly(receivedAt),
+    stand: readonly(stand),
 
     load: () =>
       inTurn(async () => {
@@ -228,6 +248,15 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
       )
     },
 
+    countStock: ({ id, stock, lastAdjustment }, counted) =>
+      inTurn(async () => {
+        const { ok, result, unanswered } = await request('POST', `/api/admin/products/${id}/count`, { counted, stock, sequence: lastAdjustment + 1 })
+        if (ok) return null
+        // Something has changed: the new list says what.
+        if (result?.status === 409 || result?.status === 404) await refresh()
+        return { message: explainCount(result), unsure: unanswered }
+      }),
+
     moveCategory: (id, step) =>
       move('/api/admin/categories/order', categories.value ?? [], id, step, (items) => (categories.value = items)),
 
@@ -255,7 +284,7 @@ function productFields({ id, categoryId, name, priceCents, active, initialQuanti
   }
 }
 
-const MAX_QUANTITY = 99_999
+const MAX_QUANTITY = MAX_COUNTED
 const INITIAL_WORDING = { missing: 'Scrivi quanti pezzi ci sono, per esempio 30.', example: 30, tooHigh: 'La quantità massima' }
 const THRESHOLD_WORDING = { missing: 'Scrivi la soglia, oppure 0 per non avere avvisi.', example: 5, tooHigh: 'La soglia massima' }
 
@@ -270,16 +299,20 @@ function parseQuantity(text: string, { missing, example, tooHigh }: typeof INITI
 
 /**
  * What the stock becomes with the initial quantity being typed, and what to type if those are instead the pieces left: during
- * an evening that is what one counts. Null when there is nothing to tell: nothing sold or loaded yet, or a quantity that is not valid.
+ * an evening that is what one counts. Null when there is nothing to tell: nothing sold, loaded or counted yet, or a quantity that is not valid.
  */
 export function explainStock(initial: string, product: Product | null): string | null {
   const typed = parseQuantity(initial, INITIAL_WORDING)
-  if (!product || (product.sold === 0 && product.loaded === 0) || 'problem' in typed) return null
+  if (!product || (product.sold === 0 && product.loaded === 0 && product.adjusted === 0) || 'problem' in typed) return null
   const { quantity } = typed
   const left = product.stock + quantity - (product.initialQuantity ?? 0)
-  const { sold, loaded } = product
-  const done = [sold !== 0 && (sold === 1 ? 'venduto 1' : `venduti ${sold}`), loaded !== 0 && (loaded === 1 ? 'caricato 1' : `caricati ${loaded}`)]
-  const outcome = `Già ${done.filter(Boolean).join(' e ')}, in tutte le serate: ${countLeft(left)}.`
+  const { sold, loaded, adjusted } = product
+  const done = [
+    sold !== 0 && (sold === 1 ? 'venduto 1' : `venduti ${sold}`),
+    loaded !== 0 && (loaded === 1 ? 'caricato 1' : `caricati ${loaded}`),
+    adjusted !== 0 && `${Math.abs(adjusted) === 1 ? 'rettificato' : 'rettificati'} ${formatDifference(adjusted)}`,
+  ].filter((text) => text !== false)
+  const outcome = `Già ${[done.slice(0, -1).join(', '), done.at(-1)].filter(Boolean).join(' e ')}, in tutte le serate: ${countLeft(left)}.`
   if (quantity === product.initialQuantity || quantity === left) return outcome
   const counted = quantity === 1 ? 'il pezzo rimasto è 1' : quantity === 0 ? 'non è rimasto nulla' : `i pezzi rimasti sono ${quantity}`
   const right = 2 * quantity - left
@@ -322,6 +355,13 @@ function explainSave(result: ApiResult | null): Refusal {
   return whole(`${SERVER_PROBLEM} Quello che hai scritto resta qui: riprova tra poco.`)
 }
 
+function explainCount(result: ApiResult | null): string {
+  if (result?.status === 409) return 'Non registrato: la situazione è cambiata nel frattempo. Controlla e conferma di nuovo.'
+  if (result?.status === 401 || result?.status === 403) return `${SESSION_OVER} Il conteggio non è registrato: accedi di nuovo.`
+  if (result && result.status < 500 && result.status >= 400) return `Non registrato. ${SERVER_PROBLEM} Riprova tra poco.`
+  return `${result ? SERVER_PROBLEM : UNREACHABLE} Non sappiamo se il conteggio è registrato: controlla la connessione e tocca di nuovo «Registra», non conta due volte.`
+}
+
 function explainFound(name: string): string {
   return `«${name}» è già nel listino, forse dal tentativo precedente. Annulla e modifica quello, o salva di nuovo per creare anche questo.`
 }
@@ -332,6 +372,13 @@ function explainMove(result: ApiResult | null): string {
   return `${result ? SERVER_PROBLEM : UNREACHABLE} Non sappiamo se il nuovo ordine è stato salvato.`
 }
 
+/** Without an answer about the evenings nobody can say that they are closed. */
+function readStand(data: unknown, at: number): Stand {
+  const { evening_open: eveningOpen, cashier_seen_ago: cashier, operator_seen_ago: operator } = data as Record<string, unknown>
+  const contact = (ago: unknown) => followContact({ state: 'unknown' }, ago === null || Number.isSafeInteger(ago) ? (ago as number | null) : undefined, at)
+  return { eveningOpen: eveningOpen !== false, cashier: contact(cashier), operator: contact(operator) }
+}
+
 /** Null when the answer is not a price list, for example the login page of a hotspot. */
 function readPriceList(data: unknown): Category[] | null {
   const categories = (data as { categories?: unknown } | null)?.categories
@@ -340,7 +387,7 @@ function readPriceList(data: unknown): Category[] | null {
     return categories.map((category) => ({
       ...readItem(category),
       products: (category.products as Record<string, unknown>[]).map((product) => {
-        const { price_cents: priceCents, initial_quantity: initialQuantity, low_stock_threshold: lowStockThreshold, stock, sold, loaded, status } = product
+        const { price_cents: priceCents, initial_quantity: initialQuantity, low_stock_threshold: lowStockThreshold, stock, sold, loaded, adjusted, last_adjustment: lastAdjustment, undelivered, status } = product
         return {
           ...readItem(product),
           priceCents: readInteger(priceCents),
@@ -349,6 +396,9 @@ function readPriceList(data: unknown): Category[] | null {
           stock: readInteger(stock),
           sold: readInteger(sold),
           loaded: readInteger(loaded),
+          adjusted: readInteger(adjusted),
+          lastAdjustment: readInteger(lastAdjustment),
+          undelivered: readInteger(undelivered),
           status: readStatus(status),
         }
       }),

@@ -170,3 +170,16 @@ test('the matter closed twice at the same time takes the return away once', func
     expect((int) DB::table('stock_movements')->sum('quantity'))->toBe(8);
     expect(DB::table('anomalies')->where('type', 'content-mismatch')->count())->toBe(0);
 });
+
+test('the admin and the operator counting at the same time take the difference once', function (bool $adminFirst) {
+    $id = limited(10);
+    $admin = User::where('role', Role::Admin)->first();
+    $count = fn (int $status) => fn () => test()->actingAs($admin)
+        ->postJson("/api/admin/products/$id/count", ['counted' => 7, 'stock' => 10, 'sequence' => 1])->assertStatus($status);
+    $operator = sendAs(Role::Operator, [adjustment($id, -4)]);
+
+    $adminFirst ? whileUncommitted($count(200), $operator) : whileUncommitted($operator, $count(409));
+
+    expect((int) DB::table('stock_movements')->sum('quantity'))->toBe($adminFirst ? 7 : 6);
+    expect(DB::table('anomalies')->where('type', 'content-mismatch')->count())->toBe($adminFirst ? 1 : 0);
+})->with(['the admin first' => true, 'the operator first' => false]);

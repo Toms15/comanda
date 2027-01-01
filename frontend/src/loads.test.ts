@@ -252,7 +252,7 @@ test('the server is told which operations this version understands', async () =>
   const server = createServer(({ types: sent }) => (types.push(sent), news(0)))
   await openApp(server).idleFor(3000)
   expect(types).toEqual([OPERATION_TYPES])
-  expect(OPERATION_TYPES).toEqual(['evening.open', 'evening.close', 'evening.reopen', 'order.create', 'order.cancel', 'order.resolve', 'order.received', 'order.status', 'stock.movement', 'product.status'])
+  expect(OPERATION_TYPES).toEqual(['evening.open', 'evening.close', 'evening.reopen', 'order.create', 'order.cancel', 'order.resolve', 'order.received', 'order.status', 'stock.movement', 'stock.adjustment', 'product.status'])
 })
 
 describe('the news for the cashier', () => {

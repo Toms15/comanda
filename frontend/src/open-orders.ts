@@ -6,6 +6,10 @@ import type { Order } from './merge'
  */
 export const isOpen = ({ status, cancellation }: Order) => status !== 'delivered' && cancellation === null
 
+/** How many pieces of a product have been sold and not delivered yet: out of the stock, and maybe still there when it is counted. */
+export const undelivered = (orders: Order[], productId: number) =>
+  orders.filter(isOpen).flatMap(({ lines }) => lines).reduce((sum, line) => sum + (line.productId === productId ? line.quantity : 0), 0)
+
 /** The open orders of a customer called the same: capitals, accents and extra spaces make no difference when calling a name. */
 export function sameNameOrders(orders: Order[], customer: string): Order[] {
   const name = spoken(customer)

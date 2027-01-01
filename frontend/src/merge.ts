@@ -1,6 +1,6 @@
 import type { Line } from './cart'
 import type {
-  EveningChange, EveningOpen, Money, Operation, OrderCancel, OrderCreate, OrderReceived, OrderResolve, OrderStatus, OrderStatusChange, ProductStatusChange, StockMovement,
+  EveningChange, EveningOpen, Money, Operation, OrderCancel, OrderCreate, OrderReceived, OrderResolve, OrderStatus, OrderStatusChange, ProductStatusChange, StockAdjustment, StockMovement,
 } from './operations'
 
 // A record is what is known so far about one evening, order or product: each operation fills in its own part. So nothing
@@ -33,7 +33,7 @@ export type OrderRecord = {
 export type Arrival = 'untold' | 'told'
 /** The last word of the operator on a product: a state, or a load, which puts it back on sale. Without it, it is available. */
 export type ProductRecord = { id: number; last?: ProductStatusChange | StockMovement }
-export type Records = { evening?: EveningRecord; order?: OrderRecord; product?: ProductRecord; movement?: StockMovement }
+export type Records = { evening?: EveningRecord; order?: OrderRecord; product?: ProductRecord; movement?: StockMovement | StockAdjustment }
 
 /** Apart from the preparation, which goes on being what the operator says. It is never undone. */
 export type Cancellation = {
@@ -84,6 +84,8 @@ export function subjects(operation: Operation): { evening?: string; order?: stri
       return { order: operation.data.order_id }
     case 'stock.movement':
       return { product: operation.data.product_id, movement: operation.id }
+    case 'stock.adjustment':
+      return { movement: operation.id }
     case 'product.status':
       return { product: operation.data.product_id }
   }
@@ -131,11 +133,14 @@ export function merge(operation: Operation, known: Records, fromServer: boolean)
       return { order: { ...known.order, id, status: highest(known.order?.status, operation) } }
     }
     case 'stock.movement': {
-      const movement = fromServer ? operation : (known.movement ?? operation)
+      const movement = fromServer ? operation : ((known.movement as StockMovement | undefined) ?? operation)
       if (movement.data.kind === 'correction') return { movement }
       const id = operation.data.product_id
       return { movement, product: { id, last: highest(known.product?.last, movement) } }
     }
+    // The state of the product is up to the operator, whatever has been counted.
+    case 'stock.adjustment':
+      return { movement: fromServer ? operation : (known.movement ?? operation) }
     case 'product.status': {
       const id = operation.data.product_id
       return { product: { id, last: highest(known.product?.last, operation) } }
@@ -213,6 +218,9 @@ export function toOrders(records: OrderRecord[]): Order[] {
 export const lastChange = ({ changes = [] }: EveningRecord) =>
   changes.reduce<EveningChange | undefined>((last, change) => highest(last, change), undefined)
 const isClosed = (record: EveningRecord) => lastChange(record)?.type === 'evening.close'
+
+/** Also those known only from their orders, whose opening has still to arrive: as on the server. */
+export const allClosed = (records: EveningRecord[]) => records.every(isClosed)
 
 /**
  * The one in progress: among those still open, the one opened last. There may be two, if two devices could not talk to each

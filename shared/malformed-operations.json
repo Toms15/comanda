@@ -11,7 +11,8 @@
     "cancelDelivered": {"id": "abac4b5d-ee1c-534c-8ddf-c4e62a2a0d83", "type": "order.cancel", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730480000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "restock": false, "money": "kept"}},
     "resolve": {"id": "6e723d39-5ece-5cbd-8b37-badfb6f68955", "type": "order.resolve", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786730500000, "data": {"order_id": "a0000000-0000-4000-8000-000000000001", "money": "refunded"}},
     "close": {"id": "ec000000-0000-4000-8000-000000000001", "type": "evening.close", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786734000000, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "sequence": 1}},
-    "reopen": {"id": "ec000000-0000-4000-8000-000000000002", "type": "evening.reopen", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786734060000, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "sequence": 2}}
+    "reopen": {"id": "ec000000-0000-4000-8000-000000000002", "type": "evening.reopen", "author": "cashier", "device": "d0000000-0000-4000-8000-000000000001", "at": 1786734060000, "data": {"evening_id": "e0000000-0000-4000-8000-000000000001", "sequence": 2}},
+    "adjustment": {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730600000, "data": {"product_id": 1, "quantity": -3, "sequence": 1}}
   },
   "cases": [
     {"name": "unknown type", "base": "opening", "set": {"type": "order.discount"}},
@@ -100,6 +101,16 @@
     {"name": "reopening by the operator", "base": "reopen", "set": {"author": "operator"}},
     {"name": "reopening without its evening", "base": "reopen", "unset": ["data.evening_id"]},
     {"name": "reopening with a sequence as text", "base": "reopen", "set": {"data.sequence": "2"}},
-    {"name": "reopening with a sequence too high", "base": "reopen", "set": {"data.sequence": 1000001}}
+    {"name": "reopening with a sequence too high", "base": "reopen", "set": {"data.sequence": 1000001}},
+    {"name": "count without a difference", "base": "adjustment", "set": {"data.quantity": 0}},
+    {"name": "difference too large", "base": "adjustment", "set": {"data.quantity": 1000000}},
+    {"name": "difference too low", "base": "adjustment", "set": {"data.quantity": -1000000}},
+    {"name": "difference with a fraction", "base": "adjustment", "set": {"data.quantity": 1.5}},
+    {"name": "count with an id of its own", "base": "adjustment", "set": {"id": "a1000000-0000-4000-8000-000000000001"}},
+    {"name": "count with the id of another product", "base": "adjustment", "set": {"data.product_id": 2}},
+    {"name": "count with the id of another sequence", "base": "adjustment", "set": {"data.sequence": 2}},
+    {"name": "count with sequence zero", "base": "adjustment", "set": {"data.sequence": 0}},
+    {"name": "count by the cashier", "base": "adjustment", "set": {"author": "cashier"}},
+    {"name": "count without its product", "base": "adjustment", "unset": ["data.product_id"]}
   ]
 }

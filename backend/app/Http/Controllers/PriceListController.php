@@ -3,8 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Enums\ProductStatus;
+use App\Enums\Role;
 use App\Models\Category;
 use App\Models\Product;
+use App\Sync\Operation;
+use App\Sync\Presence;
 use App\Sync\Stock;
 use App\Sync\SyncLog;
 use Closure;
@@ -43,6 +46,9 @@ class PriceListController extends Controller
         $stock = Stock::quantities();
         $sold = Stock::sold();
         $loaded = Stock::loaded();
+        $adjusted = Stock::adjusted();
+        $lastAdjustments = Stock::lastAdjustments();
+        $undelivered = Stock::undelivered();
         $statuses = DB::table('product_states')->pluck('status', 'product_id');
 
         return response()->json(['categories' => $categories->map(fn (Category $category) => [
@@ -50,12 +56,21 @@ class PriceListController extends Controller
             'products' => $category->products->map(fn (Product $product) => [
                 ...$product->only('id', 'name', 'price_cents', 'active', 'initial_quantity', 'low_stock_threshold'),
                 'stock' => $stock[$product->id] ?? 0,
-                // These two also when it is unlimited: the admin needs them to choose a quantity.
+                // These three also when it is unlimited: the admin needs them to choose a quantity.
                 'sold' => $sold[$product->id] ?? 0,
                 'loaded' => $loaded[$product->id] ?? 0,
+                'adjusted' => $adjusted[$product->id] ?? 0,
+                // These two to count it.
+                'last_adjustment' => $lastAdjustments[$product->id] ?? 0,
+                'undelivered' => $undelivered[$product->id] ?? 0,
                 'status' => $statuses[$product->id] ?? ProductStatus::Available->value,
             ]),
-        ])]);
+        ]),
+            'evening_open' => $this->isEveningOpen(),
+            // Milliseconds, or null if never: see App\Sync\Presence.
+            'cashier_seen_ago' => Presence::ago(Role::Cashier),
+            'operator_seen_ago' => Presence::ago(Role::Operator),
+        ]);
     }
 
     public function storeCategory(Request $request): JsonResponse
@@ -114,6 +129,46 @@ class PriceListController extends Controller
         $this->reorder($request, $category->products());
 
         return $this->show();
+    }
+
+    /**
+     * The pieces counted become a movement, which is the difference with the stock the admin has seen: if that is no longer the
+     * stock, nothing is saved and it is asked again. Sent again after a lost answer, it has the same sequence and so the same id.
+     */
+    public function countProduct(Request $request, Product $product): JsonResponse
+    {
+        ['counted' => $counted, 'stock' => $seen, 'sequence' => $sequence] = $request->validate([
+            'counted' => ['bail', 'required', 'integer:strict', 'min:0', 'max:'.self::MAX_QUANTITY],
+            'stock' => ['bail', 'required', 'integer:strict', 'min:-900000', 'max:999999'],
+            'sequence' => ['bail', 'required', 'integer:strict', 'min:1', 'max:1000000'],
+        ]);
+
+        SyncLog::write(function (SyncLog $log) use ($product, $counted, $seen, $sequence) {
+            $operation = Operation::adjustment($product->id, $counted - $seen, $sequence);
+            if ($log->findOperation($operation->id)?->content() === $operation->content()) {
+                return;
+            }
+            abort_if($this->isEveningOpen(), 409, 'Si conta solo a serata chiusa.');
+            abort_if($product->refresh()->initial_quantity === null, 409, 'Il prodotto ha scorta illimitata.');
+            abort_if(
+                $seen !== (Stock::quantities([$product->id])[$product->id] ?? 0)
+                    || $sequence !== (Stock::lastAdjustments()[$product->id] ?? 0) + 1,
+                409,
+                'La giacenza è cambiata.',
+            );
+            if ($counted !== $seen) {
+                $log->appendOperation($operation);
+                Stock::move($operation);
+            }
+        });
+
+        return $this->show();
+    }
+
+    /** Also one the server only knows from its orders, or opened by mistake beside another. */
+    private function isEveningOpen(): bool
+    {
+        return DB::table('evenings')->where('closed', false)->exists();
     }
 
     /** Another device can take the name between the validation and the write: only the database knows. */

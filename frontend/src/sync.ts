@@ -2,10 +2,10 @@ import { readonly, shallowRef, type Ref } from 'vue'
 import type { ApiResult } from './api'
 import type { Clock } from './clock'
 import type { LocalStore } from './local-store'
-import { followOperator, type OperatorContact } from './operator-contact'
+import { followContact, type Contact } from './contact'
 import { OPERATION_TYPES, type Operation } from './operations'
 import type { Role } from './session'
-import { readAnswers, readOperatorSeen, readSyncPage, type SyncPage } from './sync-page'
+import { readAnswers, readSeen, readSyncPage, type SyncPage } from './sync-page'
 
 /** The outcome of the last attempt, never a guess: `waiting` until there is one. */
 export type SyncStatus =
@@ -28,7 +28,9 @@ export type Exclusive = <T>(task: () => Promise<T>) => Promise<T>
 export type Sync = {
   status: Readonly<Ref<SyncStatus>>
   /** Only for the cashier, and true only while the status is `online`: without the server nobody knows. */
-  operator: Readonly<Ref<OperatorContact>>
+  operator: Readonly<Ref<Contact>>
+  /** The same of the cashier, only for the operator. */
+  cashier: Readonly<Ref<Contact>>
   /**
    * The server is taking long to answer, or did the last time: what it said before may no longer be true. The status says so
    * only when the attempt is given up.
@@ -68,7 +70,8 @@ const BLOCK = 50
 /** Keeps the local data up to date with the server. Whatever happens to one attempt, another one follows. */
 export function createSync({ send, store, exclusive, clock }: Options): Sync {
   const status = shallowRef<SyncStatus>('waiting')
-  const operator = shallowRef<OperatorContact>({ state: 'unknown' })
+  const operator = shallowRef<Contact>({ state: 'unknown' })
+  const cashier = shallowRef<Contact>({ state: 'unknown' })
   const slow = shallowRef(false)
   let running: AbortController | null = null
   let wake = () => {}
@@ -119,7 +122,9 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       const page = readSyncPage(data, cursor)
       if (!page) return 'invalid'
       if (attempt.signal.aborted) return blame
-      operator.value = followOperator(operator.value, readOperatorSeen(data), answeredAt)
+      const seen = readSeen(data)
+      operator.value = followContact(operator.value, seen.operator, answeredAt)
+      cashier.value = followContact(cashier.value, seen.cashier, answeredAt)
       if (rebuild) {
         const whole = { ...page, entries: [...rebuild.page.entries, ...page.entries] }
         if (page.more) return { ...rebuild, page: whole }
@@ -184,6 +189,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
   return {
     status: readonly(status),
     operator: readonly(operator),
+    cashier: readonly(cashier),
     slow: readonly(slow),
     start() {
       running?.abort()

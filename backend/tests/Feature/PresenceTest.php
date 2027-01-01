@@ -25,7 +25,7 @@ function operatorSeenAgo(): ?int
 test('the cashier is told how long ago the operator last synced, whichever device it was', function () {
     syncAs(Role::Cashier)->assertOk()->assertJsonPath('operator_seen_ago', null);
 
-    syncAs(Role::Operator)->assertOk()->assertJsonMissingPath('operator_seen_ago');
+    syncAs(Role::Operator)->assertOk()->assertJsonMissingPath('operator_seen_ago')->assertJsonPath('cashier_seen_ago', 0);
     expect(operatorSeenAgo())->toBe(0);
     $this->travel(20)->seconds();
     expect(operatorSeenAgo())->toBe(20_000);
@@ -33,6 +33,18 @@ test('the cashier is told how long ago the operator last synced, whichever devic
     syncAs(Role::Operator)->assertOk();
     $this->travel(2)->seconds();
     expect(operatorSeenAgo())->toBe(2000);
+});
+
+test('who counts the stock is told how long ago each of the others last synced', function () {
+    $admin = User::factory()->create(['role' => Role::Admin]);
+    $seen = fn () => test()->actingAs($admin)->getJson('/api/admin/price-list')->assertOk()->json();
+    syncAs(Role::Operator)->assertOk()->assertJsonPath('cashier_seen_ago', null);
+    expect($seen())->toMatchArray(['cashier_seen_ago' => null, 'operator_seen_ago' => 0]);
+
+    syncAs(Role::Cashier)->assertOk()->assertJsonMissingPath('cashier_seen_ago');
+    $this->travel(30)->seconds();
+    syncAs(Role::Operator)->assertOk()->assertJsonPath('cashier_seen_ago', 30_000);
+    expect($seen())->toMatchArray(['cashier_seen_ago' => 30_000, 'operator_seen_ago' => 0]);
 });
 
 test('an operator who gets no answer has not been seen', function () {

@@ -126,6 +126,14 @@ function correction(array $load, int $quantity): array
     return operation('stock.movement', $data);
 }
 
+/** The n-th count of a product has one id, whoever makes it. */
+function adjustment(int $productId, int $quantity, int $sequence = 1, array $more = []): array
+{
+    $id = Uuid::uuid5('c0a1e7d0-5f1b-4c7e-9a52-3b7f1d8e6a90', "adjustment:$productId:$sequence")->toString();
+
+    return operation('stock.adjustment', ['product_id' => $productId, 'quantity' => $quantity, 'sequence' => $sequence], ['id' => $id, ...$more]);
+}
+
 function productStatus(int $productId, string $status, int $sequence, array $more = []): array
 {
     return operation('product.status', ['product_id' => $productId, 'status' => $status, 'sequence' => $sequence, ...$more]);

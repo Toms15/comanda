@@ -2,6 +2,7 @@
 
 namespace App\Sync;
 
+use App\Enums\OrderStatus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -58,13 +59,13 @@ final class Stock
         }
     }
 
-    /** A load, or its correction, with the id its device gave it: so it can only count once. */
+    /** A load, its correction or a count, with the id of the operation: so it can only count once. */
     public static function move(Operation $operation): void
     {
         DB::table('stock_movements')->insertOrIgnore([
             'id' => $operation->id,
             'product_id' => $operation->data['product_id'],
-            'type' => $operation->data['kind'],
+            'type' => $operation->data['kind'] ?? 'adjustment',
             'quantity' => $operation->data['quantity'],
         ]);
     }
@@ -82,8 +83,8 @@ final class Stock
     }
 
     /**
-     * How many have been sold, less those that went back to stock with a cancelled order: loads and corrections do not count.
-     * So the stock is always the initial quantity, less these, plus those loaded.
+     * How many have been sold, less those that went back to stock with a cancelled order: loads, corrections and counts do not
+     * count. So the stock is always the initial quantity, less these, plus those loaded and those of the counts.
      *
      * @return array<int, int> By product id. Those never sold are missing.
      */
@@ -100,6 +101,42 @@ final class Stock
     public static function loaded(): array
     {
         return self::sumOf(['load', 'correction']);
+    }
+
+    /**
+     * What the counts have added, or taken away.
+     *
+     * @return array<int, int> By product id. Those never counted, or as many as expected, are missing.
+     */
+    public static function adjusted(): array
+    {
+        return self::sumOf(['adjustment']);
+    }
+
+    /**
+     * The sequence of the last count of each product: the next one takes the following.
+     *
+     * @return array<int, int> By product id. Those without any are missing.
+     */
+    public static function lastAdjustments(): array
+    {
+        return DB::table('stock_movements')->join('sync_log', 'sync_log.operation_id', '=', 'stock_movements.id')
+            ->where('stock_movements.type', 'adjustment')
+            ->groupBy('product_id')->selectRaw("product_id, max(cast(sync_log.data->>'$.data.sequence' as unsigned)) as sequence")
+            ->pluck('sequence', 'product_id')->map(fn ($sequence) => (int) $sequence)->all();
+    }
+
+    /**
+     * The pieces of the orders still open: sold, and maybe still there. Open as in `isOpen` of App\Sync\OperationIntake.
+     *
+     * @return array<int, int> By product id.
+     */
+    public static function undelivered(): array
+    {
+        return DB::table('order_lines')->join('orders', 'orders.id', '=', 'order_lines.order_id')
+            ->where('orders.status', '!=', OrderStatus::Delivered->value)->whereNull('orders.cancelled_at')
+            ->groupBy('product_id')->selectRaw('product_id, sum(quantity) as quantity')
+            ->pluck('quantity', 'product_id')->map(fn ($quantity) => (int) $quantity)->all();
     }
 
     /**

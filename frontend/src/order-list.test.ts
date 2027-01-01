@@ -4,7 +4,7 @@ import type { Delivery } from './delivery'
 import type { LocalStore } from './local-store'
 import { byUrgency, findOrders, ofEvening } from './order-search'
 import type { OrderStatus } from './operations'
-import { followOperator, type OperatorContact } from './operator-contact'
+import { followContact, type Contact } from './contact'
 import { category, createDatabase, createDevice, createServer, drinks, listed, news, openApp, product, type Reply } from './sync-fakes'
 import { readSyncPage } from './sync-page'
 import { freshnessText, operatorText } from './sync-text'
@@ -287,8 +287,8 @@ describe('the operator', () => {
   const at = Date.UTC(2026, 7, 14, 18, 41)
   /** The states after each answer: how long ago the operator was seen, every 3 seconds. */
   const follow = (...agos: (number | null | undefined)[]) => {
-    let contact: OperatorContact = { state: 'unknown' }
-    return agos.map((ago, index) => (contact = followOperator(contact, ago, at + index * 3000)).state)
+    let contact: Contact = { state: 'unknown' }
+    return agos.map((ago, index) => (contact = followContact(contact, ago, at + index * 3000)).state)
   }
 
   test('is away only beyond 15 seconds', () => {
@@ -306,10 +306,10 @@ describe('the operator', () => {
   })
 
   test('a clock set back while they were away does not keep the warning on', () => {
-    const away = followOperator({ state: 'here', seenAt: at, ago: 0 }, 20_000, at + 20_000)
-    const back = followOperator(away, 1000, at - 3_600_000)
+    const away = followContact({ state: 'here', seenAt: at, ago: 0 }, 20_000, at + 20_000)
+    const back = followContact(away, 1000, at - 3_600_000)
     expect(back.state).toBe('unsteady')
-    expect(followOperator(back, 1000, at - 3_600_000 + 3000).state).toBe('here')
+    expect(followContact(back, 1000, at - 3_600_000 + 3000).state).toBe('here')
   })
 
   test('is known from the answers, whatever the clock of the device says', async () => {
@@ -331,6 +331,16 @@ describe('the operator', () => {
       expect(sync.status.value).toBe('online')
       expect(sync.operator.value).toEqual({ state: 'unknown' })
     }
+  })
+
+  test('is told of the cashier instead, in the same way', async () => {
+    const { sync, clock, idleFor } = openApp(createServer({ data: { ...news(0).data, cashier_seen_ago: 20_000 } }, news(0)), createDevice('operator'))
+    await idleFor(3000)
+    expect(sync.cashier.value).toMatchObject({ state: 'away', ago: 20_000 })
+    expect(sync.operator.value).toEqual({ state: 'unknown' })
+    clock.pass(3000)
+    await idleFor(3000)
+    expect(sync.cashier.value).toEqual({ state: 'unknown' })
   })
 
   test('the time since they were seen is told in the unit that matters', () => {

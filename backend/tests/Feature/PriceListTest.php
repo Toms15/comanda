@@ -18,7 +18,9 @@ describe('for the admin', function () {
     beforeEach(fn () => $this->actingAs(User::factory()->create(['role' => Role::Admin])));
 
     test('starts empty', function () {
-        $this->getJson('/api/admin/price-list')->assertOk()->assertExactJson(['categories' => []]);
+        $this->getJson('/api/admin/price-list')->assertOk()->assertExactJson(
+            ['categories' => [], 'evening_open' => false, 'cashier_seen_ago' => null, 'operator_seen_ago' => null],
+        );
     });
 
     test('categories and products are added at the end, active, with the price in cents', function () {
@@ -32,8 +34,9 @@ describe('for the admin', function () {
         ]);
 
         [$salamella, $vegetariano] = Product::orderBy('id')->pluck('id')->all();
-        $unlimited = ['initial_quantity' => null, 'low_stock_threshold' => 0, 'stock' => 0, 'sold' => 0, 'loaded' => 0, 'status' => 'available'];
-        $response->assertOk()->assertExactJson(['categories' => [
+        $unlimited = ['initial_quantity' => null, 'low_stock_threshold' => 0, 'stock' => 0, 'sold' => 0, 'loaded' => 0,
+            'adjusted' => 0, 'last_adjustment' => 0, 'undelivered' => 0, 'status' => 'available'];
+        $response->assertOk()->assertExactJson(['evening_open' => false, 'cashier_seen_ago' => null, 'operator_seen_ago' => null, 'categories' => [
             ['id' => $panini, 'name' => 'Panini', 'active' => true, 'products' => [
                 ['id' => $salamella, 'name' => 'Salamella', 'price_cents' => 550, 'active' => true, ...$unlimited],
                 ['id' => $vegetariano, 'name' => 'Vegetariano', 'price_cents' => 0, 'active' => false, ...$unlimited],
@@ -49,7 +52,8 @@ describe('for the admin', function () {
         $this->patchJson("/api/admin/products/{$product->id}", ['name' => 'Acqua naturale'])->assertOk()
             ->assertJsonPath('categories.0.products.0', [
                 'id' => $product->id, 'name' => 'Acqua naturale', 'price_cents' => 150, 'active' => true,
-                'initial_quantity' => null, 'low_stock_threshold' => 0, 'stock' => 0, 'sold' => 0, 'loaded' => 0, 'status' => 'available',
+                'initial_quantity' => null, 'low_stock_threshold' => 0, 'stock' => 0, 'sold' => 0, 'loaded' => 0,
+                'adjusted' => 0, 'last_adjustment' => 0, 'undelivered' => 0, 'status' => 'available',
             ]);
 
         $this->patchJson("/api/admin/categories/{$product->category_id}", ['active' => false])->assertOk();

@@ -6,12 +6,13 @@ use App\Enums\Money;
 use App\Enums\OperationType;
 use App\Enums\OrderStatus;
 use App\Enums\ProductStatus;
+use App\Enums\Role;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
 /**
- * Something the cashier or the operator has done, as their device wrote it. The rules are the same as in
+ * Something the cashier or the operator has done, as their device wrote it, or a count made by the admin. The rules are the same as in
  * frontend/src/operations.ts: the device checks before saving, so a paid order is never refused here.
  */
 final readonly class Operation
@@ -28,6 +29,14 @@ final readonly class Operation
     /** Of one line of an order, or of one load. */
     private const MAX_QUANTITY = 999;
 
+    private const MAX_ADJUSTMENT = 999_999;
+
+    /** The ids of the counts come from it, and from the product and the sequence. The same as in frontend/src/operations.ts. */
+    private const ADJUSTMENTS = 'c0a1e7d0-5f1b-4c7e-9a52-3b7f1d8e6a90';
+
+    /** The admin works from any browser, which has no id. */
+    private const NO_DEVICE = '00000000-0000-0000-0000-000000000000';
+
     /** The largest integer JavaScript can read exactly. */
     private const MAX_PRODUCT_ID = 9_007_199_254_740_991;
 
@@ -35,6 +44,7 @@ final readonly class Operation
     private function __construct(
         public string $id,
         public OperationType $type,
+        public Role $author,
         public string $device,
         public int $at,
         public array $data,
@@ -50,7 +60,7 @@ final readonly class Operation
         $validator = Validator::make($input, [
             'id' => ['bail', 'required', 'string', self::UUID],
             'type' => ['required'],
-            'author' => ['required', 'string', 'in:'.$type->author()->value],
+            'author' => ['required', 'string', Rule::in(array_column($type->authors(), 'value'))],
             'device' => ['bail', 'required', 'string', self::UUID],
             'at' => ['required', 'integer:strict', 'min:0', 'max:'.self::MAX_TIME],
             'data' => ['required', 'array'],
@@ -67,7 +77,7 @@ final readonly class Operation
 
     /**
      * An order can only be cancelled once, and closed once: two devices doing it give the same id, and the server keeps the
-     * first. Pieces that are known to have been delivered do not go back to stock.
+     * first. So do two counts that come after the same one. Pieces that are known to have been delivered do not go back to stock.
      */
     private function isConsistent(): bool
     {
@@ -75,8 +85,27 @@ final readonly class Operation
             OperationType::OrderCancel => $this->id === NameUuid::of($this->data['order_id'], 'cancel')
                 && ! ($this->data['restock'] && isset($this->data['money'])),
             OperationType::OrderResolve => $this->id === NameUuid::of($this->data['order_id'], 'resolve'),
+            OperationType::StockAdjustment => $this->id === self::adjustmentId($this->data['product_id'], $this->data['sequence']),
             default => true,
         };
+    }
+
+    /** A count made by the admin, now. */
+    public static function adjustment(int $productId, int $quantity, int $sequence): self
+    {
+        return new self(
+            self::adjustmentId($productId, $sequence),
+            OperationType::StockAdjustment,
+            Role::Admin,
+            self::NO_DEVICE,
+            now()->getTimestampMs(),
+            ['product_id' => $productId, 'quantity' => $quantity, 'sequence' => $sequence],
+        );
+    }
+
+    private static function adjustmentId(int $productId, int $sequence): string
+    {
+        return NameUuid::of(self::ADJUSTMENTS, "adjustment:$productId:$sequence");
     }
 
     /** @param array<string, mixed> $operation */
@@ -85,6 +114,7 @@ final readonly class Operation
         return new self(
             $operation['id'],
             OperationType::from($operation['type']),
+            Role::from($operation['author']),
             $operation['device'],
             $operation['at'],
             $operation['data'],
@@ -97,7 +127,7 @@ final readonly class Operation
         return [
             'id' => $this->id,
             'type' => $this->type->value,
-            'author' => $this->type->author()->value,
+            'author' => $this->author->value,
             'device' => $this->device,
             'at' => $this->at,
             'data' => $this->data,
@@ -107,13 +137,13 @@ final readonly class Operation
     /**
      * What makes two operations with the same id the same operation. Without the customer's name, the note and the reason, which
      * can be removed after the event, and without the device, which is not what was sold. Two devices may make the same
-     * correction or cancellation, with the same id: when is not what they disagree on.
+     * correction, count or cancellation, with the same id: when is not what they disagree on.
      *
      * @return array<string, mixed>
      */
     public function content(): array
     {
-        $shared = in_array($this->type, [OperationType::OrderCancel, OperationType::OrderResolve], true)
+        $shared = in_array($this->type, [OperationType::OrderCancel, OperationType::OrderResolve, OperationType::StockAdjustment], true)
             || ($this->data['kind'] ?? null) === 'correction';
 
         return self::sortFields([
@@ -192,6 +222,12 @@ final readonly class Operation
                 'product_id' => $product,
                 'kind' => ['bail', 'required', 'string', 'in:load'],
                 'quantity' => $quantity,
+                'sequence' => $sequence,
+            ],
+            // Without the pieces counted: what was known may be wrong, and only the difference adds up with what arrives later.
+            OperationType::StockAdjustment => [
+                'product_id' => $product,
+                'quantity' => ['bail', 'required', 'integer:strict', 'min:-'.self::MAX_ADJUSTMENT, 'max:'.self::MAX_ADJUSTMENT, 'not_in:0'],
                 'sequence' => $sequence,
             ],
             OperationType::ProductStatus => [

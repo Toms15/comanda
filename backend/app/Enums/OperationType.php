@@ -20,16 +20,26 @@ enum OperationType: string
     /** Pieces ready to be sold, or the correction of those loaded by mistake. */
     case StockMovement = 'stock.movement';
     case ProductStatus = 'product.status';
+    /**
+     * The difference between the pieces counted and the stock known. Apart from the other movements: the apps made before it
+     * already know those, and with one of a new kind they would refuse the whole page.
+     */
+    case StockAdjustment = 'stock.adjustment';
 
     /** Those known to the apps that do not say which ones they know, because they were made before the others. */
     public const FIRST = ['evening.open', 'order.create', 'order.received', 'order.status'];
 
-    /** The only role that can do it. */
-    public function author(): Role
+    /**
+     * The roles that can do it. The admin has no queue: what it does is not received from a device, but made by the server.
+     *
+     * @return list<Role>
+     */
+    public function authors(): array
     {
         return match ($this) {
-            self::EveningOpen, self::EveningClose, self::EveningReopen, self::OrderCreate, self::OrderCancel, self::OrderResolve => Role::Cashier,
-            self::OrderReceived, self::OrderStatus, self::StockMovement, self::ProductStatus => Role::Operator,
+            self::EveningOpen, self::EveningClose, self::EveningReopen, self::OrderCreate, self::OrderCancel, self::OrderResolve => [Role::Cashier],
+            self::OrderReceived, self::OrderStatus, self::StockMovement, self::ProductStatus => [Role::Operator],
+            self::StockAdjustment => [Role::Operator, Role::Admin],
         };
     }
 }

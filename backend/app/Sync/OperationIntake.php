@@ -51,7 +51,7 @@ final class OperationIntake
             if (! $operation) {
                 $id = is_array($input) && is_string($input['id'] ?? null) ? $input['id'] : null;
                 $refused[] = ['id' => $id, 'reason' => 'malformed'];
-            } elseif ($operation->type->author() !== $sender) {
+            } elseif ($operation->author !== $sender) {
                 $refused[] = ['id' => $operation->id, 'reason' => 'role'];
             } elseif ($this->save($operation)) {
                 $accepted[] = $operation->id;
@@ -109,6 +109,7 @@ final class OperationIntake
             OperationType::OrderReceived => $this->markReceived($operation),
             OperationType::OrderStatus => $this->changeStatus($operation),
             OperationType::StockMovement => $this->moveStock($operation),
+            OperationType::StockAdjustment => Stock::move($operation),
             OperationType::ProductStatus => $this->changeProductState($operation, $operation->data['status'], $operation->data['expected'] ?? null),
         };
     }

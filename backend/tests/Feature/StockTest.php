@@ -164,7 +164,8 @@ test('a new product can have a quantity from the start, counted once even if it 
 
     $this->postJson('/api/admin/products', $product)->assertOk()->assertJsonPath('categories.0.products.1', [
         'id' => Product::max('id'), 'name' => 'Salamella', 'price_cents' => 550, 'active' => true,
-        'initial_quantity' => 30, 'low_stock_threshold' => 5, 'stock' => 30, 'sold' => 0, 'loaded' => 0, 'status' => 'available',
+        'initial_quantity' => 30, 'low_stock_threshold' => 5, 'stock' => 30, 'sold' => 0, 'loaded' => 0,
+        'adjusted' => 0, 'last_adjustment' => 0, 'undelivered' => 0, 'status' => 'available',
     ]);
     $this->postJson('/api/admin/products', $product)->assertUnprocessable();
 

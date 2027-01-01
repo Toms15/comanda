@@ -2,19 +2,20 @@ import { Dexie, type DexieOptions, type EntityTable, type Table } from 'dexie'
 import { isToVerify, type CancelChoice } from './cancellation'
 import type { Line } from './cart'
 import { sameUnfinished, type Unfinished } from './closing'
+import { isCounted, type Counting, type CountOutcome } from './counting'
 import {
-  arrivalIn, currentEvening, lastChange, lastEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
+  allClosed, arrivalIn, currentEvening, lastChange, lastEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
 } from './merge'
 import { deliveryOf, sendingOf, type Delivery, type TrackedOrder } from './delivery'
 import { nextNumber } from './numbering'
-import { isOpen } from './open-orders'
+import { isOpen, undelivered } from './open-orders'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
 import {
-  cancelId, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, type EveningOpen, type Money, type Operation, type OrderStatus,
+  adjustmentId, cancelId, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, type EveningOpen, type Money, type Operation, type OrderStatus,
   type ProductStatus,
 } from './operations'
 import type { Role } from './session'
-import { loadsOf, movementOf, movementsOf, newsOf, stateOf, sumOf, type Load, type Movement, type StockNews } from './stock'
+import { lastAdjustment, loadsOf, movementOf, movementsOf, newsOf, stateOf, sumOf, type Load, type Movement, type StockNews } from './stock'
 import type { Answers, SyncPage } from './sync-page'
 import { nameUuid } from './uuid'
 
@@ -131,6 +132,13 @@ export type LocalStore = {
   correctLoad: (loadId: string, from: number, to: number) => Promise<{ saved: boolean; left: number }>
   /** The loads of a product, the latest first. */
   loads: (productId: number) => Promise<Load[]>
+  /** What there is to know before counting a product. */
+  counting: (productId: number) => Promise<Counting>
+  /**
+   * Registers the difference between the pieces counted and `seen`, the stock on the screen. Saves nothing if that is no longer
+   * the stock, if they are the same, or if there is an evening open.
+   */
+  countStock: (productId: number, seen: number, counted: number) => Promise<CountOutcome>
   /** Does nothing if it is already so. `expected` is only for what is being remade. */
   setProductStatus: (productId: number, status: ProductStatus, expected?: number | null) => Promise<void>
   /** Null when nothing has arrived yet. Only for the cashier. */
@@ -212,6 +220,12 @@ export function openDatabase(options?: DexieOptions): Database {
     const sync = await meta.get('sync')
     if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
   })
+  // The server left out the counts too, which the previous app did not know.
+  db.version(9).upgrade(async (transaction) => {
+    const meta = transaction.table<SyncState, string>('meta')
+    const sync = await meta.get('sync')
+    if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
+  })
   return db
 }
 
@@ -277,6 +291,12 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     if (!order.create || order.status || order.cancel) return undefined
     if (known?.create) return known.arrival
     return fromServer && role() === 'operator' && (await readSyncState()).syncedAt !== null ? 'untold' : undefined
+  }
+
+  /** Null when it is unlimited, or not here. */
+  const readStock = async (productId: number) => {
+    const product = await db.products.get(productId)
+    return product && isLimited(product) ? product.initialQuantity! + sumOf(await db.movements.where('productId').equals(productId).toArray()) : null
   }
 
   /** Usually nothing changes: the server sends back what this device has made. */
@@ -416,6 +436,15 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     const since = at - (((await db.meta.get('receiving')) as number | undefined) ?? -Infinity)
     if (since >= 0 && since <= FIRST_RECEPTION_MS) await seePast()
     await db.meta.delete('receiving')
+  }
+
+  /**
+   * The counts of the admin are made on the server, like the price list: nobody else could send again those it has lost, and
+   * this device would go on with another stock.
+   */
+  const dropLostCounts = async (page: SyncPage) => {
+    const kept = new Set(page.entries.flatMap(({ type, data }) => (type === 'operation' ? data.id : [])))
+    await db.movements.filter(({ id, operation }) => operation?.author === 'admin' && !kept.has(id)).delete()
   }
 
   return {
@@ -573,6 +602,24 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         return { saved: true, left: to }
       }),
     loads: async (productId) => loadsOf(await db.movements.where('productId').equals(productId).toArray()),
+    counting: (productId) =>
+      db.transaction('r', db.evenings, db.orders, db.movements, db.meta, async () => ({
+        closed: allClosed(await db.evenings.toArray()),
+        undelivered: undelivered(toOrders(await db.orders.toArray()), productId),
+        doubtful: await isDoubtful(),
+      })),
+    countStock: (productId, seen, counted) =>
+      db.transaction('rw', [db.evenings, db.products, db.movements, db.queue, db.meta], async () => {
+        if (!isCounted(counted)) throw new Error('Not a number of pieces')
+        if (!allClosed(await db.evenings.toArray())) return 'open'
+        if ((await readStock(productId)) !== seen) return 'changed'
+        if (counted === seen) return 'same'
+        const last = lastAdjustment(await db.movements.where('productId').equals(productId).toArray())
+        const sequence = (last?.data.sequence ?? 0) + 1
+        const data = { product_id: productId, quantity: counted - seen, sequence }
+        await perform('stock.adjustment', 'operator', data, adjustmentId(productId, sequence))
+        return 'saved'
+      }),
     setProductStatus: (productId, status, expected = null) =>
       db.transaction('rw', [db.movements, db.productStates, db.queue, db.meta], async () => {
         const record = await db.productStates.get(productId)
@@ -639,6 +686,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
         await db.categories.clear()
         await db.products.clear()
         await save(page, at, false)
+        await dropLostCounts(page)
         await db.meta.delete('doubtful')
         return true
       }),

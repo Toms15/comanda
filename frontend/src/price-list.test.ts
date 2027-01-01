@@ -5,7 +5,7 @@ import { createPriceList, explainStock } from './price-list'
 type Request = { method: string; path: string; body: unknown }
 type Reply = Partial<ApiResult> | 'offline'
 
-const unlimited = { initial_quantity: null as number | null, low_stock_threshold: 0, stock: 0, sold: 0, loaded: 0, status: 'available' }
+const unlimited = { initial_quantity: null as number | null, low_stock_threshold: 0, stock: 0, sold: 0, loaded: 0, adjusted: 0, last_adjustment: 0, undelivered: 0, status: 'available' }
 const product = (id: number, name: string, price_cents = 100, stock = unlimited) => ({ id, name, price_cents, active: true, ...stock })
 const category = (id: number, name: string, products: unknown[] = []) => ({ id, name, active: true, products })
 const list = (...categories: unknown[]): Reply => ({ status: 200, data: { categories } })
@@ -37,7 +37,7 @@ async function openPriceList(...replies: (Reply | Promise<Reply>)[]) {
   }
 }
 
-const water = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: null, lowStockThreshold: 0, stock: 0, sold: 0, loaded: 0, status: 'available' as const }
+const water = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: null, lowStockThreshold: 0, stock: 0, sold: 0, loaded: 0, adjusted: 0, lastAdjustment: 0, undelivered: 0, status: 'available' as const }
 const noStock = { limited: false, initial: '', threshold: '' }
 const waterForm = { categoryId: 1, name: 'Acqua', price: '1,00', active: true, ...noStock }
 
@@ -152,7 +152,7 @@ describe('saving', () => {
 })
 
 describe('the quantity of a product', () => {
-  const counted = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: 30, lowStockThreshold: 5, stock: 20, sold: 10, loaded: 0, status: 'available' as const }
+  const counted = { id: 1, categoryId: 1, name: 'Acqua', priceCents: 100, active: true, initialQuantity: 30, lowStockThreshold: 5, stock: 20, sold: 10, loaded: 0, adjusted: 0, lastAdjustment: 0, undelivered: 0, status: 'available' as const }
   const countedForm = { ...waterForm, limited: true, initial: '30', threshold: '5' }
   const bodyOf = async (form: typeof waterForm, original: Parameters<ReturnType<typeof createPriceList>['saveProduct']>[1]) => {
     const priceList = await openPriceList(drinks, drinks)
@@ -191,7 +191,7 @@ describe('the quantity of a product', () => {
   })
 
   test('after a lost answer the same product is recognised with its quantity, and never created again', async () => {
-    const stock = { initial_quantity: 30, low_stock_threshold: 5, stock: 28, sold: 2, loaded: 0, status: 'available' }
+    const stock = { initial_quantity: 30, low_stock_threshold: 5, stock: 28, sold: 2, loaded: 0, adjusted: 0, last_adjustment: 0, undelivered: 0, status: 'available' }
     const created = list(category(1, 'Bibite', [product(4, 'Tè', 250, stock)]))
     const form = { ...countedForm, name: 'Tè', price: '2,50' }
     for (const [again, outcome] of [[form, undefined], [{ ...form, initial: '40' }, expect.stringContaining('è già nel listino')]] as const) {
@@ -486,5 +486,54 @@ describe('ordering', () => {
       'Il listino è cambiato da un altro dispositivo. Ora vedi quello aggiornato: riprova.',
     )
     expect(priceList.products()).toEqual(['Vino'])
+  })
+})
+
+describe('counting the pieces', () => {
+  const counted = (stock: number, last_adjustment = 0) => ({ ...unlimited, initial_quantity: 10, stock, last_adjustment })
+  const stand = (stock: number, last = 0, more: object = { evening_open: false, cashier_seen_ago: 1000, operator_seen_ago: null }): Reply => ({
+    status: 200, data: { categories: [category(1, 'Bibite', [product(1, 'Acqua', 100, counted(stock, last))])], ...more },
+  })
+  const shown = (priceList: Awaited<ReturnType<typeof openPriceList>>) => priceList.categories.value![0]!.products[0]!
+
+  test('sends what was on the screen, with the sequence that makes it count once', async () => {
+    const priceList = await openPriceList(stand(10, 2), stand(7, 3))
+    expect(await priceList.countStock(shown(priceList), 7)).toBeNull()
+    expect(priceList.requests).toEqual([{ method: 'POST', path: '/api/admin/products/1/count', body: { counted: 7, stock: 10, sequence: 3 } }])
+    expect(shown(priceList)).toMatchObject({ stock: 7, lastAdjustment: 3 })
+  })
+
+  test('if the stock has changed the new one is shown, and nothing is said to be registered', async () => {
+    const priceList = await openPriceList(stand(10), { status: 409 }, stand(8))
+    expect(await priceList.countStock(shown(priceList), 7)).toEqual({ message: expect.stringMatching(/^Non registrato: la situazione è cambiata/), unsure: false })
+    expect(shown(priceList).stock).toBe(8)
+    expect(priceList.uncertain.value).toBe(false)
+  })
+
+  test.each<[string, Reply, RegExp, boolean]>([
+    ['no answer', 'offline', /Non sappiamo se il conteggio è registrato/, true],
+    ['a server error', { status: 500 }, /Non sappiamo se il conteggio è registrato/, true],
+    ['the session over', { status: 401 }, /non è registrato: accedi di nuovo/, false],
+    ['a refusal', { status: 422 }, /^Non registrato/, false],
+  ])('with %s says whether it may be registered', async (_case, reply, message, unsure) => {
+    const priceList = await openPriceList(stand(10), reply)
+    expect(await priceList.countStock(shown(priceList), 7)).toEqual({ message: expect.stringMatching(message), unsure })
+    expect(priceList.uncertain.value).toBe(unsure)
+  })
+
+  test('tells what is known of the evening and of the others, and without an answer the evening is not said to be closed', async () => {
+    const priceList = await openPriceList(stand(10), stand(10, 0, {}), stand(10, 0, { evening_open: true, cashier_seen_ago: 60_000 }))
+    expect(priceList.stand.value).toMatchObject({ eveningOpen: false, cashier: { state: 'here' }, operator: { state: 'never' } })
+    await priceList.load()
+    expect(priceList.stand.value).toEqual({ eveningOpen: true, cashier: { state: 'unknown' }, operator: { state: 'unknown' } })
+    await priceList.load()
+    expect(priceList.stand.value).toMatchObject({ eveningOpen: true, cashier: { state: 'away', ago: 60_000 } })
+  })
+
+  test('what the counts have changed is told apart from sales and loads, and the quantity to type still adds up', () => {
+    const item = { ...water, initialQuantity: 30, stock: 32, sold: 5, loaded: 10, adjusted: -3 }
+    expect(explainStock('30', item)).toBe('Già venduti 5, caricati 10 e rettificati −3, in tutte le serate: ne restano 32.')
+    expect(explainStock('20', item)).toBe('Già venduti 5, caricati 10 e rettificati −3, in tutte le serate: ne restano 22. Se invece i pezzi rimasti sono 20, scrivi 18.')
+    expect(explainStock('30', { ...item, stock: 31, sold: 0, loaded: 0, adjusted: 1 })).toBe('Già rettificato +1, in tutte le serate: ne restano 31.')
   })
 })

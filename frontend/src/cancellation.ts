@@ -1,7 +1,7 @@
 import type { Delivery } from './delivery'
 import type { Order } from './merge'
 import type { Money } from './operations'
-import type { OperatorContact } from './operator-contact'
+import type { Contact } from './contact'
 import type { SyncStatus } from './sync'
 
 /** Its products have been handed over, and the cashier, who did not know, has not said yet what became of the money. */
@@ -15,7 +15,7 @@ export type Advice = { restock: boolean; why: string }
  * Whether to put the products back in stock. Only if the cashier knows that nobody has started: the operator has the order, is
  * syncing now, and says that it is new. In every other case the pieces may already have been used.
  */
-export function adviseRestock({ status, delivery }: Pick<Order, 'status'> & { delivery: Delivery }, sync: SyncStatus, operator: OperatorContact): Advice {
+export function adviseRestock({ status, delivery }: Pick<Order, 'status'> & { delivery: Delivery }, sync: SyncStatus, operator: Contact): Advice {
   const no = (why: string) => ({ restock: false, why: `no, ${why}` })
   if (status === 'preparing') return no("l'operatore lo sta già preparando.")
   if (status === 'ready') return no('è già pronto.')

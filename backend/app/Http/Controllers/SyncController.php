@@ -5,14 +5,14 @@ namespace App\Http\Controllers;
 use App\Enums\OperationType;
 use App\Enums\Role;
 use App\Sync\OperationIntake;
-use App\Sync\OperatorPresence;
+use App\Sync\Presence;
 use App\Sync\SyncLog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
  * Each device calls it every 3 seconds: with nothing new it must cost no more than one read by primary key, and
- * one more read or write for the presence of the operator.
+ * one read and one write in the cache for the presence of the two roles.
  * A 409 tells the device that its cursor means nothing here: it has to start again from zero.
  */
 class SyncController extends Controller
@@ -41,14 +41,13 @@ class SyncController extends Controller
             $page = SyncLog::after($cursor, $types);
         }
 
-        if ($role === Role::Operator) {
-            OperatorPresence::record();
-        }
+        Presence::record($role);
+        $other = $role === Role::Cashier ? Role::Operator : Role::Cashier;
 
         return response()->json([
             ...$page,
             ...$outcome,
-            ...($role === Role::Cashier ? ['operator_seen_ago' => OperatorPresence::ago()] : []),
+            "{$other->value}_seen_ago" => Presence::ago($other),
         ]);
     }
 }

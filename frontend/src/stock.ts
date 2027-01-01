@@ -1,19 +1,19 @@
 import type { Line } from './cart'
 import type { OrderRecord, ProductRecord } from './merge'
 import type { CategoryOnSale, ProductOnSale } from './on-sale'
-import type { ProductStatus, ProductStatusChange, StockMovement } from './operations'
+import type { ProductStatus, ProductStatusChange, StockAdjustment, StockMovement } from './operations'
 import { nameUuid } from './uuid'
 
 // The stock of a product is the sum of its movements, which are only ever added: the initial quantity set by the admin,
-// which comes with the product, those made by the orders, and the operator's loads with their corrections. All of them count,
+// which comes with the product, those made by the orders, the operator's loads with their corrections, and the counts. All of them count,
 // also of an unlimited product, so the result does not depend on when the admin gave it a quantity.
 // The server does the same in backend/app/Sync/Stock.php: both are tested on shared/stock-cases.json.
 
 /**
- * A change of the quantity of a product. That of an order has an id that comes from the order, that of the operator the id of
+ * A change of the quantity of a product. That of an order has an id that comes from the order, that of the operator, or a count, the id of
  * its operation, kept here: so each can only count once.
  */
-export type Movement = { id: string; productId: number; quantity: number; orderId?: string; operation?: StockMovement }
+export type Movement = { id: string; productId: number; quantity: number; orderId?: string; operation?: StockMovement | StockAdjustment }
 
 export type Stock = { quantity: number; threshold: number }
 
@@ -36,7 +36,7 @@ export function movementsOf({ id: orderId, create, cancel, resolve }: OrderRecor
   return [...move('sale', -1), ...(returned ? move('return', 1) : []), ...(returned && resolve ? move('compensation', -1) : [])]
 }
 
-export const movementOf = (operation: StockMovement): Movement => ({
+export const movementOf = (operation: StockMovement | StockAdjustment): Movement => ({
   id: operation.id,
   productId: operation.data.product_id,
   quantity: operation.data.quantity,
@@ -51,20 +51,32 @@ export function stateOf(record: ProductRecord | undefined): ProductState {
   return { status, expected: status === 'reworking' ? expected : null }
 }
 
-/** `quantity` is what was loaded, `actual` what is left of it after the corrections. */
-export type Load = { id: string; at: number; quantity: number; actual: number }
+/** The last count of the product: the next one takes the following sequence. */
+export const lastAdjustment = (movements: Movement[]) =>
+  movements
+    .flatMap(({ operation }) => (operation?.type === 'stock.adjustment' ? operation : []))
+    .reduce<StockAdjustment | null>((last, other) => (last && last.data.sequence > other.data.sequence ? last : other), null)
+
+/**
+ * `quantity` is what was loaded, `actual` what is left of it after the corrections. `counted`: the product has been counted
+ * since, so a mistake in the load has already been made up for. By the clocks, which may be wrong: it is only for a warning.
+ */
+export type Load = { id: string; at: number; quantity: number; actual: number; counted: boolean }
 
 /** The loads among these movements, the latest first. */
 export function loadsOf(movements: Movement[]): Load[] {
   const corrected = new Map<string, number>()
   for (const { operation, quantity } of movements) {
-    if (operation?.data.kind !== 'correction') continue
+    if (operation?.type !== 'stock.movement' || operation.data.kind !== 'correction') continue
     const { corrects } = operation.data
     corrected.set(corrects, (corrected.get(corrects) ?? 0) + quantity)
   }
+  const countedAt = Math.max(...movements.map(({ operation }) => (operation?.type === 'stock.adjustment' ? operation.at : -Infinity)))
   return movements
     .flatMap(({ id, quantity, operation }) =>
-      operation?.data.kind === 'load' ? { id, at: operation.at, quantity, actual: quantity + (corrected.get(id) ?? 0) } : [],
+      operation?.type === 'stock.movement' && operation.data.kind === 'load'
+        ? { id, at: operation.at, quantity, actual: quantity + (corrected.get(id) ?? 0), counted: countedAt > operation.at }
+        : [],
     )
     .sort((a, b) => b.at - a.at || (a.id < b.id ? 1 : -1))
 }
