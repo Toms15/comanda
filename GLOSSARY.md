@@ -56,9 +56,16 @@ _Avoid_: ID ordine
 La decisione della cassa di invalidare un ordine confermato. È distinto dallo stato di preparazione.
 _Avoid_: Eliminazione, cancellazione
 
+**Nuovo arrivo** (`arrival`):
+Un ordine che il dispositivo dell'operatore non conosceva, finché non è comparso sullo schermo. Si segnala una volta sola. È distinto dallo stato «nuovo», che dura finché la preparazione non inizia.
+
 **Da verificare**:
 La condizione di un ordine annullato e consegnato senza che la cassa sapesse della consegna, finché la cassa non dichiara se i soldi sono stati restituiti o incassati.
 _Avoid_: Conflitto, errore
+
+**Servizio**:
+Il periodo in cui l'operatore ha acceso il suono dei nuovi ordini con «Inizia servizio». Riguarda solo quel dispositivo, e finisce chiudendo l'app.
+_Avoid_: Usarlo per indicare la serata
 
 ### Denaro
 

@@ -184,7 +184,7 @@ describe('an order to verify', () => {
   test('is told of every evening, and listed first among the cancelled ones', () => {
     const order = (number: number, eveningId: string, status: OrderStatus, at: number | null, money: Money | null = null): Order => ({
       id: String(number), eveningId, number, customer: 'Mario', note: null, lines: [], confirmedAt: number, receivedAt: null, status, statusAt: number,
-      cancellation: at === null ? null : { at, reason: null, restock: false, money, seen: false },
+      cancellation: at === null ? null : { at, reason: null, restock: false, money, seen: false }, arrival: null,
     })
     const orders = [
       order(1, 'before', 'delivered', 1), order(2, 'before', 'delivered', 2, 'kept'), order(3, 'before', 'ready', 3), order(4, 'tonight', 'new', 4),

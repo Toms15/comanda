@@ -26,7 +26,11 @@ export type OrderRecord = {
   resolve?: OrderResolve
   /** The operator has said on this device to have seen that it is cancelled. */
   cancelSeen?: true
+  /** Set on the operator's device while the order is new to them. */
+  arrival?: Arrival
 }
+/** An order the operator has not seen yet: still to be signalled, or already. */
+export type Arrival = 'untold' | 'told'
 /** The last word of the operator on a product: a state, or a load, which puts it back on sale. Without it, it is available. */
 export type ProductRecord = { id: number; last?: ProductStatusChange | StockMovement }
 export type Records = { evening?: EveningRecord; order?: OrderRecord; product?: ProductRecord; movement?: StockMovement }
@@ -59,6 +63,8 @@ export type Order = {
   statusAt: number | null
   /** Null unless it has been cancelled. */
   cancellation: Cancellation | null
+  /** Null unless it is new to the operator of this device. */
+  arrival: Arrival | null
 }
 
 /** The ids of the records an operation is about. */
@@ -164,7 +170,7 @@ export const operationsOf = ({ evening, order, product, movement }: Records): Op
 /** Oldest first. */
 export function toOrders(records: OrderRecord[]): Order[] {
   return records
-    .flatMap(({ id, create, received, status, cancel, resolve, cancelSeen = false }) => {
+    .flatMap(({ id, create, received, status, cancel, resolve, cancelSeen = false, arrival = null }) => {
       if (!create) return []
       const { evening_id: eveningId, number, customer, note = null, lines } = create.data
       return {
@@ -193,6 +199,7 @@ export function toOrders(records: OrderRecord[]): Order[] {
               seen: cancelSeen,
             }
           : null,
+        arrival,
       }
     })
     .sort((a, b) => a.confirmedAt - b.confirmedAt || a.number - b.number || (a.id < b.id ? -1 : 1))

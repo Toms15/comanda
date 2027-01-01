@@ -108,6 +108,10 @@ export type LocalStore = {
   toVerify: () => Promise<Order[]>
   /** The operator has seen that it is cancelled. Known only to this device: another one has to be told too. */
   seeCancellation: (orderId: string) => Promise<void>
+  /** The orders just arrived that nobody has signalled yet, from now on signalled: so only one tab does, and only once. */
+  tellArrivals: () => Promise<string[]>
+  /** They have been on the screen: they are no longer new. */
+  seeArrivals: (orderIds: string[]) => Promise<void>
 
   /**
    * Does nothing if the order is no longer as the operator saw it: so a second tap never moves it twice, and a tap meant for an
@@ -257,11 +261,22 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     if (movement) await db.movements.put(movementOf(movement))
     if (order) {
       const unconfirmed = order.create && !order.received ? 1 : undefined
-      await db.orders.put({ ...order, evening: order.create?.data.evening_id, unconfirmed })
+      const arrival = await arrivalOf(order, known.order, fromServer)
+      await db.orders.put({ ...order, evening: order.create?.data.evening_id, unconfirmed, arrival })
       await replaceMovements(known.order ? movementsOf(known.order) : [], movementsOf(order))
     }
     if (operation.type === 'stock.movement') return known.movement === undefined
     return operation.type === 'product.status' && product!.last === operation && known.product?.last?.id !== operation.id
+  }
+
+  /**
+   * The only rule for what is new to the operator: an order this device did not have, not found the first time it receives
+   * everything, and that nobody has touched. Being here only once, it never becomes new again.
+   */
+  const arrivalOf = async (order: OrderRecord, known: OrderRecord | undefined, fromServer: boolean) => {
+    if (!order.create || order.status || order.cancel) return undefined
+    if (known?.create) return known.arrival
+    return fromServer && role() === 'operator' && (await readSyncState()).syncedAt !== null ? 'untold' : undefined
   }
 
   /** Usually nothing changes: the server sends back what this device has made. */
@@ -511,6 +526,17 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
       db.transaction('rw', db.orders, async () => {
         const order = await db.orders.get(orderId)
         if (order?.cancel) await db.orders.put({ ...order, cancelSeen: true })
+      }),
+    tellArrivals: () =>
+      db.transaction('rw', db.orders, async () => {
+        const untold = await db.orders.filter(({ arrival }) => arrival === 'untold').toArray()
+        if (untold.length > 0) await db.orders.bulkPut(untold.map((order) => ({ ...order, arrival: 'told' })))
+        return untold.map(({ id }) => id)
+      }),
+    seeArrivals: (orderIds) =>
+      db.transaction('rw', db.orders, async () => {
+        const seen = (await db.orders.bulkGet(orderIds)).filter((order) => order?.arrival !== undefined) as OrderRow[]
+        if (seen.length > 0) await db.orders.bulkPut(seen.map((order) => ({ ...order, arrival: undefined })))
       }),
 
     moveOrder: (orderId, from, to, cancelled = false) =>
