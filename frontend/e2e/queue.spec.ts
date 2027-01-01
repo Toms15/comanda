@@ -193,4 +193,20 @@ test('who cannot try again what was refused is told who has to enter', async ({ 
   await expect(window).toContainText('Per riprovare deve entrare un utente «Operatore»')
   await expect(window).not.toContainText('«Riprova»')
   await expect(window.getByRole('button', { name: 'Riprova' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  // With one of each role, only that of who is signed in is sent again: it is clear which one is accepted and which one stays.
+  const number = await order(page, 'Salamella', 'Anna')
+  await bar(page).getByRole('button', { name: 'Operazioni rifiutate: 2' }).click()
+  await expect(window.getByRole('listitem')).toHaveCount(2)
+  await expect(window).toContainText('Per riprovare anche le altre deve entrare un utente «Operatore»')
+  kitchen.refuse = false
+  await window.getByRole('button', { name: 'Riprova' }).click()
+  await expect(window).toContainText('Il server ha accettato quelle di «Cassa».')
+  await expect(window).toContainText('Queste invece restano rifiutate')
+  await expect(window).not.toContainText('non le ha accettate')
+  await expect(window).not.toContainText('Il server le ha accettate')
+  await expect(window.getByRole('listitem')).toHaveCount(1)
+  await expect(window.getByRole('listitem')).toContainText('Carico di Salamella')
+  await expect(window).not.toContainText(`Ordine n. ${number}`)
 })

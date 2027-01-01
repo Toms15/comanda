@@ -20,6 +20,14 @@ const { busy, slow, failed, save } = useSaving()
 const queued = useLive(store.queued)
 /** They leave the list as soon as they are in the queue again, and come back if the server refuses them again. */
 const retried = defineModel<boolean>('retried', { required: true })
+/** What has become of those sent again, once none of them is in the list. Those of another role are still there, and it must not seem to speak of them. */
+const outcome = computed(() => {
+  const role = session.user.value?.role
+  if (!retried.value || !role || !items.value || mine.value.length) return null
+  const which = others.value.length ? `quelle di «${ROLE_NAME[role]}»` : null
+  if (queued.value) return which ? `Ho inviato di nuovo ${which}: aspetto la risposta del server.` : 'Inviate di nuovo: aspetto la risposta del server.'
+  return which ? `Il server ha accettato ${which}.` : 'Il server le ha accettate.'
+})
 
 async function retry() {
   retried.value = true
@@ -30,8 +38,10 @@ async function retry() {
 
 <template>
   <div class="flex min-w-0 flex-col gap-3">
-    <p v-if="items?.length">Il server non le ha accettate, ma restano salvate qui. Gli altri dispositivi non le vedono: se serve, avvisa a voce.</p>
-    <p v-if="items && !mine.length && retried" role="status" class="font-semibold">{{ queued ? 'Inviate di nuovo: aspetto la risposta del server.' : 'Il server le ha accettate.' }}</p>
+    <p v-if="outcome" role="status" class="font-semibold">{{ outcome }}</p>
+    <p v-if="items?.length">
+      {{ outcome ? 'Queste invece restano rifiutate, e salvate qui.' : 'Il server non le ha accettate, ma restano salvate qui.' }} Gli altri dispositivi non le vedono: se serve, avvisa a voce.
+    </p>
     <ul v-if="items?.length" aria-label="Operazioni rifiutate" class="flex flex-col gap-2">
       <li v-for="item in items" :key="item.id" class="rounded-md border-2 border-foreground bg-note px-3 py-2">
         <strong class="block leading-snug break-words">{{ describeRefused(item) }}</strong>
