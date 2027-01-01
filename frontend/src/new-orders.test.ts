@@ -53,6 +53,17 @@ test('with the service on nowhere, or everywhere, only one signals', async () =>
   }
 })
 
+test('with the service on, an order that arrives while the app is hidden waits too', async () => {
+  const { arrive, signals, windows } = openWindows(true)
+  windows[0]!.visible.value = false
+  arrive('a')
+  await pass(3000)
+  expect(signals()).toEqual([0])
+  windows[0]!.visible.value = true
+  await pass(0)
+  expect(signals()).toEqual([1])
+})
+
 test('while the app is hidden it waits, also if it is hidden just after the order', async () => {
   const { arrive, signals, windows } = openWindows(false)
   const { visible } = windows[0]!
