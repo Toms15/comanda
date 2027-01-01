@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { TriangleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { DialogFooter } from '@/components/ui/dialog'
@@ -31,11 +31,9 @@ watch(
   },
 )
 
-const mounted = ref(false)
-onMounted(() => (mounted.value = true))
 /** A finger on its way to the button must not confirm a difference that nobody has read, nor find the button moved: every text above it is here. */
 const settling = useSettling(
-  () => mounted.value,
+  () => true,
   () => [props.closed, props.stock, props.undelivered, props.problem, ...props.missing].join('\n'),
   700,
 )

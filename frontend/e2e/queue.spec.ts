@@ -162,3 +162,35 @@ test('if the local data does not open, whoever wants to sign out is told why the
   await leave(page).click()
   await expect(page.getByRole('dialog', { name: 'Non puoi ancora uscire' })).toContainText('senza mai eliminarla')
 })
+
+test('who cannot try again what was refused is told who has to enter', async ({ page }) => {
+  const kitchen = await openKitchen(page, [], { stock: [{ name: 'Salamella', quantity: 10 }], role: 'operator' })
+  await expect(state(page)).toHaveText('Online')
+  kitchen.refuse = true
+  await page.getByRole('button', { name: 'Scorte', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Salamella' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Carica 10', exact: true }).click()
+  await expect(page.getByText('Operazioni rifiutate: 1')).toBeAttached()
+  await page.keyboard.press('Escape')
+
+  // The window is there from the start: a second tap on «Esci» must not go through it.
+  const inert = page.evaluate(() => new Promise<boolean>((resolve) => {
+    new MutationObserver((_, observer) => {
+      const button = [...document.querySelectorAll('[role=dialog] button')].find((item) => item.textContent!.includes('Esci lo stesso'))
+      if (!button) return
+      observer.disconnect()
+      resolve(!!button.closest('[inert]'))
+    }).observe(document.body, { subtree: true, childList: true })
+  }))
+  await leave(page).click()
+  expect(await inert).toBe(true)
+  await page.getByRole('button', { name: 'Esci lo stesso' }).click()
+  await expect(title(page)).toBeVisible()
+
+  await signIn(page, 'cashier')
+  await bar(page).getByRole('button', { name: 'Operazioni rifiutate: 1' }).click()
+  const window = page.getByRole('dialog', { name: 'Operazioni rifiutate' })
+  await expect(window).toContainText('Per riprovare deve entrare un utente «Operatore»')
+  await expect(window).not.toContainText('«Riprova»')
+  await expect(window.getByRole('button', { name: 'Riprova' })).toHaveCount(0)
+})
