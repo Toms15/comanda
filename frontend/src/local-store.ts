@@ -14,7 +14,7 @@ import {
   adjustmentId, cancelId, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, type EveningOpen, type Money, type Operation, type OrderStatus,
   type ProductStatus,
 } from './operations'
-import type { Role } from './session'
+import type { Claim, Role, User } from './session'
 import { lastAdjustment, loadsOf, movementOf, movementsOf, newsOf, stateOf, sumOf, type Load, type Movement, type StockNews } from './stock'
 import type { Answers, SyncPage } from './sync-page'
 import { nameUuid } from './uuid'
@@ -44,7 +44,13 @@ type OrderRow = OrderRecord & {
 /** What the operator has said since the cashier last looked, or the last things seen. `at` is when they got here. */
 export type NewsBatch = { at: number; items: StockNews[]; seen: boolean }
 
-export type Refused = { id: string; reason: string; operation: Operation }
+/** `known`: the server that refused it understands this type of operation, so sending it again by itself would change nothing. */
+export type Refused = { id: string; reason: string; operation: Operation; known?: boolean }
+/** To say on the screen which operation it is. */
+export type RefusedOperation = Refused & { order?: { number: number; customer: string }; product?: string }
+
+/** What would be left behind by signing out. */
+export type Unsent = { queued: number; refused: number; doubtful: boolean }
 
 type Database = Dexie & {
   categories: EntityTable<Category, 'id'>
@@ -148,10 +154,22 @@ export type LocalStore = {
 
   queued: () => Promise<number>
   refused: () => Promise<number>
+  /** From the oldest. */
+  refusedOperations: () => Promise<RefusedOperation[]>
+  /** Puts in the queue again those of the role now signed in, before what is waiting, and the closings after it. */
+  retryRefused: () => Promise<void>
+  /** The same, by itself and once, for those refused by a server that did not know their type: the one that now answers with these does. */
+  retryUnknown: (types: string[]) => Promise<void>
+  /** What the role now signed in has still to send. */
+  unsent: () => Promise<Unsent>
+  /** Who has something to send from this device. */
+  claims: () => Promise<Claim[]>
+  /** Null if this user can work on this device, or else those it is waiting for. */
+  admit: (user: User) => Promise<Claim[] | null>
   /** The first operations to send, only of the role now signed in: the server would refuse the others. */
-  pending: (limit: number) => Promise<Operation[]>
-  /** Takes out of the queue what the server has answered about. */
-  settle: (accepted: Answers['accepted'], refused: Answers['refused']) => Promise<void>
+  pending: (limit: number, held?: ReadonlySet<string>, closings?: boolean) => Promise<Operation[]>
+  /** Takes out of the queue what the server has answered about. `types`: the operations it understands, if it says so. */
+  settle: (accepted: Answers['accepted'], refused: Answers['refused'], types?: string[]) => Promise<void>
   /** Also opens the database again if it had failed: Dexie never does it by itself. */
   syncState: () => Promise<SyncState>
   /**
@@ -174,7 +192,11 @@ export type LocalStore = {
 /** The first reception takes a few seconds, whatever the number of pages. */
 const FIRST_RECEPTION_MS = 60_000
 
-type Options = { role: () => Role | undefined; now: () => number }
+type Options = { user: () => User | null; now: () => number }
+
+/** As the server does: it does not tell them apart by case or accents. */
+const sameName = (a: string, b: string) => a.localeCompare(b, 'it', { sensitivity: 'base' }) === 0
+const isClosing = ({ type }: Operation) => type === 'evening.close'
 
 /** Once a version is on the devices it never changes: new tables and indexes go in a new `version()`, which keeps the data. */
 export function openDatabase(options?: DexieOptions): Database {
@@ -229,13 +251,39 @@ export function openDatabase(options?: DexieOptions): Database {
   return db
 }
 
-export function createLocalStore(db: Database, { role, now }: Options): LocalStore {
+export function createLocalStore(db: Database, { user, now }: Options): LocalStore {
+  const role = () => user()?.role
   const readSyncState = async () => ((await db.meta.get('sync')) as SyncState | undefined) ?? { cursor: 0, syncedAt: null }
   const readNews = async () => ((await db.meta.get('stockNews')) as NewsBatch | undefined) ?? null
   const isDoubtful = async () => (await db.meta.get('doubtful')) !== undefined
   const readCurrentEvening = async () => currentEvening(await db.evenings.toArray())
 
   // From here on, only inside a transaction.
+
+  const readOwners = async () => ((await db.meta.get('owners')) as Partial<Record<Role, string>> | undefined) ?? {}
+  const queuedBy = (author: Role | undefined) => db.queue.filter((operation) => operation.author === author).count()
+
+  /**
+   * Whoever is signed in owns what the queue is about to hold, if nobody of the same role had something there. By name and not
+   * by id: an account deleted by mistake can be created again.
+   */
+  const own = async () => {
+    const current = user()
+    if (!current) return
+    const owners = await readOwners()
+    if (owners[current.role] === current.username) return
+    if (owners[current.role] && (await queuedBy(current.role)) > 0) return
+    await db.meta.put({ ...owners, [current.role]: current.username }, 'owners')
+  }
+
+  const readClaims = async (): Promise<Claim[]> => {
+    const owners = await readOwners()
+    const doubtful = await db.meta.get('doubtful')
+    const authors = (await db.queue.toArray()).map(({ author }) => author)
+    // What the server has lost can only be sent again by who made it. Before this version the role was not saved.
+    const roles = new Set<Role>([...authors, ...(typeof doubtful === 'string' ? [doubtful as Role] : [])])
+    return [...roles].map((role) => ({ role, username: owners[role] ?? null, count: authors.filter((author) => author === role).length }))
+  }
 
   /** Of the slip after the last one used: the same whether the evening is in progress or closed. */
   const nextNumberOf = async ({ id, data }: EveningOpen) => {
@@ -314,6 +362,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     if (!device) await db.meta.put((device = crypto.randomUUID()), 'device')
     const operation = operationSchema.parse({ id, type, author, device, at, data })
     await apply(operation, false)
+    await own()
     await db.queue.add(operation)
     return operation.id
   }
@@ -360,6 +409,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
   /** In front of what is already waiting, which is newer. */
   const putFirst = async (operations: Operation[]) => {
     if (operations.length === 0) return
+    await own()
     const waiting = await db.queue.toArray()
     await db.queue.clear()
     await db.queue.bulkAdd([...operations, ...waiting])
@@ -373,6 +423,17 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     const known = new Set([...(await db.queue.toArray()), ...(await db.refused.toArray())].map(({ id }) => id))
     const changes = (await db.evenings.toArray()).flatMap((evening) => evening.changes ?? [])
     await putFirst(changes.filter(({ id, type, author }) => type === 'evening.reopen' && author === role() && !known.has(id)))
+  }
+
+  /** Once an evening seems closed its orders would seem late: so its closing goes after whatever is waiting, and the rest before. */
+  const retry = async (again: Refused[]) => {
+    if (again.length === 0) return
+    const ofEvening = ({ type }: Operation) => type.startsWith('evening.')
+    const operations = again.map(({ operation }) => operation).sort((a, b) => Number(ofEvening(b)) - Number(ofEvening(a)) || a.at - b.at)
+    await putFirst(operations.filter((operation) => !isClosing(operation)))
+    await own()
+    await db.queue.bulkAdd(operations.filter(isClosing))
+    await db.refused.bulkDelete(again.map(({ id }) => id))
   }
 
   /**
@@ -391,7 +452,6 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     // A load can also be the last word on its product.
     const states = (await db.productStates.toArray()).flatMap((product) => operationsOf({ product })).filter(({ type }) => type === 'product.status')
     const others = [...orders, ...movements, ...states].sort((a, b) => a.at - b.at)
-    const isClosing = ({ type }: Operation) => type === 'evening.close'
     const lost = [...evenings.filter((operation) => !isClosing(operation)), ...others, ...evenings.filter(isClosing)]
       .filter(({ id, author }) => author === role() && !known.has(id))
     await putFirst(lost)
@@ -641,20 +701,58 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
 
     queued: () => db.queue.count(),
     refused: () => db.refused.count(),
-    pending: (limit) =>
+    refusedOperations: () =>
+      db.transaction('r', db.refused, db.orders, db.products, async () => {
+        const all = (await db.refused.toArray()).sort((a, b) => a.operation.at - b.operation.at)
+        return Promise.all(
+          all.map(async (item) => {
+            const ids = subjects(item.operation)
+            const { data } = item.operation
+            const order = ids.order === undefined ? undefined : (await db.orders.get(ids.order))?.create?.data
+            const product = 'product_id' in data ? await db.products.get(data.product_id) : undefined
+            return { ...item, ...(order && { order: { number: order.number, customer: order.customer } }), ...(product && { product: product.name }) }
+          }),
+        )
+      }),
+    retryRefused: () =>
+      db.transaction('rw', db.queue, db.refused, db.meta, async () => {
+        await retry(await db.refused.filter(({ operation }) => operation.author === role()).toArray())
+      }),
+    retryUnknown: (types) =>
+      db.transaction('rw', db.queue, db.refused, db.meta, async () => {
+        await retry(await db.refused.filter(({ operation, known }) => operation.author === role() && !known && types.includes(operation.type)).toArray())
+      }),
+    unsent: () =>
+      db.transaction('r', db.queue, db.refused, db.meta, async () => ({
+        queued: await queuedBy(role()),
+        refused: await db.refused.filter(({ operation }) => operation.author === role()).count(),
+        doubtful: await isDoubtful(),
+      })),
+    claims: () => db.transaction('r', db.queue, db.meta, readClaims),
+    admit: (next) =>
+      db.transaction('rw', db.queue, db.meta, async () => {
+        const claims = await readClaims()
+        if (claims.length === 0) return null
+        const mine = claims.find((claim) => claim.role === next.role)
+        if (!mine || (mine.username !== null && !sameName(mine.username, next.username))) return claims
+        // A queue made before this version: it belongs to the first one of that role to enter.
+        if (mine.username === null) await db.meta.put({ ...(await readOwners()), [next.role]: next.username }, 'owners')
+        return null
+      }),
+    pending: (limit, held = new Set(), closings = true) =>
       db.transaction('r', db.queue, db.meta, async () => {
         // A closing waits until it is known which orders the server has lost: they have to get there first.
         const doubtful = await isDoubtful()
         return db.queue
-          .filter(({ author, type }) => author === role() && !(doubtful && type === 'evening.close'))
+          .filter((operation) => operation.author === role() && !held.has(operation.id) && !((doubtful || !closings) && isClosing(operation)))
           .limit(limit)
           .toArray()
       }),
-    settle: (accepted, refused) =>
+    settle: (accepted, refused, types = []) =>
       db.transaction('rw', db.queue, db.refused, async () => {
         for (const { id, reason } of refused) {
           const operation = await db.queue.where('id').equals(id).first()
-          if (operation) await db.refused.put({ id, reason, operation })
+          if (operation) await db.refused.put({ id, reason, operation, ...(types.includes(operation.type) && { known: true }) })
         }
         await db.queue
           .where('id')
@@ -667,7 +765,8 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
     },
     doubtServer: () =>
       db.transaction('rw', [db.evenings, db.queue, db.refused, db.meta], async () => {
-        await db.meta.put(true, 'doubtful')
+        await own()
+        await db.meta.put(role() ?? true, 'doubtful')
         await resendReopenings()
       }),
     doubtsServer: isDoubtful,

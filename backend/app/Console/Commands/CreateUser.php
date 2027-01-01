@@ -14,6 +14,15 @@ use Illuminate\Validation\Rule;
 #[Description('Crea un account chiedendo la password senza mostrarla')]
 class CreateUser extends Command
 {
+    public const PASSWORD_RULES = ['password' => ['required', 'string', 'min:10', 'max:72', 'confirmed']];
+
+    public const PASSWORD_MESSAGES = [
+        'password.required' => 'La password è obbligatoria.',
+        'password.min' => 'La password deve avere almeno :min caratteri.',
+        'password.max' => 'La password può avere al massimo :max caratteri.',
+        'password.confirmed' => 'Le due password non coincidono.',
+    ];
+
     public function handle(): int
     {
         $validator = Validator::make([
@@ -24,16 +33,13 @@ class CreateUser extends Command
         ], [
             'username' => ['required', 'string', 'max:255', 'unique:users'],
             'role' => ['required', Rule::enum(Role::class)],
-            'password' => ['required', 'string', 'min:10', 'max:72', 'confirmed'],
+            ...self::PASSWORD_RULES,
         ], [
             'username.required' => 'Il nome utente è obbligatorio.',
             'username.max' => 'Il nome utente può avere al massimo :max caratteri.',
             'username.unique' => 'Esiste già un account con questo nome utente.',
             'role' => 'Il ruolo deve essere cashier, operator o admin.',
-            'password.required' => 'La password è obbligatoria.',
-            'password.min' => 'La password deve avere almeno :min caratteri.',
-            'password.max' => 'La password può avere al massimo :max caratteri.',
-            'password.confirmed' => 'Le due password non coincidono.',
+            ...self::PASSWORD_MESSAGES,
         ]);
 
         if ($validator->fails()) {

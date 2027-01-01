@@ -72,17 +72,24 @@ export function readSeen(data: unknown): { operator?: number | null; cashier?: n
   return { operator, cashier }
 }
 
-/** What the server says about the operations it was sent. Those in neither list are still to be sent. */
-export type Answers = { accepted: string[]; refused: { id: string; reason: string }[] }
+const known = z.object({ types: z.array(z.string()) })
 
-/** Apart from the page: they count even when this version of the app does not understand the news. */
-export function readAnswers(data: unknown, sent: Operation[]): Answers {
-  const { accepted = [], refused = [] } = answers.safeParse(data).data ?? {}
-  return {
-    accepted: sent.filter(({ id }) => accepted.includes(id)).map(({ id }) => id),
-    refused: sent.flatMap(({ id }) => {
-      const reason = refused.find((answer) => answer.id === id)?.reason
-      return reason === undefined ? [] : [{ id, reason }]
-    }),
+/** The operations the server understands. None if it does not say, as those made before it did. */
+export const readTypes = (data: unknown): string[] => known.safeParse(data).data?.types ?? []
+
+/** What the server says about the operations it was sent. `unsaved`: those in neither list, still to be sent. */
+export type Answers = { accepted: string[]; refused: { id: string; reason: string }[]; unsaved: string[] }
+
+/** Apart from the page: they count even when this version of the app does not understand the news. Null if it is no answer at all. */
+export function readAnswers(data: unknown, sent: Operation[]): Answers | null {
+  const answer = answers.safeParse(data).data
+  if (!answer) return null
+  const result: Answers = { accepted: [], refused: [], unsaved: [] }
+  for (const { id } of sent) {
+    const refusal = answer.refused.find((other) => other.id === id)
+    if (answer.accepted.includes(id)) result.accepted.push(id)
+    else if (refusal) result.refused.push({ id, reason: refusal.reason })
+    else result.unsaved.push(id)
   }
+  return result
 }

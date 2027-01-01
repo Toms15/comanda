@@ -6,19 +6,19 @@ import newOrderSound from './assets/new-order.wav?url&no-inline'
 import { systemClock } from './clock'
 import { syncInForeground } from './foreground'
 import { apiKey, localStoreKey, screenLockKey, sessionKey, soundKey, syncKey } from './injection'
-import { createLocalStore, openDatabase } from './local-store'
+import { createLocalStore, openDatabase, type LocalStore } from './local-store'
 import { keepOnDuty } from './on-duty'
 import { createAppRouter } from './router'
 import { deviceScreenLock } from './screen-lock'
-import { createSession } from './session'
+import { createSession, type Session } from './session'
 import { deviceSound } from './sound'
 import { createSync } from './sync'
 import { oneTabAtATime } from './tab-lock'
 import './style.css'
 
 const api = createApi()
-const session = createSession(api, localStorage)
-const store = createLocalStore(openDatabase(), { role: () => session.user.value?.role, now: systemClock.now })
+const store: LocalStore = createLocalStore(openDatabase(), { user: () => session.user.value, now: systemClock.now })
+const session: Session = createSession(api, localStorage, (user) => store.admit(user))
 const sync = createSync({
   send: (body, signal) => api('POST', '/api/sync', body, signal),
   store,

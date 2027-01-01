@@ -88,7 +88,7 @@ export function createTabs(): Exclusive {
 
 export const createDatabase = () => openDatabase({ indexedDB: new IDBFactory(), IDBKeyRange })
 export const createDevice = (role: Role = 'cashier', db = createDatabase(), now: () => number = Date.now) =>
-  createLocalStore(db, { role: () => role, now })
+  createLocalStore(db, { user: () => ({ username: 'mario', role }), now })
 
 const answer = (reply: Reply, body: SyncRequest): Answer => (typeof reply === 'function' ? reply(body) : reply)
 const isObject = (data: unknown) => typeof data === 'object' && data !== null

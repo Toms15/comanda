@@ -25,6 +25,13 @@ Un ordine arrivato al server dopo la chiusura della sua serata. Vale come gli al
 L'accesso autenticato di un utente su un dispositivo.
 _Avoid_: Usarlo per indicare la serata
 
+**Coda** (`queue`):
+Le operazioni fatte su un dispositivo che il server non ha ancora confermato. Appartiene all'utente che le ha fatte: finché non è vuota, su quel dispositivo entra solo lui.
+
+**Operazione rifiutata** (`refused`):
+Un'operazione che il server ha detto di non accettare. Resta salvata sul dispositivo con il motivo, e si può riprovare.
+_Avoid_: Errore, operazione persa
+
 ### Listino
 
 **Listino** (`price list`):

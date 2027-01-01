@@ -1,11 +1,12 @@
 import { readonly, shallowRef, type Ref } from 'vue'
 import type { ApiResult } from './api'
+import { createBlocks } from './blocks'
 import type { Clock } from './clock'
 import type { LocalStore } from './local-store'
 import { followContact, type Contact } from './contact'
 import { OPERATION_TYPES, type Operation } from './operations'
 import type { Role } from './session'
-import { readAnswers, readSeen, readSyncPage, type SyncPage } from './sync-page'
+import { readAnswers, readSeen, readSyncPage, readTypes, type SyncPage } from './sync-page'
 
 /** The outcome of the last attempt, never a guess: `waiting` until there is one. */
 export type SyncStatus =
@@ -64,8 +65,8 @@ const INTERVAL = 3000
 const MAX_INTERVAL = 15_000
 const TIMEOUT = 10_000
 const SLOW = 3000
-/** Operations sent in one request. The server takes up to 100. */
-const BLOCK = 50
+/** The session or its token is over, or the cursor means nothing: the server has not even looked at the operations. */
+const NOT_LOOKED_AT = [401, 403, 409, 419]
 
 /** Keeps the local data up to date with the server. Whatever happens to one attempt, another one follows. */
 export function createSync({ send, store, exclusive, clock }: Options): Sync {
@@ -73,6 +74,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
   const operator = shallowRef<Contact>({ state: 'unknown' })
   const cashier = shallowRef<Contact>({ state: 'unknown' })
   const slow = shallowRef(false)
+  const blocks = createBlocks(store.pending)
   let running: AbortController | null = null
   let wake = () => {}
   let again = false
@@ -86,6 +88,8 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
     stopped.addEventListener('abort', giveUp)
     /** What to blame if the current step fails or never ends. */
     let blame: SyncStatus = 'storage'
+    /** Until the server says something about what it is sent. */
+    let unheard = false
 
     const receive = async () => {
       const { cursor: saved } = await store.syncState()
@@ -94,9 +98,10 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       // past it, and what it has lost would never be sent again.
       const rebuild: Rebuild | null = begun ?? ((await store.doubtsServer()) ? fromZero : null)
       const cursor = rebuild ? rebuild.page.cursor : saved
-      const operations = await store.pending(BLOCK)
+      const operations = await blocks.next()
       const [first] = operations
       blame = 'offline'
+      unheard = true
       const askedAt = clock.now()
       void clock.sleep(SLOW, attempt.signal).then(() => {
         if (!attempt.signal.aborted && blame === 'offline') slow.value = true
@@ -105,6 +110,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       const answeredAt = clock.now()
       // Only a prompt answer ends it: with a slow network it would go on and off at each attempt.
       if (answeredAt - askedAt < SLOW) slow.value = false
+      if (NOT_LOOKED_AT.includes(status)) unheard = false
       if (status === 401 || status === 403) return 'signed-out'
       // The server's log is not the one this cursor comes from. What is on the device stays until the new data is here.
       if (status === 409 && !rebuild) {
@@ -113,11 +119,15 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
         return fromZero
       }
       if (status !== 200) return 'failing'
-      const { accepted, refused } = readAnswers(data, operations)
-      const unanswered = operations.length - accepted.length - refused.length
-      if (operations.length > 0) {
-        blame = 'storage'
-        await store.settle(accepted, refused)
+      const answers = readAnswers(data, operations)
+      const types = readTypes(data)
+      if (answers) {
+        unheard = false
+        if (operations.length > 0) {
+          blame = 'storage'
+          await store.settle(answers.accepted, answers.refused, types)
+        }
+        blocks.answered(answers.unsaved)
       }
       const page = readSyncPage(data, cursor)
       if (!page) return 'invalid'
@@ -134,9 +144,10 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
         blame = 'storage'
         await store.applyPage(cursor, page, clock.now())
       }
-      // The server could not save them: going on at once would insist on the same ones.
-      if (unanswered > 0) return 'failing'
-      return page.more || (await store.pending(1)).length > 0 ? 'more' : 'online'
+      if (types.length > 0) await store.retryUnknown(types)
+      if (page.more || (await blocks.hasMore())) return 'more'
+      // What the server could not save is still here.
+      return blocks.isHolding() ? 'failing' : 'online'
     }
 
     try {
@@ -148,6 +159,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
     } finally {
       stopped.removeEventListener('abort', giveUp)
       attempt.abort()
+      if (unheard && !stopped.aborted) blocks.failed()
     }
   }
 

@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { CircleAlert } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { useSession, useUpdate } from '../injection'
+import { useLocalStore, useSession, useSync, useUpdate } from '../injection'
+import { leave, type Leaving } from '../leaving'
+import LeaveDialog from './LeaveDialog.vue'
 import UpdateButton from './UpdateButton.vue'
 
 /**
@@ -13,14 +15,22 @@ import UpdateButton from './UpdateButton.vue'
 defineProps<{ title: string; fill?: boolean; crowded?: boolean }>()
 
 const session = useSession()
+const store = useLocalStore()
+const sync = useSync()
 const { available: updateAvailable } = useUpdate()
 const problem = ref<string | null>(null)
 const busy = ref(false)
 
-async function logout() {
+/** What the user has to be told before leaving. */
+const staying = shallowRef<Extract<Leaving, { state: 'unsent' | 'unknown' }> | null>(null)
+
+/** `accepted`: the operations refused by the server stay here. */
+async function logout(accepted: boolean) {
   busy.value = true
   problem.value = null
-  problem.value = await session.logout()
+  const outcome = await leave({ session, store, sync }, accepted)
+  staying.value = outcome.state === 'unsent' || outcome.state === 'unknown' ? outcome : null
+  problem.value = outcome.state === 'failed' ? outcome.problem : null
   busy.value = false
 }
 </script>
@@ -37,7 +47,7 @@ async function logout() {
       <Button v-if="fill && !crowded" as-child variant="outline" class="hidden px-3 lg:order-3 lg:inline-flex">
         <RouterLink to="/prova-qr"><span>Prova<span class="sr-only"> lettura</span> QR</span></RouterLink>
       </Button>
-      <Button type="button" variant="outline" class="lg:order-3" :disabled="busy" @click="logout">Esci</Button>
+      <Button type="button" variant="outline" class="lg:order-3" :disabled="busy" @click="logout(false)">Esci</Button>
     </header>
     <slot name="status" />
   </div>
@@ -47,7 +57,9 @@ async function logout() {
       <AlertDescription>{{ problem }}</AlertDescription>
     </Alert>
   </div>
-  <main :class="['grow p-6', fill && 'relative lg:flex lg:min-h-0 lg:basis-0 lg:flex-col lg:overflow-y-auto lg:py-3']">
+  <LeaveDialog v-if="staying" :leaving="staying" :busy="busy" @close="staying = null" @leave="logout(true)" />
+  <!-- While the user is leaving nothing can be added: it would stay behind. -->
+  <main :inert="busy" :class="['grow p-6', fill && 'relative lg:flex lg:min-h-0 lg:basis-0 lg:flex-col lg:overflow-y-auto lg:py-3']">
     <slot />
     <Button as-child variant="outline" :class="fill && 'lg:hidden'">
       <RouterLink to="/prova-qr">Prova lettura QR</RouterLink>

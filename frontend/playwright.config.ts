@@ -10,7 +10,7 @@ const baseURL = `http://127.0.0.1:${port}`
 
 /** They change the price list, and work in the evening opened by `evening.spec.ts`. */
 const DURING_THE_EVENING = [
-  'sync', 'orders', 'cart', 'stock', 'loads', 'preparation', 'numbers', 'order-list', 'cancel', 'closing', 'service', 'count',
+  'sync', 'queue', 'orders', 'cart', 'stock', 'loads', 'preparation', 'numbers', 'order-list', 'cancel', 'closing', 'service', 'count',
 ].map((name) => `${name}.spec.ts`)
 
 export default defineConfig({

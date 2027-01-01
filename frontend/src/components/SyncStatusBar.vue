@@ -4,17 +4,17 @@ import { CircleCheck, CloudOff, RefreshCw, TriangleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { isAutoLockOff } from '../auto-lock'
-import { worksOffline } from '../foreground'
-import { useLocalStore, useScreenLock, useSession, useSync } from '../injection'
+import { useLocalStore, useScreenLock, useSync } from '../injection'
 import { useLasting } from '../lasting'
 import { useLive } from '../live'
 import { useMinute } from '../minute'
+import { useSignIn } from '../sign-in'
 import { formatSyncTime, SYNC_TEXT } from '../sync-text'
+import RefusedOperations from './RefusedOperations.vue'
 import ScreenHelp from './ScreenHelp.vue'
 
 const KEEP_OPEN_MS = 3000
 
-const session = useSession()
 const sync = useSync()
 const store = useLocalStore()
 
@@ -38,9 +38,12 @@ const look = computed(() => {
 /** There is something to explain. */
 const help = computed(() => text.value.advice !== null || !!refused.value)
 const helping = ref(false)
+/** The refused operations have been sent again: the window stays, to say what came of it. */
+const retried = ref(false)
 watch(help, (needed) => {
-  if (!needed) helping.value = false
+  if (!needed && !retried.value) helping.value = false
 })
+watch(helping, () => (retried.value = false))
 
 const { state: screenLock } = useScreenLock()
 const now = useMinute()
@@ -53,14 +56,7 @@ watch(sync.status, (status) => {
   if (status !== 'waiting') announcement.value = [text.value.label, text.value.advice].filter(Boolean).join('. ')
 })
 
-const checking = ref(false)
-/** Goes to the login page only if the server confirms that the session is over, so nobody is locked out while offline. */
-async function signIn() {
-  checking.value = true
-  await session.check()
-  checking.value = false
-  if (worksOffline(session.user.value)) sync.start()
-}
+const { checking, problem, signIn } = useSignIn()
 </script>
 
 <template>
@@ -113,9 +109,9 @@ async function signIn() {
           <DialogTitle class="pr-12">{{ text.advice ? text.label : 'Operazioni rifiutate' }}</DialogTitle>
         </DialogHeader>
         <p v-if="text.advice">{{ text.advice }}</p>
-        <p v-if="refused" class="font-bold text-destructive">
-          Operazioni rifiutate dal server: {{ refused }}. Restano salvate qui: non eliminare l'app e avvisa chi la gestisce.
-        </p>
+        <p v-if="problem && sync.status.value === 'signed-out'" role="alert" class="font-semibold text-destructive">{{ problem }}</p>
+        <h3 v-if="refused && text.advice" class="text-xl font-bold">Operazioni rifiutate</h3>
+        <RefusedOperations v-if="refused || retried" v-model:retried="retried" />
         <DialogFooter>
           <Button type="button" variant="outline" @click="helping = false">Chiudi</Button>
           <Button v-if="sync.status.value === 'signed-out'" type="button" :disabled="checking" @click="signIn">

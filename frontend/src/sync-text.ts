@@ -20,7 +20,7 @@ export const SYNC_TEXT: Record<SyncStatus, { label: string; advice: string | nul
   },
   'signed-out': {
     label: 'Accesso scaduto',
-    advice: 'I dati salvati restano qui, ma non si aggiornano. Quando puoi, accedi di nuovo.',
+    advice: 'I dati salvati restano qui, ma non si aggiornano. Finisci quello che stai facendo, poi accedi di nuovo.',
   },
   storage: {
     label: 'Dati non salvati',

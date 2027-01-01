@@ -128,6 +128,43 @@ describe('login', () => {
   })
 })
 
+describe('a CSRF token that expires', () => {
+  const answers = (...statuses: number[]) => {
+    const calls: string[] = []
+    const api = createApi(
+      async (input) => {
+        calls.push(String(input))
+        return new Response(null, { status: String(input) === '/sanctum/csrf-cookie' ? 204 : statuses.shift()! })
+      },
+      () => 'XSRF-TOKEN=token',
+    )
+    return { calls, send: () => api('POST', '/api/sync', { cursor: 0 }) }
+  }
+
+  test('while sending is renewed, and the same request goes again', async () => {
+    const { calls, send } = answers(419, 200)
+    expect((await send()).status).toBe(200)
+    expect(calls).toEqual(['/api/sync', '/sanctum/csrf-cookie', '/api/sync'])
+  })
+
+  test('twice in a row is left to the next attempt, which renews it again', async () => {
+    const { calls, send } = answers(419, 419, 419, 200)
+    expect((await send()).status).toBe(419)
+    expect(calls).toHaveLength(3)
+    expect((await send()).status).toBe(200)
+  })
+
+  test('with the session too, tells that the session is over', async () => {
+    expect((await answers(419, 401).send()).status).toBe(401)
+  })
+
+  test('twice in a row at the login says to try again, and nobody is signed in', async () => {
+    const app = await startApp('/', { '/api/login': [{ status: 419 }], '/sanctum/csrf-cookie': [{ status: 204 }] })
+    expect(await app.session.login('mario', 'segreta')).toBe('Il server ha avuto un problema. Riprova tra poco.')
+    expect(app.session.user.value).toBeNull()
+  })
+})
+
 describe('remembered user', () => {
   /** A device where the cashier has already signed in once. */
   async function usedDevice() {

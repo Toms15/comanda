@@ -95,7 +95,7 @@ const SERVER_PROBLEM = 'Il server ha avuto un problema.'
 const SESSION_OVER = 'La sessione è scaduta.'
 
 /** The admin's price list. It lives on the server: nothing is kept on the device. */
-export function createPriceList(api: Api, checkSession: () => Promise<void>): PriceList {
+export function createPriceList(api: Api, checkSession: () => Promise<unknown>): PriceList {
   const categories = shallowRef<Category[] | null>(null)
   const uncertain = shallowRef(false)
   const receivedAt = shallowRef<number | null>(null)
