@@ -3,11 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { CircleCheck, CloudOff, RefreshCw, TriangleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { autoLockOff } from '../auto-lock'
 import { worksOffline } from '../foreground'
-import { useLocalStore, useSession, useSync } from '../injection'
+import { useLocalStore, useScreenLock, useSession, useSync } from '../injection'
 import { useLasting } from '../lasting'
 import { useLive } from '../live'
 import { formatSyncTime, SYNC_TEXT } from '../sync-text'
+import ScreenHelp from './ScreenHelp.vue'
 
 const KEEP_OPEN_MS = 3000
 
@@ -38,6 +40,10 @@ const helping = ref(false)
 watch(help, (needed) => {
   if (!needed) helping.value = false
 })
+
+const { state: screenLock } = useScreenLock()
+const mayGoOff = computed(() => !autoLockOff.value && (screenLock.value === 'missing' || screenLock.value === 'refused'))
+const explainingScreen = ref(false)
 
 // Read aloud only when the outcome changes: not at every sync, nor for the short wait that comes before each outcome.
 const announcement = ref('')
@@ -76,19 +82,29 @@ async function signIn() {
       </div>
       <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 md:contents">
         <!-- Always as tall as its three lines. -->
-        <div class="flex h-15 min-w-0 flex-col justify-center text-base leading-5 md:-my-1.5">
+        <div class="relative flex h-15 min-w-0 flex-col justify-center text-base leading-5 md:-my-1.5">
           <p>
             <!-- The whole word only where there is room for it, for the date and for what comes next. -->
             Ultima sinc<span :class="$slots.default ? 'max-md:sr-only lg:max-xl:sr-only' : 'max-[23rem]:sr-only'">ronizzazione</span>: <strong class="tabular-nums">{{ syncedAt }}</strong>
           </p>
           <p>Operazioni in coda: <strong class="tabular-nums">{{ queued ?? '…' }}</strong></p>
           <p v-if="keepOpen" class="font-bold">Lascia aperta l'app</p>
+          <!-- All the three lines are the button. No longer than the line above, or on a phone what is beside would go below. -->
+          <button
+            v-else-if="mayGoOff"
+            type="button"
+            class="touch-manipulation self-start font-bold underline underline-offset-2 outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-3 focus-visible:after:ring-ring"
+            @click="explainingScreen = true"
+          >
+            Schermo: leggi qui
+          </button>
         </div>
         <slot />
       </div>
     </div>
     <p role="status" class="sr-only">{{ announcement }}</p>
 
+    <ScreenHelp v-model:open="explainingScreen" />
     <Dialog v-model:open="helping">
       <DialogContent :aria-describedby="undefined">
         <DialogHeader>

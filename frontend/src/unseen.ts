@@ -3,39 +3,36 @@ import type { Order } from './merge'
 
 /** Behind the buttons at the bottom of a small screen, nothing can be read. */
 const COVERED = 90
+/** Once on the screen, a new order is marked as such a little longer, to be found among the others. */
+const MARKED_MS = 10_000
 
 type Options = {
-  /** Undefined until read. */
+  /** Undefined until read. Which ones are new is up to the local store. */
   orders: Readonly<Ref<Order[] | undefined>>
   cardOf: (id: string) => HTMLElement | null
   /** Changes whenever the lists do. */
   drawn: () => unknown
-  /** False while this device receives everything for the first time, one page after the other: nothing is newer than the rest. */
-  complete: Readonly<Ref<boolean | undefined>>
-  /** All the orders of now, which `orders` may be about to show. */
-  read: () => Promise<Order[]>
-  /** While something hides the orders, none of them is seen. */
+  /** While something hides the orders, or the whole app, none of them is seen. */
   covered: () => boolean
+  /** They are no longer new, not even after a restart. */
+  see: (ids: string[]) => Promise<void>
 }
 
-/** The new orders that have arrived while the app is open and have not been on the screen yet. */
-export function useUnseen({ orders, cardOf, drawn, complete, read, covered }: Options) {
+/** The new orders that have not been on the screen yet, and those to be marked as new. */
+export function useUnseen({ orders, cardOf, drawn, covered, see }: Options) {
   const unseen = ref<ReadonlySet<string>>(new Set())
+  const marked = ref<ReadonlySet<string>>(new Set())
   /** Not known yet whether they are on the screen, or known not to be. */
   const waiting = new Set<string>()
-  /** Null until everything has been received once. */
-  let known: Set<string> | null = null
-  watch(
-    complete,
-    async (now) => {
-      if (now && !known) known = new Set((await read()).map(({ id }) => id))
-    },
-    { immediate: true },
-  )
+  /** Until the database says the same, or if it cannot. */
+  const seen = new Set<string>()
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  const mark = () => (marked.value = new Set([...waiting, ...timers.keys()]))
 
   const observer = new IntersectionObserver(
     (entries) => {
       const next = new Set(unseen.value)
+      const now: string[] = []
       for (const { target, isIntersecting } of entries) {
         const id = [...waiting].find((candidate) => cardOf(candidate) === target)
         // It has been redrawn in the meantime, or has already been seen.
@@ -44,10 +41,16 @@ export function useUnseen({ orders, cardOf, drawn, complete, read, covered }: Op
         else {
           next.delete(id)
           waiting.delete(id)
+          seen.add(id)
+          now.push(id)
+          timers.set(id, setTimeout(() => (timers.delete(id), mark()), MARKED_MS))
           observer.unobserve(target)
         }
       }
       unseen.value = next
+      if (now.length === 0) return
+      mark()
+      see(now).catch((error: unknown) => console.error('New orders not marked as seen', error))
     },
     { rootMargin: `0px 0px -${COVERED}px 0px` },
   )
@@ -56,24 +59,21 @@ export function useUnseen({ orders, cardOf, drawn, complete, read, covered }: Op
     [orders, drawn],
     ([list]) => {
       if (!list) return
-      for (const { id, status, cancellation } of known ? list : []) {
-        // One that arrives already cancelled is no work: it has an alarm of its own.
-        if (status === 'new' && !cancellation && !known!.has(id)) waiting.add(id)
-        known!.add(id)
-      }
+      const fresh = new Set(list.filter(({ id, arrival }) => arrival && !seen.has(id)).map(({ id }) => id))
+      for (const id of fresh) waiting.add(id)
       if (waiting.size === 0) return
-      const still = new Set(list.filter(({ status, cancellation }) => status === 'new' && !cancellation).map(({ id }) => id))
       const next = new Set(unseen.value)
       for (const id of waiting) {
         const card = cardOf(id)
-        if (!still.has(id)) {
-          // Moved by another device, or cancelled: there is nothing left to see.
+        if (!fresh.has(id)) {
+          // Begun, cancelled, or seen in another tab: there is nothing left to see.
           waiting.delete(id)
           next.delete(id)
         } else if (card) observer.observe(card)
         else next.add(id)
       }
       unseen.value = next
+      mark()
     },
     { flush: 'post', immediate: true },
   )
@@ -90,6 +90,9 @@ export function useUnseen({ orders, cardOf, drawn, complete, read, covered }: Op
     },
     { flush: 'post' },
   )
-  onScopeDispose(() => observer.disconnect())
-  return readonly(unseen)
+  onScopeDispose(() => {
+    observer.disconnect()
+    for (const timer of timers.values()) clearTimeout(timer)
+  })
+  return { unseen: readonly(unseen), marked: readonly(marked) }
 }

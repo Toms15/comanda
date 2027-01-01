@@ -332,7 +332,7 @@ test('the stock can be reached before the first order, and an order that arrives
   await expect(quantity(page)).toHaveText('12 pz')
   await stock(page).getByRole('button', { name: 'Chiudi' }).click()
   await expect(page.getByRole('button', { name: 'Inizia il n. 1' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Nuovi', exact: true }).getByRole('status')).toBeEmpty()
+  await expect(page.getByRole('region', { name: 'Nuovi', exact: true }).locator('[data-unseen]')).toBeEmpty()
 })
 
 test('a device that receives everything for the first time, a page after the other, does not take old orders for new ones', async ({ page }) => {
@@ -340,7 +340,7 @@ test('a device that receives everything for the first time, a page after the oth
   const column = page.getByRole('region', { name: 'Nuovi', exact: true })
   await expect(column.getByRole('listitem').filter({ hasText: 'Cliente 30' })).toBeAttached()
   await page.waitForTimeout(300)
-  await expect(column.getByRole('status')).toBeEmpty()
+  await expect(column.locator('[data-unseen]')).toBeEmpty()
 })
 
 test('what is in the cart and has just been marked as sold out is asked about before confirming', async ({ page, browser }) => {

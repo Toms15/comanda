@@ -73,3 +73,20 @@ test.describe('without the service worker, which would hide the requests from th
     await expect.poll(() => kitchen.sent.map(({ type }) => type)).toEqual(['evening.close', 'evening.reopen'])
   })
 })
+
+test('in the engine of the iPads, the sound of a new order is on the device and can be decoded', async ({ page, context }) => {
+  await page.goto('/')
+  await readyOffline(page)
+  await context.setOffline(true)
+  // Never through the loudspeakers: it is only computed.
+  const loudest = await page.evaluate(async () => {
+    for (const name of await caches.keys()) {
+      const request = (await (await caches.open(name)).keys()).find(({ url }) => url.includes('new-order'))
+      if (!request) continue
+      const data = await (await fetch(new URL(request.url).pathname)).arrayBuffer()
+      const sound = await new OfflineAudioContext(1, 1, 22_050).decodeAudioData(data)
+      return Math.max(...sound.getChannelData(0))
+    }
+  })
+  expect(loudest).toBeGreaterThan(0.5)
+})

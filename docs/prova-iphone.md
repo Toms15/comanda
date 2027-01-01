@@ -138,6 +138,27 @@ I nomi delle voci sono quelli del [manuale Apple](https://support.apple.com/it-i
 
 La versione non cambia mai da sola, neanche se chiudi del tutto l'app e la riapri. Dopo la prova annulla la modifica al testo ed esegui di nuovo `npm run build`.
 
+### Suono e schermo acceso (#12)
+
+Nell'app installata, con l'utente operatore e una serata aperta. Per creare gli ordini usa la cassa sul Mac. Prima imposta Blocco automatico a 30 secondi (iPhone) o 2 minuti (iPad).
+
+iPhone o iPad: ________ Versione: ________
+
+| | Prova | Risultato atteso | Esito |
+| --- | --- | --- | --- |
+| 20 | Tocca **Inizia servizio** | Si sente il suono e compare «Suono attivo» | |
+| 21 | Conferma un ordine alla cassa, poi tre di seguito | Un suono per il primo, uno o due per gli altri; cornice e «Nuovo» su ogni scheda | |
+| 22 | Attiva la modalità silenziosa e conferma un ordine | Si sente lo stesso. Se no, scrivilo | |
+| 23 | Non toccare lo schermo per il doppio del tempo impostato | Resta acceso da iOS/iPadOS 18.4. Prima può spegnersi: segui «Se si spegne lo stesso» nella finestra «Servizio» | |
+| 24 | Blocca lo schermo, conferma un ordine, aspetta un minuto e sblocca | L'ordine si nota entro pochi secondi. Il suono torna da solo, oppure si legge «Suono fermo» e riparte al primo tocco | |
+| 25 | Passa a un'altra app con un video, poi torna e conferma un ordine | Come sopra. «Suono attivo» senza suono è un errore | |
+| 26 | Ricevi una chiamata, chiudila e conferma un ordine | Come sopra | |
+| 27 | Dopo la prova 24 ripeti la 23 | Lo schermo resta acceso anche dopo il ritorno | |
+| 28 | Chiudi l'app dal selettore e riaprila | Si legge «Inizia servizio, Suono spento» | |
+| 29 | Accedi come cassa con la serata aperta, tocca un prodotto e ripeti la 23 | Lo schermo resta acceso, senza passaggi in più | |
+
+Alla fine rimetti Blocco automatico com'era.
+
 ## 4. Chiudere
 
 1. Ferma `cloudflared` con `Ctrl+C`: l'indirizzo smette di funzionare.

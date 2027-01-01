@@ -234,10 +234,10 @@ test('if the device does not answer, the window says that nobody knows yet', asy
 
 test('the operator goes on with the open orders of a closed evening', async ({ page }) => {
   const kitchen = await openKitchen(page, [{}], { stock })
-  await expect(page.getByRole('button', { name: 'Inizia' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Inizia il n. 1' })).toBeVisible()
   kitchen.changeEvening('close', 1)
   await page.waitForTimeout(3500)
-  await page.getByRole('button', { name: 'Inizia' }).click()
+  await page.getByRole('button', { name: 'Inizia il n. 1' }).click()
   await expect(page.getByRole('button', { name: 'È pronto' })).toBeVisible()
   await expect.poll(() => kitchen.sent.map(({ type }) => type)).toContain('order.status')
 })

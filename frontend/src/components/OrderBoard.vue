@@ -3,11 +3,13 @@ import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, wa
 import { Boxes, Undo2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { useLocalStore, useSync } from '../injection'
+import { useLocalStore, useSound, useSync } from '../injection'
 import { useLive } from '../live'
 import type { Order } from '../merge'
 import { isOpen } from '../open-orders'
 import { useMinute } from '../minute'
+import { useNewOrders } from '../new-orders'
+import { useScreenOn, useVisible } from '../on-duty'
 import type { OrderStatus } from '../operations'
 import { toPrepare, waitingTime, type Time } from '../preparation'
 import { STATUS_TEXT } from '../status-text'
@@ -15,7 +17,10 @@ import { createSteady, OWN_MOVE_MS, slidUnder, SURPRISE_MS, type Place } from '.
 import { formatSyncTime } from '../sync-text'
 import { useUnseen } from '../unseen'
 import CancelledAlarm from './CancelledAlarm.vue'
+import NewOrderFrame from './NewOrderFrame.vue'
+import NewOrderNotice from './NewOrderNotice.vue'
 import OrderColumn from './OrderColumn.vue'
+import ServiceButton from './ServiceButton.vue'
 import StockDialog from './StockDialog.vue'
 import StorageProblem from './StorageProblem.vue'
 import ToPrepare from './ToPrepare.vue'
@@ -29,6 +34,10 @@ const CANCELLED_MS = 1000
 /** The second tap on what closes the stock must not press the order behind it. */
 const SETTLE_MS = 500
 const OPEN = ['new', 'preparing', 'ready'] as const
+
+/** `covered`: a window of the area hides the orders. */
+const props = defineProps<{ covered: boolean }>()
+const emit = defineEmits<{ explain: [] }>()
 
 const store = useLocalStore()
 const sync = useSync()
@@ -68,13 +77,28 @@ watch(stockOpen, (open) => {
   settling.value = true
   setTimeout(() => (settling.value = false), SETTLE_MS)
 })
-const unseen = useUnseen({
+const visible = useVisible()
+const sound = useSound()
+const { shown: newOrders, turn } = useNewOrders({ orders, visible, tell: store.tellArrivals, play: sound.play })
+const { unseen, marked } = useUnseen({
   orders,
   cardOf,
   drawn: () => view.value,
-  complete: useLive(async () => (await store.syncState()).syncedAt !== null),
-  read: store.orders,
-  covered: () => stockOpen.value,
+  covered: () => stockOpen.value || props.covered || !visible.value,
+  see: store.seeArrivals,
+})
+/** Read aloud once: as text, a new order that joins the others is read with them. */
+const arrived = computed(() => {
+  const list = newOrders.value
+  if (list.length === 1) return `Nuovo ordine: n. ${list[0]!.number}, ${list[0]!.customer}`
+  return list.length === 0 ? '' : `${list.length} nuovi ordini: ${list.map(({ number }) => `n. ${number}`).join(', ')}`
+})
+
+const evening = useLive(store.evening)
+// Somebody may still be waiting after the closing, and who starts before the opening has to hear the first order.
+useScreenOn(() => {
+  if (sound.state.value !== 'off' || evening.value || orders.value?.some(isOpen)) return true
+  return evening.value === undefined || orders.value === undefined ? undefined : false
 })
 
 const board = useTemplateRef<HTMLElement>('board')
@@ -225,6 +249,7 @@ async function show(next: typeof view.value) {
     </EmptyHeader>
     <EmptyContent>
       <Button type="button" variant="outline" class="min-h-14 touch-manipulation" @click="stockOpen = true"><Boxes aria-hidden="true" />Scorte</Button>
+      <ServiceButton class="h-14 max-lg:hidden" @explain="emit('explain')" />
     </EmptyContent>
   </Empty>
   <section
@@ -321,9 +346,11 @@ async function show(next: typeof view.value) {
     <p v-if="cancelled.length > 0" role="alert" class="sr-only">Ordini annullati da guardare: {{ cancelled.map(({ number }) => `n. ${number}`).join(', ') }}</p>
 
     <div class="lg:col-span-2 lg:grid lg:min-h-0 lg:grid-cols-[11.5rem_minmax(0,1fr)] lg:gap-3">
-      <!-- Nothing here is to be pressed, so the alarm can push it down. -->
       <div :class="['flex min-w-0 flex-col gap-3 lg:min-h-0', view !== 'totals' && 'max-lg:hidden']">
+        <ServiceButton class="h-14 lg:w-full max-lg:hidden" @explain="emit('explain')" />
+        <!-- From here on only the alarm is to be pressed, so what is new comes below it and pushes down the rest. -->
         <CancelledAlarm :orders="cancelled" class="max-lg:hidden" @show="lookAt" />
+        <NewOrderNotice :orders="newOrders" class="max-lg:hidden" />
         <ToPrepare :products="totals" class="grow" />
       </div>
       <OrderColumn
@@ -354,6 +381,7 @@ async function show(next: typeof view.value) {
           :now="now"
           :blocked="unusable"
           :unseen="unseen.size"
+          :marked="marked"
           :class="view !== status && 'max-lg:hidden'"
           @move="move"
           @seen="see"
@@ -362,5 +390,7 @@ async function show(next: typeof view.value) {
     </div>
   </section>
 
+  <p role="status" class="sr-only">{{ arrived }}</p>
+  <NewOrderFrame v-if="newOrders.length > 0" :turn="turn" />
   <StockDialog v-model:open="stockOpen" :arrived="unseen.size" :cancelled="cancelled.length" />
 </template>

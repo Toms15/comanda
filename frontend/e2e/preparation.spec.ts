@@ -254,7 +254,7 @@ for (const [device, width, height] of [['iPad', 1080, 810], ['iPhone', 390, 844]
 test('a new order out of sight is announced until it is seen, and nothing moves', async ({ page }) => {
   const kitchen = await openKitchen(page, Array.from({ length: 8 }, () => ({})))
   const column = list(page, 'Nuovi')
-  const sign = column.getByRole('status')
+  const sign = column.locator('[data-unseen]')
   const start = page.getByRole('button', { name: 'Inizia il n. 1', exact: true })
   await expect(start).toBeVisible()
   await expect(sign).toBeEmpty()

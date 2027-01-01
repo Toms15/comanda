@@ -14,11 +14,13 @@ import { useLocalStore } from '../injection'
 import { useLive } from '../live'
 import type { Evening } from '../local-store'
 import type { Order } from '../merge'
+import { useScreenOn } from '../on-duty'
 import { useSettling } from '../settling'
 
 const store = useLocalStore()
 const evening = useLive(store.evening)
 const closedEvening = useLive(store.closedEvening)
+useScreenOn(() => (evening.value === undefined ? undefined : evening.value !== null))
 const toVerify = useLive(store.toVerify)
 const entry = useTemplateRef<InstanceType<typeof OrderEntry>>('entry')
 

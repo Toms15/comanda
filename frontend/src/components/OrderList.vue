@@ -19,6 +19,7 @@ import { formatSyncTime, freshnessText } from '../sync-text'
 import DeliveryLabel from './DeliveryLabel.vue'
 import HiddenRows from './HiddenRows.vue'
 import OrderDetail from './OrderDetail.vue'
+import ScreenHelp from './ScreenHelp.vue'
 import StorageProblem from './StorageProblem.vue'
 import ToVerifyCount from './ToVerifyCount.vue'
 
@@ -95,6 +96,7 @@ function clear() {
 /** Followed by its id, because its states go on changing while it is open. */
 const chosen = ref<string>()
 const reading = ref(false)
+const screenHelp = ref(false)
 const detail = computed(() => orders.value?.find(({ id }) => id === chosen.value))
 function read(order: TrackedOrder) {
   chosen.value = order.id
@@ -205,14 +207,17 @@ function read(order: TrackedOrder) {
         Mostra altri ({{ found.length - shown }})
       </Button>
     </div>
-    <div class="flex shrink-0 items-center gap-4 lg:h-12">
+    <div class="flex shrink-0 items-center gap-4 max-lg:flex-col lg:h-12">
       <HiddenRows v-bind="hidden" :words="['altro', 'altri']" class="grow max-lg:hidden" />
       <!-- Here and not among what is used all the time: it is touched once in an evening. -->
       <Button v-if="serving" type="button" variant="outline" class="touch-manipulation max-lg:w-full" @click="emit('closeEvening')">Chiudi serata…</Button>
+      <!-- Always within reach: before iPadOS 18.4 the installed app believes that the screen stays on, and it does not. -->
+      <Button type="button" variant="outline" class="touch-manipulation max-lg:w-full" @click="screenHelp = true">Lo schermo si spegne?</Button>
       <!-- In the header there is no room for it. -->
       <Button as-child variant="outline" class="max-lg:hidden"><RouterLink to="/prova-qr">Prova lettura QR</RouterLink></Button>
     </div>
 
+    <ScreenHelp v-model:open="screenHelp" />
     <OrderDetail :open="reading" :order="detail" :serving="serving" :selling="selling" @close="reading = false" @redo="(order) => emit('redo', order)" />
   </section>
 </template>
