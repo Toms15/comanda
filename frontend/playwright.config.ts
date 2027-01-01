@@ -24,11 +24,13 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts', 'loads.spec.ts', 'preparation.spec.ts', 'numbers.spec.ts', 'order-list.spec.ts', 'cancel.spec.ts', 'closing.spec.ts', 'service.spec.ts', 'webkit.spec.ts'] },
+    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts', 'loads.spec.ts', 'preparation.spec.ts', 'numbers.spec.ts', 'order-list.spec.ts', 'cancel.spec.ts', 'closing.spec.ts', 'service.spec.ts', 'count.spec.ts', 'between-evenings.spec.ts', 'webkit.spec.ts'] },
     // Opens the evening in which the next ones work.
     { name: 'evening', testMatch: 'evening.spec.ts' },
     // After the admin's tests, which expect to find the price list empty and to change it alone.
-    { name: 'sync', testMatch: ['sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts', 'loads.spec.ts', 'preparation.spec.ts', 'numbers.spec.ts', 'order-list.spec.ts', 'cancel.spec.ts', 'closing.spec.ts', 'service.spec.ts'], dependencies: ['app', 'evening'], fullyParallel: true },
+    { name: 'sync', testMatch: ['sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts', 'loads.spec.ts', 'preparation.spec.ts', 'numbers.spec.ts', 'order-list.spec.ts', 'cancel.spec.ts', 'closing.spec.ts', 'service.spec.ts', 'count.spec.ts'], dependencies: ['app', 'evening'], fullyParallel: true },
+    // Closes the evening of all the others, so it comes last.
+    { name: 'between', testMatch: 'between-evenings.spec.ts', dependencies: ['sync', 'webkit'] },
     // Service worker and local database in WebKit, which is what every iPad runs.
     { name: 'webkit', testMatch: 'webkit.spec.ts', dependencies: ['app', 'evening'], use: { defaultBrowserType: 'webkit' } },
   ],

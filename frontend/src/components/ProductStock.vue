@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, useTemplateRef } from 'vue'
-import { Ban, CircleCheck, CookingPot } from '@lucide/vue'
+import { Ban, CircleCheck, ClipboardList, CookingPot } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
+import type { CountOutcome } from '../counting'
 import { useLocalStore, useSync } from '../injection'
 import { useLive } from '../live'
 import type { ProductOnSale } from '../on-sale'
@@ -11,6 +12,7 @@ import type { Load } from '../stock'
 import { saveStock, stockSaving } from '../stock-saving'
 import { formatSyncTime } from '../sync-text'
 import CorrectLoad from './CorrectLoad.vue'
+import CountStock from './CountStock.vue'
 import QuantityField from './QuantityField.vue'
 
 const QUANTITIES = [10, 20, 30]
@@ -137,6 +139,27 @@ async function correct({ id, actual }: Load, to: number) {
     return `Il carico era già stato corretto da un altro dispositivo: ora è di ${pieces(left)}. Se non è giusto, correggilo di nuovo.`
   })
 }
+
+const counting = useLive(() => store.counting(props.product.id))
+const countOpen = ref(false)
+function openCount(event: Event) {
+  if (free(event) && !stockSaving.busy) countOpen.value = true
+}
+function closeCount() {
+  countOpen.value = false
+  block(ARRIVED_MS)
+}
+/** Undefined if it is not saved. The window stays open until it is. */
+async function count(counted: number, seen: number): Promise<CountOutcome | undefined> {
+  const { id, status } = props.product
+  const reminder = status === 'sold_out' && counted > 0 ? ' È ancora segnato esaurito: se si può vendere, tocca «Disponibile».' : ''
+  let outcome: CountOutcome | undefined
+  await save(async () => {
+    outcome = await store.countStock(id, seen, counted)
+    return outcome === 'saved' ? `Conteggio registrato: da ${seen} a ${pieces(counted)}.${reminder}` : ''
+  })
+  return outcome
+}
 </script>
 
 <template>
@@ -218,6 +241,16 @@ async function correct({ id, actual }: Load, to: number) {
       <p v-else role="status" :class="['min-h-13 text-lg leading-6.5', message && 'font-semibold']">{{ message || help }}</p>
     </div>
 
+    <!-- As tall in both cases: the loads below must not move when the evening is closed. -->
+    <div v-if="product.stock && counting" class="flex min-h-14 items-center justify-between gap-3">
+      <p class="min-w-0 text-base leading-snug">
+        {{ counting.closed ? 'I pezzi sono di più o di meno?' : 'Puoi contare i pezzi a serata chiusa, quando la chiusura della cassa è arrivata qui.' }}
+      </p>
+      <Button v-if="counting.closed" type="button" variant="outline" class="min-h-14 touch-manipulation border-2 px-4" :aria-disabled="disabled || undefined" @click="openCount">
+        <ClipboardList aria-hidden="true" />Conta i pezzi
+      </Button>
+    </div>
+
     <div v-if="loads && loads.length > 0">
       <h4 id="loads-title" class="text-lg leading-tight font-semibold">Ultimi carichi</h4>
       <ul aria-labelledby="loads-title" class="divide-y">
@@ -240,6 +273,7 @@ async function correct({ id, actual }: Load, to: number) {
       <Button v-if="loads.length > shownLoads" type="button" variant="outline" class="mt-1 w-full" @click="shownLoads += LOADS">Mostra i precedenti</Button>
     </div>
 
+    <CountStock v-if="product.stock && counting" :open="countOpen" :name="product.name" :stock="product.stock.quantity" :counting="counting" :count="count" @close="closeCount" />
     <CorrectLoad :load="correcting" :product="product" @correct="correct" @close="closeCorrection" />
   </section>
 </template>

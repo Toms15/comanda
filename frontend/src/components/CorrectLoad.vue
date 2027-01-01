@@ -57,6 +57,9 @@ function correct() {
         <p class="text-xl leading-tight wrap-anywhere">
           <strong>{{ product.name }}</strong>: +{{ shown.actual }} registrati, {{ formatSyncTime(shown.at, Date.now()) }}
         </p>
+        <p v-if="shown.counted && product.stock" class="rounded-md border-2 border-foreground bg-note px-3 py-2 text-base leading-snug font-semibold">
+          Dopo questo carico i pezzi sono stati contati, quindi l'errore è già rimediato. Se lo correggi, la giacenza cambia di nuovo.
+        </p>
         <Field>
           <FieldLabel for="actual">Quanti erano davvero?</FieldLabel>
           <Input

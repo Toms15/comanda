@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import { CircleAlert, Pencil, Plus } from '@lucide/vue'
+import { CircleAlert, ClipboardList, Pencil, Plus } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,7 @@ import { createPriceList, type Category, type Product } from '../price-list'
 import { openDraft, type Draft } from '../price-list-draft'
 import { formatSyncTime } from '../sync-text'
 import { availability } from '../stock'
+import CountProducts from './CountProducts.vue'
 import MoveButtons from './MoveButtons.vue'
 import PriceListDialog from './PriceListDialog.vue'
 
@@ -106,8 +107,17 @@ function stockNote({ initialQuantity, lowStockThreshold, stock, status }: Produc
   return state === 'sold-out' ? 'Esaurito' : state === 'low' ? 'Sotto soglia' : null
 }
 
+const counting = ref(false)
+function count(event: Event) {
+  if (uncertain.value) return
+  opener = event.currentTarget as HTMLElement
+  problem.value = null
+  counting.value = true
+}
+
 async function close() {
   openDraft.value = null
+  counting.value = false
   await nextTick()
   // The dialog gives the focus back in a timeout of its own: this one comes after it.
   setTimeout(() => {
@@ -141,10 +151,16 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
           Ultimo aggiornamento: <strong class="tabular-nums">{{ formatSyncTime(receivedAt, now) }}</strong>
         </p>
       </div>
-      <Button v-if="categories?.length" type="button" :aria-disabled="uncertain" @click="editCategory($event, null)">
-        <Plus aria-hidden="true" />
-        Aggiungi categoria
-      </Button>
+      <div v-if="categories?.length" class="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" :aria-disabled="uncertain" @click="count">
+          <ClipboardList aria-hidden="true" />
+          Conta i pezzi
+        </Button>
+        <Button type="button" :aria-disabled="uncertain" @click="editCategory($event, null)">
+          <Plus aria-hidden="true" />
+          Aggiungi categoria
+        </Button>
+      </div>
     </div>
 
     <p class="sr-only" role="status">{{ announcement }}</p>
@@ -260,5 +276,6 @@ async function move(kind: 'moveCategory' | 'moveProduct', items: readonly { id: 
       @close="close"
       @saved="saved"
     />
+    <CountProducts v-if="categories && counting" :categories="categories" :price-list="priceList" :now="now" @close="close" />
   </section>
 </template>

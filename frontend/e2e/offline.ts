@@ -12,14 +12,14 @@ export const readyOffline = (page: Page) =>
     if (!serviceWorker.controller) await controlled
   })
 
-/** Another transaction keeps the orders busy, so nothing can be saved, until the title of the page is «libero». */
-export const keepDatabaseBusy = (page: Page) =>
+/** Another transaction keeps the orders, or another table, busy, so nothing can be saved, until the title of the page is «libero». */
+export const keepDatabaseBusy = (page: Page, table = 'orders') =>
   page.evaluate(
-    () =>
+    (table) =>
       new Promise<void>((started) => {
         const opening = indexedDB.open('comanda')
         opening.onsuccess = () => {
-          const orders = opening.result.transaction('orders', 'readwrite').objectStore('orders')
+          const orders = opening.result.transaction(table, 'readwrite').objectStore(table)
           const keepBusy = () => {
             if (document.title !== 'libero') orders.count().onsuccess = keepBusy
             else opening.result.close()
@@ -28,5 +28,6 @@ export const keepDatabaseBusy = (page: Page) =>
           started()
         }
       }),
+    table,
   )
 export const freeDatabase = (page: Page) => page.evaluate(() => void (document.title = 'libero'))

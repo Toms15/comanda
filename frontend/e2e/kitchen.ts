@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { adjustmentId } from '../src/operations'
 import { nameUuid } from '../src/uuid'
 import { login } from './login'
 
@@ -87,8 +88,11 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
   /** As another device of the operator would do with a load this one has sent. */
   const correct = (loadId: string, quantity: number) =>
     arrive(operation(crypto.randomUUID(), 'stock.movement', 'operator', Date.now(), { product_id: 1, kind: 'correction', quantity, corrects: loadId }))
+  /** As the admin would do, counting the pieces. */
+  const adjust = (productId: number, quantity: number, sequence = 1) =>
+    arrive(operation(adjustmentId(productId, sequence), 'stock.adjustment', 'admin', Date.now(), { product_id: productId, quantity, sequence }))
   const receive = (id: string) => arrive(operation(crypto.randomUUID(), 'order.received', 'operator', now, { order_id: id }))
-  const kitchen = { offline: false, silent: false, refuse: false, operatorSeenAgo: 1000 as number | null, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, changeEvening, create, load, mark, correct, reprice }
+  const kitchen = { offline: false, silent: false, refuse: false, operatorSeenAgo: 1000 as number | null, cashierSeenAgo: 1000 as number | null, adjust, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, changeEvening, create, load, mark, correct, reprice }
   await page.route('**/api/sync', (route) => {
     if (kitchen.offline) return route.abort()
     // The app gives up by itself.
@@ -99,7 +103,7 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
     const answers = kitchen.refuse ? { accepted: [], refused: ids.map((id) => ({ id, reason: 'malformed' })) } : { accepted: ids, refused: [] }
     const news = entries.slice(cursor, cursor + pageSize)
     const next = cursor + news.length
-    return route.fulfill({ json: { ...answers, entries: news, cursor: next, more: next < entries.length, operator_seen_ago: kitchen.operatorSeenAgo } })
+    return route.fulfill({ json: { ...answers, entries: news, cursor: next, more: next < entries.length, operator_seen_ago: kitchen.operatorSeenAgo, cashier_seen_ago: kitchen.cashierSeenAgo } })
   })
   await login(page, role)
   return kitchen
