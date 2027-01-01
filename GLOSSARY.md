@@ -103,6 +103,10 @@ Lo stato di un prodotto di cui l'operatore sta preparando altri pezzi. Si vende 
 **Esaurito** (`sold out`):
 Il prodotto che la cassa non dovrebbe più vendere, perché la giacenza è finita o perché l'operatore lo ha dichiarato.
 
-**Rettifica**:
-Il movimento che porta la giacenza alla quantità contata realmente.
+**Conteggio**:
+La verifica, a serata chiusa, di quanti pezzi di un prodotto ci sono davvero.
+_Avoid_: Inventario
+
+**Rettifica** (`stock adjustment`):
+Il movimento con la differenza tra i pezzi contati e la giacenza nota in quel momento. Ciò che arriva dopo si somma ancora.
 _Avoid_: Azzeramento, reset
