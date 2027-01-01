@@ -135,6 +135,13 @@ test('the button never moves under a finger while it can be pressed', async ({ p
   await expect(quantity(page)).toHaveText('7 pz')
 })
 
+/** That it can be read as it is: inside the window, and not behind the buttons at the bottom, which stay there while it scrolls. */
+const expectReadable = (message: Locator) =>
+  expect.poll(() => message.evaluate((element) => {
+    const { left, top, bottom } = element.getBoundingClientRect()
+    return [top + 2, bottom - 2].every((y) => element.contains(document.elementFromPoint(left + 2, y)))
+  })).toBe(true)
+
 test('a slow save keeps the window blocked and says so', async ({ page }) => {
   const kitchen = await openKitchen(page, [], { stock: [{ name: 'Salamella', quantity: 10 }] })
   kitchen.changeEvening('close', 1)
@@ -150,6 +157,24 @@ test('a slow save keeps the window blocked and says so', async ({ page }) => {
   await freeDatabase(page)
   await expect(quantity(page)).toHaveText('7 pz', { timeout: 15_000 })
   await expect.poll(() => adjustments(kitchen), { timeout: 20_000 }).toEqual([[1, -3, 1]])
+})
+
+test('on a phone a slow save is told in sight, and not behind the buttons', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const kitchen = await openKitchen(page, [{}], { stock: [{ name: 'Salamella', quantity: 10 }] })
+  kitchen.changeEvening('close', 1)
+  kitchen.cashierSeenAgo = 600_000
+  await openProduct(page, 'Salamella')
+  await openCount(page)
+  await expect(dialog(page)).toContainText('La cassa non è in contatto', { timeout: 10_000 })
+  await counted(page).fill('7')
+  await keepDatabaseBusy(page, 'movements')
+  await register(page).click()
+  const alert = dialog(page).getByRole('alert')
+  await expect(alert).toContainText('Sto ancora salvando', { timeout: 10_000 })
+  await expectReadable(alert)
+  await freeDatabase(page)
+  await expect(quantity(page)).toHaveText('7 pz', { timeout: 15_000 })
 })
 
 test('the cashier has the new stock with no notice, as it did not come from a load', async ({ page }) => {
@@ -251,13 +276,6 @@ test('the admin reads the stock the server has after the count, not the one coun
   await expect(dialog(page)).toContainText('Salamella: conteggio registrato, ma intanto la giacenza è cambiata e ora è 5.')
   await expect(dialog(page)).not.toContainText('da 10 a 7')
 })
-
-/** That it can be read as it is: inside the window, and not behind the buttons at the bottom, which stay there while it scrolls. */
-const expectReadable = (message: Locator) =>
-  expect.poll(() => message.evaluate((element) => {
-    const { left, top, bottom } = element.getBoundingClientRect()
-    return [top + 2, bottom - 2].every((y) => element.contains(document.elementFromPoint(left + 2, y)))
-  })).toBe(true)
 
 test('on a phone what has become of the count is in sight, whatever is said above it', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })

@@ -26,6 +26,9 @@ const missing = computed(() => missingHere(sync.status.value, state.value?.synce
 
 const failed = ref(false)
 const changed = ref(false)
+const changedText = ref<HTMLElement | null>(null)
+/** As in `SavingProblem`. */
+watch(changed, () => changedText.value?.scrollIntoView({ block: 'center' }), { flush: 'post' })
 watch(
   () => props.open,
   () => {
@@ -52,7 +55,7 @@ async function save(counted: number, seen: number) {
         <DialogTitle class="leading-tight wrap-anywhere">Conta i pezzi: {{ name }}</DialogTitle>
       </DialogHeader>
       <CountForm :stock="stock" :undelivered="counting.undelivered" :closed="counting.closed" :missing="missing" :busy="stockSaving.busy" :problem="`${changed} ${failed}`" @count="save" @close="emit('close')">
-        <p v-if="changed" role="alert" class="font-semibold text-destructive">Non registrato: la giacenza era appena cambiata. Controlla la differenza e conferma di nuovo.</p>
+        <p v-if="changed" ref="changedText" role="alert" class="font-semibold text-destructive">Non registrato: la giacenza era appena cambiata. Controlla la differenza e conferma di nuovo.</p>
         <SavingProblem :slow="stockSaving.slow" :failed="failed" />
       </CountForm>
     </DialogContent>
