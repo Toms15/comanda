@@ -11,9 +11,10 @@ import { useSettling } from '../settling'
 
 /**
  * What the operator and the admin fill in to count a product. `stock` is the one known now: it may change while they count.
- * `missing`: why it may not be all. What went wrong goes in the slot.
+ * `missing`: why it may not be all. What went wrong goes in the slot, and `problem`
+ * changes with it.
  */
-const props = defineProps<{ stock: number; undelivered: number; closed: boolean; missing: string[]; busy: boolean }>()
+const props = defineProps<{ stock: number; undelivered: number; closed: boolean; missing: string[]; busy: boolean; problem: string }>()
 /** `seen` is the stock on the screen. */
 const emit = defineEmits<{ count: [counted: number, seen: number]; close: [] }>()
 
@@ -32,8 +33,12 @@ watch(
 
 const mounted = ref(false)
 onMounted(() => (mounted.value = true))
-/** A finger on its way to the button must not confirm a difference that nobody has read. */
-const settling = useSettling(() => mounted.value, () => `${props.closed} ${props.stock} ${props.missing.length}`, 700)
+/** A finger on its way to the button must not confirm a difference that nobody has read, nor find the button moved: every text above it is here. */
+const settling = useSettling(
+  () => mounted.value,
+  () => [props.closed, props.stock, props.undelivered, props.problem, ...props.missing].join('\n'),
+  700,
+)
 
 const outcome = computed(() => {
   if (!typed.value.trim()) return 'Scrivi quanti pezzi hai contato, oppure 0 se non ce ne sono.'

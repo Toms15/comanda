@@ -68,6 +68,13 @@ describe('a count', () => {
     ])
   })
 
+  test('takes the sequence after the last one, however many there have been', async () => {
+    const { db, store, shown } = await openKitchen()
+    for (const counted of [9, 8, 7, 6, 5]) expect(await store.countStock(1, counted + 1, counted)).toBe('saved')
+    expect((await db.queue.toArray()).map(({ data }) => (data as { sequence: number }).sequence)).toEqual([1, 2, 3, 4, 5])
+    expect(await shown()).toEqual([5, 'available'])
+  })
+
   test('saves nothing without a difference, or if the stock is not the one that was shown', async () => {
     const { store, shown, receive } = await openKitchen()
     expect(await store.countStock(1, 10, 10)).toBe('same')
@@ -242,6 +249,9 @@ describe('what may be missing', () => {
     expect(missingHere('online', now, false, { state: 'unknown' }, now)).toEqual([])
     expect(missingHere('online', now, false, away, now)).toEqual([expect.stringMatching(/^La cassa non è in contatto.*alle 20:00/)])
     expect(missingHere('online', now, false, { state: 'never' }, now)).toEqual([expect.stringContaining('non si è mai collegata')])
+    expect(missingHere('online', now, false, { state: 'unsteady', seenAt: now, ago: 0 }, now)).toEqual([
+      'La cassa si collega a tratti: può avere ordini o annullamenti non ancora arrivati.',
+    ])
     // Without the server nobody knows of the cashier either.
     expect(missingHere('offline', START, false, here, now)).toEqual(['Senza rete. I dati della cassa risalgono alle 20:00.'])
     expect(missingHere('failing', null, false, here, now)).toEqual(['Senza sincronizzazione. I dati della cassa non sono mai arrivati.'])

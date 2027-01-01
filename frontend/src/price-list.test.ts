@@ -498,9 +498,14 @@ describe('counting the pieces', () => {
 
   test('sends what was on the screen, with the sequence that makes it count once', async () => {
     const priceList = await openPriceList(stand(10, 2), stand(7, 3))
-    expect(await priceList.countStock(shown(priceList), 7)).toBeNull()
+    expect(await priceList.countStock(shown(priceList), 7)).toEqual({ stock: 7 })
     expect(priceList.requests).toEqual([{ method: 'POST', path: '/api/admin/products/1/count', body: { counted: 7, stock: 10, sequence: 3 } }])
     expect(shown(priceList)).toMatchObject({ stock: 7, lastAdjustment: 3 })
+  })
+
+  test('answers with the stock the server has now: the same count may have been there already, with a sale after it', async () => {
+    const priceList = await openPriceList(stand(10), stand(5, 1))
+    expect(await priceList.countStock(shown(priceList), 7)).toEqual({ stock: 5 })
   })
 
   test('if the stock has changed the new one is shown, and nothing is said to be registered', async () => {

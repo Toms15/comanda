@@ -94,6 +94,47 @@ test('the operator is told when something may be missing, and can count all the 
   await expect.poll(() => adjustments(kitchen), { timeout: 20_000 }).toEqual([[1, 2, 1]])
 })
 
+/** How many times the button has moved while it could be pressed, frame by frame. */
+async function watchButton(page: Page) {
+  await register(page).evaluate((button) => {
+    const seen = ((window as unknown as { moves: object }).moves = { all: 0, active: 0 })
+    let before = button.getBoundingClientRect().top
+    const look = () => {
+      if (!button.isConnected) return
+      const { top } = button.getBoundingClientRect()
+      if (Math.abs(top - before) > 1) {
+        seen.all++
+        if (!button.closest('[inert]')) seen.active++
+      }
+      before = top
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  return () => page.evaluate(() => (window as unknown as { moves: { all: number; active: number } }).moves)
+}
+
+test('the button never moves under a finger while it can be pressed', async ({ page }) => {
+  const kitchen = await openKitchen(page, [{}], { stock: [{ name: 'Salamella', quantity: 10 }] })
+  kitchen.changeEvening('close', 1)
+  await openProduct(page, 'Salamella')
+  await openCount(page)
+  await counted(page).fill('7')
+  const moves = await watchButton(page)
+  kitchen.status(1, 'delivered')
+  await expect(dialog(page)).not.toContainText('non ancora consegnato')
+  kitchen.cashierSeenAgo = 600_000
+  await expect(dialog(page)).toContainText('La cassa non è in contatto', { timeout: 10_000 })
+  kitchen.cashierSeenAgo = 100
+  await expect(dialog(page)).not.toContainText('La cassa non è in contatto', { timeout: 15_000 })
+  await expect(dialog(page)).not.toContainText('Possono mancare', { timeout: 15_000 })
+  expect((await moves()).all).toBeGreaterThan(2)
+  expect((await moves()).active).toBe(0)
+  await expect(dialog(page).locator('[inert]')).toHaveCount(0)
+  await register(page).click()
+  await expect(quantity(page)).toHaveText('7 pz')
+})
+
 test('a slow save keeps the window blocked and says so', async ({ page }) => {
   const kitchen = await openKitchen(page, [], { stock: [{ name: 'Salamella', quantity: 10 }] })
   kitchen.changeEvening('close', 1)
@@ -119,7 +160,7 @@ test('the cashier has the new stock with no notice, as it did not come from a lo
   await expect(page.locator('[data-news]')).toBeEmpty()
 })
 
-test('correcting a load counted since warns that the stock would change again', async ({ page }) => {
+test('correcting a load counted since says that the stock may be right already, without being sure of it', async ({ page }) => {
   const kitchen = await openKitchen(page, [], { stock: [{ name: 'Salamella', quantity: 0 }] })
   await openProduct(page, 'Salamella')
   const load = stock(page).getByRole('button', { name: 'Carica 30' })
@@ -134,12 +175,14 @@ test('correcting a load counted since warns that the stock would change again', 
   const correct = stock(page).getByRole('button', { name: /^Correggi/ })
   await expect(correct).not.toHaveAttribute('aria-disabled', 'true')
   await correct.click()
-  await expect(page.getByRole('dialog', { name: 'Correggi il carico' })).toContainText('la giacenza cambia di nuovo')
+  const correction = page.getByRole('dialog', { name: 'Correggi il carico' })
+  await expect(correction).toContainText('la giacenza può essere già giusta')
+  await expect(correction).not.toContainText('già rimediato')
 })
 
 /** The admin's device with a server of its own, which only has this product. */
 async function openAdminCount(page: Page) {
-  const server = { stock: 10, last: 0, open: false, lost: false, down: false, cashierSeenAgo: 1000, received: [] as object[] }
+  const server = { stock: 10, last: 0, soldAfter: 0, open: false, lost: false, down: false, cashierSeenAgo: 1000, received: [] as object[] }
   const list = () => ({
     categories: [{
       id: 1, name: 'Panini', active: true, products: [{
@@ -154,7 +197,7 @@ async function openAdminCount(page: Page) {
     const { counted, stock, sequence } = route.request().postDataJSON()
     server.received.push({ counted, stock, sequence })
     if (server.open || stock !== server.stock || sequence !== server.last + 1) return route.fulfill({ status: 409, json: { message: '' } })
-    Object.assign(server, { stock: counted, last: sequence })
+    Object.assign(server, { stock: counted - server.soldAfter, last: sequence })
     if (!server.lost) return route.fulfill({ json: list() })
     server.down = true
     return route.abort()
@@ -197,6 +240,16 @@ test('the admin counts one product after the other, and is told what may be miss
   await dialog(page).getByRole('button', { name: 'Chiudi' }).click()
   await expect(dialog(page)).toBeHidden()
   await expect(page.getByRole('button', { name: 'Conta i pezzi' })).toBeFocused()
+})
+
+test('the admin reads the stock the server has after the count, not the one counted', async ({ page }) => {
+  const server = await openAdminCount(page)
+  server.soldAfter = 2
+  await choose(page)
+  await counted(page).fill('7')
+  await register(page).click()
+  await expect(dialog(page)).toContainText('Salamella: conteggio registrato, ma intanto la giacenza è cambiata e ora è 5.')
+  await expect(dialog(page)).not.toContainText('da 10 a 7')
 })
 
 test('after a lost answer the admin is not told it is registered until the server says so', async ({ page }) => {

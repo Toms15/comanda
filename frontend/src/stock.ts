@@ -59,7 +59,8 @@ export const lastAdjustment = (movements: Movement[]) =>
 
 /**
  * `quantity` is what was loaded, `actual` what is left of it after the corrections. `counted`: the product has been counted
- * since, so a mistake in the load has already been made up for. By the clocks, which may be wrong: it is only for a warning.
+ * since, so a mistake in the load may have been made up for. Nobody knows: this goes by the clocks, and who counted may not
+ * have received the load yet. It is only for a warning.
  */
 export type Load = { id: string; at: number; quantity: number; actual: number; counted: boolean }
 

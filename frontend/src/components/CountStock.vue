@@ -51,7 +51,7 @@ async function save(counted: number, seen: number) {
       <DialogHeader>
         <DialogTitle class="leading-tight wrap-anywhere">Conta i pezzi: {{ name }}</DialogTitle>
       </DialogHeader>
-      <CountForm :stock="stock" :undelivered="counting.undelivered" :closed="counting.closed" :missing="missing" :busy="stockSaving.busy" @count="save" @close="emit('close')">
+      <CountForm :stock="stock" :undelivered="counting.undelivered" :closed="counting.closed" :missing="missing" :busy="stockSaving.busy" :problem="`${changed} ${failed}`" @count="save" @close="emit('close')">
         <p v-if="changed" role="alert" class="font-semibold text-destructive">Non registrato: la giacenza era appena cambiata. Controlla la differenza e conferma di nuovo.</p>
         <SavingProblem :slow="stockSaving.slow" :failed="failed" />
       </CountForm>

@@ -81,8 +81,11 @@ export type PriceList = {
   load: () => Promise<Problem>
   saveCategory: (form: CategoryForm, original: CategoryOriginal | null, attempt?: Attempt) => Promise<Refusal | null>
   saveProduct: (form: ProductForm, original: ProductOriginal | null, attempt?: Attempt) => Promise<Refusal | null>
-  /** Registers the difference with the stock this product has on the screen. Sent again after a lost answer, it counts once. */
-  countStock: (product: Pick<Product, 'id' | 'stock' | 'lastAdjustment'>, counted: number) => Promise<CountProblem | null>
+  /**
+   * Registers the difference with the stock this product has on the screen. Sent again after a lost answer, it counts once.
+   * Answers with the stock the server has now, which may be another if something has arrived since.
+   */
+  countStock: (product: Pick<Product, 'id' | 'stock' | 'lastAdjustment'>, counted: number) => Promise<{ stock: number } | CountProblem>
   moveCategory: (id: number, step: -1 | 1) => Promise<Problem>
   moveProduct: (id: number, step: -1 | 1) => Promise<Problem>
 }
@@ -251,7 +254,8 @@ export function createPriceList(api: Api, checkSession: () => Promise<void>): Pr
     countStock: ({ id, stock, lastAdjustment }, counted) =>
       inTurn(async () => {
         const { ok, result, unanswered } = await request('POST', `/api/admin/products/${id}/count`, { counted, stock, sequence: lastAdjustment + 1 })
-        if (ok) return null
+        const now = saved?.flatMap(({ products }) => products).find((product) => product.id === id)
+        if (ok && now) return { stock: now.stock }
         // Something has changed: the new list says what.
         if (result?.status === 409 || result?.status === 404) await refresh()
         return { message: explainCount(result), unsure: unanswered }

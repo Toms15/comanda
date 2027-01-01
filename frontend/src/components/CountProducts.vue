@@ -52,11 +52,14 @@ async function count(counted: number, seen: number) {
   if (!current || busy.value) return
   busy.value = true
   problem.value = ''
-  const failure = await props.priceList.countStock({ id: current.id, stock: seen, lastAdjustment: current.lastAdjustment }, counted)
+  const answer = await props.priceList.countStock({ id: current.id, stock: seen, lastAdjustment: current.lastAdjustment }, counted)
   busy.value = false
-  if (!failure) return finish(current.name, `giacenza da ${seen} a ${counted}.`)
-  problem.value = failure.message
-  unsure = failure.unsure ? { id: current.id, counted, sequence: current.lastAdjustment + 1 } : null
+  if ('stock' in answer) {
+    const { stock } = answer
+    return finish(current.name, stock === counted ? `giacenza da ${seen} a ${stock}.` : `conteggio registrato, ma intanto la giacenza è cambiata e ora è ${stock}.`)
+  }
+  problem.value = answer.message
+  unsure = answer.unsure ? { id: current.id, counted, sequence: current.lastAdjustment + 1 } : null
 }
 
 watch(uncertain, (still) => {
@@ -96,6 +99,7 @@ watch(uncertain, (still) => {
         :closed="!stand.eveningOpen"
         :missing="missing"
         :busy="busy"
+        :problem="problem"
         @count="count"
         @close="emit('close')"
       >
