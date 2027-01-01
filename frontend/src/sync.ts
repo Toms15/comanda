@@ -6,7 +6,7 @@ import type { LocalStore } from './local-store'
 import { followContact, type Contact } from './contact'
 import { OPERATION_TYPES, type Operation } from './operations'
 import type { Role } from './session'
-import { readAnswers, readSeen, readSyncPage, readTypes, type SyncPage } from './sync-page'
+import { isOurRefusal, readAnswers, readSeen, readSyncPage, readTypes, type SyncPage } from './sync-page'
 
 /** The outcome of the last attempt, never a guess: `waiting` until there is one. */
 export type SyncStatus =
@@ -65,8 +65,8 @@ const INTERVAL = 3000
 const MAX_INTERVAL = 15_000
 const TIMEOUT = 10_000
 const SLOW = 3000
-/** The session or its token is over, or the cursor means nothing: the server has not even looked at the operations. */
-const NOT_LOOKED_AT = [401, 403, 409, 419]
+/** The session or its token is over, or the cursor means nothing: the server has not even looked at the operations. So with our own 403. */
+const NOT_LOOKED_AT = [401, 409, 419]
 
 /** Keeps the local data up to date with the server. Whatever happens to one attempt, another one follows. */
 export function createSync({ send, store, exclusive, clock }: Options): Sync {
@@ -78,6 +78,8 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
   let running: AbortController | null = null
   let wake = () => {}
   let again = false
+  /** The last page said that there are others. */
+  let reading = false
 
   /** Sends a block of the queue and receives one page. With `more`, or a rebuild to go on with, there is another one to request at once. */
   const receivePage = async (stopped: AbortSignal, begun: Rebuild | null): Promise<SyncStatus | 'more' | Rebuild> => {
@@ -98,7 +100,8 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       // past it, and what it has lost would never be sent again.
       const rebuild: Rebuild | null = begun ?? ((await store.doubtsServer()) ? fromZero : null)
       const cursor = rebuild ? rebuild.page.cursor : saved
-      const operations = await blocks.next()
+      const operations = await blocks.next(reading)
+      reading = false
       const [first] = operations
       blame = 'offline'
       unheard = true
@@ -110,8 +113,9 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       const answeredAt = clock.now()
       // Only a prompt answer ends it: with a slow network it would go on and off at each attempt.
       if (answeredAt - askedAt < SLOW) slow.value = false
-      if (NOT_LOOKED_AT.includes(status)) unheard = false
-      if (status === 401 || status === 403) return 'signed-out'
+      const forbidden = status === 403 && isOurRefusal(data)
+      if (NOT_LOOKED_AT.includes(status) || forbidden) unheard = false
+      if (status === 401 || forbidden) return 'signed-out'
       // The server's log is not the one this cursor comes from. What is on the device stays until the new data is here.
       if (status === 409 && !rebuild) {
         blame = 'storage'
@@ -131,6 +135,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       }
       const page = readSyncPage(data, cursor)
       if (!page) return 'invalid'
+      reading = page.more
       if (attempt.signal.aborted) return blame
       const seen = readSeen(data)
       operator.value = followContact(operator.value, seen.operator, answeredAt)

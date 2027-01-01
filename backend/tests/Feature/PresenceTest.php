@@ -55,6 +55,19 @@ test('an operator who gets no answer has not been seen', function () {
     expect(operatorSeenAgo())->toBeNull();
 });
 
+// The app tells our own 403 from that of a filter in front of the server by its empty message (`isOurRefusal` in `sync-page.ts`).
+test('a 403 of ours has an empty message', function (bool $debug) {
+    config(['app.debug' => $debug]);
+    $answers = [
+        syncAs(Role::Operator, ['cursor' => 0, 'role' => 'cashier', 'operations' => []]),
+        test()->actingAs(User::factory()->create(['role' => Role::Admin]))->postJson('/api/sync', ['cursor' => 0]),
+    ];
+
+    foreach ($answers as $answer) {
+        expect($answer->assertForbidden()->json('message'))->toBe('');
+    }
+})->with([true, false]);
+
 test('a clock of the server set back never gives a time in the future', function () {
     syncAs(Role::Operator)->assertOk();
     $this->travel(-60)->seconds();

@@ -306,12 +306,13 @@ describe('when something is wrong', () => {
   })
 
   test.each([
-    [401, 'signed-out'],
-    [403, 'signed-out'],
-    [500, 'failing'],
-    [503, 'failing'],
-  ])('a %i keeps the data and is reported as %s', async (status, expected) => {
-    const { sync, store, clock, idleFor } = openApp(createServer(drinks, { status }))
+    [401, 'signed-out', null],
+    [403, 'signed-out', { message: '' }],
+    [403, 'failing', null],
+    [500, 'failing', null],
+    [503, 'failing', null],
+  ])('a %i keeps the data and is reported as %s', async (status, expected, data) => {
+    const { sync, store, clock, idleFor } = openApp(createServer(drinks, { status, data }))
     await idleFor(3000)
     clock.pass(3000)
     await vi.waitFor(() => expect(sync.status.value).toBe(expected))

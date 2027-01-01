@@ -72,6 +72,14 @@ export function readSeen(data: unknown): { operator?: number | null; cashier?: n
   return { operator, cashier }
 }
 
+const ourRefusal = z.object({ message: z.literal('') })
+
+/**
+ * Whether a 403 comes from our server, of any version: it has no message, while a filter in front of it answers with a page or
+ * with words of its own. `PresenceTest` makes sure of it.
+ */
+export const isOurRefusal = (data: unknown): boolean => ourRefusal.safeParse(data).success
+
 const known = z.object({ types: z.array(z.string()) })
 
 /** The operations the server understands. None if it does not say, as those made before it did. */
