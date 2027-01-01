@@ -135,11 +135,15 @@ test('the button never moves under a finger while it can be pressed', async ({ p
   await expect(quantity(page)).toHaveText('7 pz')
 })
 
-/** That it can be read as it is: inside the window, and not behind the buttons at the bottom, which stay there while it scrolls. */
+/**
+ * That it can be read as it is: inside the window, and above the buttons at the bottom, which stay there while it scrolls. By
+ * their places and not by what is under a point: while saving the buttons are inert, and would not count as being there.
+ */
 const expectReadable = (message: Locator) =>
   expect.poll(() => message.evaluate((element) => {
-    const { left, top, bottom } = element.getBoundingClientRect()
-    return [top + 2, bottom - 2].every((y) => element.contains(document.elementFromPoint(left + 2, y)))
+    const { top, bottom } = element.getBoundingClientRect()
+    const dialog = element.closest('[role=dialog]')!
+    return top >= dialog.getBoundingClientRect().top && bottom <= dialog.querySelector('[data-slot=dialog-footer]')!.getBoundingClientRect().top
   })).toBe(true)
 
 test('a slow save keeps the window blocked and says so', async ({ page }) => {
