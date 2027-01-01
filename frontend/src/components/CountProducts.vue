@@ -24,6 +24,9 @@ const missing = computed(() => missingOnServer(stand.value.cashier, stand.value.
 
 const busy = ref(false)
 const problem = ref('')
+const problemText = ref<HTMLElement | null>(null)
+/** On a phone it would come out behind the buttons, as if nothing had happened. */
+watch(problem, () => problemText.value?.scrollIntoView({ block: 'center' }), { flush: 'post' })
 const done = ref('')
 /** Sent without an answer: the next list says whether it has been registered. */
 let unsure: { id: number; counted: number; sequence: number } | null = null
@@ -103,7 +106,7 @@ watch(uncertain, (still) => {
         @count="count"
         @close="emit('close')"
       >
-        <p v-if="problem" role="alert" class="font-semibold text-destructive">{{ problem }}</p>
+        <p v-if="problem" ref="problemText" role="alert" class="font-semibold text-destructive">{{ problem }}</p>
       </CountForm>
       <DialogFooter v-else>
         <Button type="button" variant="outline" size="lg" @click="emit('close')">Chiudi</Button>

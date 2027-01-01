@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { tile } from './cashier'
 import { openKitchen } from './kitchen'
 import { login } from './login'
@@ -182,7 +182,7 @@ test('correcting a load counted since says that the stock may be right already, 
 
 /** The admin's device with a server of its own, which only has this product. */
 async function openAdminCount(page: Page) {
-  const server = { stock: 10, last: 0, soldAfter: 0, open: false, lost: false, down: false, cashierSeenAgo: 1000, received: [] as object[] }
+  const server = { stock: 10, last: 0, soldAfter: 0, open: false, lost: false, down: false, cashierSeenAgo: 1000, operatorSeenAgo: 1000, received: [] as object[] }
   const list = () => ({
     categories: [{
       id: 1, name: 'Panini', active: true, products: [{
@@ -190,7 +190,7 @@ async function openAdminCount(page: Page) {
         sold: 0, loaded: 0, adjusted: server.stock - 10, last_adjustment: server.last, undelivered: 2, status: 'available',
       }],
     }],
-    evening_open: server.open, cashier_seen_ago: server.cashierSeenAgo, operator_seen_ago: 1000,
+    evening_open: server.open, cashier_seen_ago: server.cashierSeenAgo, operator_seen_ago: server.operatorSeenAgo,
   })
   await page.route('**/api/admin/price-list', (route) => (server.down ? route.abort() : route.fulfill({ json: list() })))
   await page.route('**/api/admin/products/1/count', (route) => {
@@ -250,6 +250,44 @@ test('the admin reads the stock the server has after the count, not the one coun
   await register(page).click()
   await expect(dialog(page)).toContainText('Salamella: conteggio registrato, ma intanto la giacenza è cambiata e ora è 5.')
   await expect(dialog(page)).not.toContainText('da 10 a 7')
+})
+
+/** That it can be read as it is: inside the window, and not behind the buttons at the bottom, which stay there while it scrolls. */
+const expectReadable = (message: Locator) =>
+  expect.poll(() => message.evaluate((element) => {
+    const { left, top, bottom } = element.getBoundingClientRect()
+    return [top + 2, bottom - 2].every((y) => element.contains(document.elementFromPoint(left + 2, y)))
+  })).toBe(true)
+
+test('on a phone what has become of the count is in sight, whatever is said above it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const server = await openAdminCount(page)
+  server.cashierSeenAgo = server.operatorSeenAgo = 600_000
+  await page.reload()
+  await page.getByRole('button', { name: 'Conta i pezzi' }).click()
+  await choose(page)
+  await expect(dialog(page)).toContainText('La cassa non è in contatto')
+  await expect(dialog(page)).toContainText("L'app dell'operatore non è in contatto")
+  const alert = dialog(page).getByRole('alert')
+
+  Object.assign(server, { stock: 6, last: 1 })
+  await counted(page).fill('5')
+  const moves = await watchButton(page)
+  await register(page).click()
+  await expect(alert).toContainText('Non registrato')
+  await expectReadable(alert)
+
+  server.lost = true
+  await expect(dialog(page).locator('[inert]')).toHaveCount(0)
+  await register(page).click()
+  await expect(alert).toContainText('Non sappiamo se il conteggio è registrato')
+  await expectReadable(alert)
+  expect((await moves()).active).toBe(0)
+
+  server.down = false
+  const done = dialog(page).getByText('Salamella: la giacenza ora è 5, come hai contato.')
+  await expect(done).toBeVisible({ timeout: 10_000 })
+  await expectReadable(done)
 })
 
 test('after a lost answer the admin is not told it is registered until the server says so', async ({ page }) => {
