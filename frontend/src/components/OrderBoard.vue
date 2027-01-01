@@ -7,6 +7,7 @@ import { useLocalStore, useSound, useSync } from '../injection'
 import { useLive } from '../live'
 import type { Order } from '../merge'
 import { isOpen } from '../open-orders'
+import { isCovered } from '../open-windows'
 import { useMinute } from '../minute'
 import { useNewOrders } from '../new-orders'
 import { useScreenOn, useVisible } from '../on-duty'
@@ -35,8 +36,6 @@ const CANCELLED_MS = 1000
 const SETTLE_MS = 500
 const OPEN = ['new', 'preparing', 'ready'] as const
 
-/** `covered`: a window of the area hides the orders. */
-const props = defineProps<{ covered: boolean }>()
 const emit = defineEmits<{ explain: [] }>()
 
 const store = useLocalStore()
@@ -79,12 +78,12 @@ watch(stockOpen, (open) => {
 })
 const visible = useVisible()
 const sound = useSound()
-const { shown: newOrders, turn } = useNewOrders({ orders, visible, tell: store.tellArrivals, play: sound.play })
+const { shown: newOrders, turn } = useNewOrders({ orders, visible, tell: store.tellArrivals, play: sound.play, inService: () => sound.state.value === 'on' })
 const { unseen, marked } = useUnseen({
   orders,
   cardOf,
   drawn: () => view.value,
-  covered: () => stockOpen.value || props.covered || !visible.value,
+  covered: () => isCovered.value || !visible.value,
   see: store.seeArrivals,
 })
 /** Read aloud once: as text, a new order that joins the others is read with them. */

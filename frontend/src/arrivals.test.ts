@@ -83,6 +83,19 @@ describe('a new order', () => {
     expect(await arrivals()).toEqual({})
   })
 
+  test.each(['order.status', 'order.cancel'])('with an %s saved by an older version, which does not know about it, is no longer one', async (type) => {
+    const { db, store, receive, arrivals } = await openKitchen()
+    await receive(numbered(2))
+    const { id } = numbered(2)
+    const later =
+      type === 'order.status'
+        ? { status: said(type, 'operator', crypto.randomUUID(), { order_id: id, status: 'delivered', sequence: 1 }) }
+        : { cancel: said(type, 'cashier', cancelId(id), { order_id: id, restock: true }) }
+    await db.orders.update(id, later as object)
+    expect(await arrivals()).toEqual({})
+    expect(await store.tellArrivals()).toEqual([])
+  })
+
   test('is only for the operator', async () => {
     const { receive, arrivals } = openDeviceFor('cashier')
     await receive(evening)

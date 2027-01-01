@@ -8,8 +8,10 @@ import {
   DialogClose,
   DialogContent,
   DialogPortal,
+  injectDialogRootContext,
   useForwardPropsEmits,
 } from "reka-ui"
+import { useCovering } from "@/open-windows"
 import DialogOverlay from "./DialogOverlay.vue"
 
 defineOptions({
@@ -24,6 +26,9 @@ const emits = defineEmits<DialogContentEmits>()
 const delegatedProps = reactiveOmit(props, "class")
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits)
+
+const { open } = injectDialogRootContext()
+useCovering(() => open.value)
 </script>
 
 <template>

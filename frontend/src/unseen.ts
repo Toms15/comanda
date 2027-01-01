@@ -59,7 +59,8 @@ export function useUnseen({ orders, cardOf, drawn, covered, see }: Options) {
     [orders, drawn],
     ([list]) => {
       if (!list) return
-      const fresh = new Set(list.filter(({ id, arrival }) => arrival && !seen.has(id)).map(({ id }) => id))
+      // Signalled first: seen before, it would never be.
+      const fresh = new Set(list.filter(({ id, arrival }) => arrival === 'told' && !seen.has(id)).map(({ id }) => id))
       for (const id of fresh) waiting.add(id)
       if (waiting.size === 0) return
       const next = new Set(unseen.value)

@@ -156,6 +156,8 @@ iPhone o iPad: ________ Versione: ________
 | 27 | Dopo la prova 24 ripeti la 23 | Lo schermo resta acceso anche dopo il ritorno | |
 | 28 | Chiudi l'app dal selettore e riaprila | Si legge «Inizia servizio, Suono spento» | |
 | 29 | Accedi come cassa con la serata aperta, tocca un prodotto e ripeti la 23 | Lo schermo resta acceso, senza passaggi in più | |
+| 30 | Se dopo la 24, la 25 o la 26 si legge «Suono attivo» ma non si sente nulla: tocca **In servizio**, poi **Prova il suono** | Il suono torna. Scrivi dopo quale prova è successo: l'app non può accorgersene da sola | |
+| 31 | Attiva Risparmio energetico e aspetta qualche secondo | Lo schermo resta acceso, oppure compare «Schermo: leggi qui» anche senza toccare nulla | |
 
 Alla fine rimetti Blocco automatico com'era.
 

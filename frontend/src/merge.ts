@@ -167,10 +167,14 @@ export const sequenceOf = (operation: EveningChange | OrderStatusChange | Produc
 export const operationsOf = ({ evening, order, product, movement }: Records): Operation[] =>
   [evening?.open, ...(evening?.changes ?? []), order?.create, order?.cancel, order?.resolve, order?.received, order?.status, movement, product?.last].filter((operation) => operation !== undefined)
 
+/** An older version of the app keeps the mark, but does not take it away from an order it works on. */
+export const arrivalIn = ({ arrival, status, cancel }: OrderRecord): Arrival | null => (status || cancel ? null : (arrival ?? null))
+
 /** Oldest first. */
 export function toOrders(records: OrderRecord[]): Order[] {
   return records
-    .flatMap(({ id, create, received, status, cancel, resolve, cancelSeen = false, arrival = null }) => {
+    .flatMap((record) => {
+      const { id, create, received, status, cancel, resolve, cancelSeen = false } = record
       if (!create) return []
       const { evening_id: eveningId, number, customer, note = null, lines } = create.data
       return {
@@ -199,7 +203,7 @@ export function toOrders(records: OrderRecord[]): Order[] {
               seen: cancelSeen,
             }
           : null,
-        arrival,
+        arrival: arrivalIn(record),
       }
     })
     .sort((a, b) => a.confirmedAt - b.confirmedAt || a.number - b.number || (a.id < b.id ? -1 : 1))

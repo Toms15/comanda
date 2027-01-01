@@ -3,7 +3,7 @@ import { isToVerify, type CancelChoice } from './cancellation'
 import type { Line } from './cart'
 import { sameUnfinished, type Unfinished } from './closing'
 import {
-  currentEvening, lastChange, lastEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
+  arrivalIn, currentEvening, lastChange, lastEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
 } from './merge'
 import { deliveryOf, sendingOf, type Delivery, type TrackedOrder } from './delivery'
 import { nextNumber } from './numbering'
@@ -529,7 +529,7 @@ export function createLocalStore(db: Database, { role, now }: Options): LocalSto
       }),
     tellArrivals: () =>
       db.transaction('rw', db.orders, async () => {
-        const untold = await db.orders.filter(({ arrival }) => arrival === 'untold').toArray()
+        const untold = await db.orders.filter((order) => arrivalIn(order) === 'untold').toArray()
         if (untold.length > 0) await db.orders.bulkPut(untold.map((order) => ({ ...order, arrival: 'told' })))
         return untold.map(({ id }) => id)
       }),

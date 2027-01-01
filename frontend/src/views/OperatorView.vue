@@ -15,7 +15,7 @@ const explaining = ref(false)
       <!-- On a large screen the header is full: it is beside the orders. At the end of the row, or it would move with the status. -->
       <ServiceButton class="md:ml-auto lg:hidden" @explain="explaining = true" />
     </SyncStatusBar></template>
-    <OrderBoard :covered="explaining" @explain="explaining = true" />
+    <OrderBoard @explain="explaining = true" />
     <ServiceDialog v-model:open="explaining" />
   </AreaLayout>
 </template>

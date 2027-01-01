@@ -21,6 +21,7 @@ import { numberAfter } from '../numbering'
 import { ownersOf, sameNameOrders } from '../open-orders'
 import { MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH } from '../operations'
 import { availability, changesOf, notEnough, shortageOf, type Shortage } from '../stock'
+import { isCovered } from '../open-windows'
 import { useStockNews } from '../stock-news'
 import CartChanges from './CartChanges.vue'
 import ChangeCalculator from './ChangeCalculator.vue'
@@ -169,7 +170,7 @@ watch(area, (now, before) => {
   if (now && !before) ownKeyboard.value = props.active
 }, { immediate: true })
 const keyboard = computed(() => (ownKeyboard.value && props.active ? area.value : null))
-const { items: news, at: newsAt, fresh } = useStockNews(() => props.active && !confirmed.value && !keyboard.value && !asking.value && !askingNumber.value && !correcting.value)
+const { items: news, at: newsAt, fresh } = useStockNews(() => props.active && !confirmed.value && !keyboard.value && !isCovered.value)
 const newsChanges = computed(() => changesOf(news.value, priceList.value ?? []))
 /** The room the cart had: it is kept while the cart moves above the keyboard. */
 const room = ref({ width: 0, height: 0 })

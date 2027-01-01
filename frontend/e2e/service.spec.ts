@@ -67,6 +67,58 @@ test('without the sound a new order is seen all the same, also over the stock, a
   await expect(frame(page)).toBeVisible()
 })
 
+for (const [name, open] of [
+  ['about the screen', (page: Page) => page.getByRole('button', { name: 'Schermo: leggi qui' }).click()],
+  ['about the service', (page: Page) => service(page).click()],
+  ['of the stock', (page: Page) => page.getByRole('button', { name: 'Scorte' }).click()],
+] as const) {
+  test(`behind the window ${name} a new order has not been seen yet`, async ({ page }) => {
+    await fakeDevice(page, { wakeLock: 'missing' })
+    const kitchen = await openKitchen(page, [{}], { stock: [{ name: 'Salamella' }] })
+    await start(page)
+    await open(page)
+    await expect(page.getByRole('dialog')).toBeVisible()
+    kitchen.create(2)
+    await expect(frame(page)).toBeVisible()
+    // Beyond the time for which one that has been seen is marked.
+    await expect(frame(page)).toBeHidden({ timeout: 12_000 })
+    await page.waitForTimeout(1500)
+    await expect(marks(page)).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await expect(marks(page).filter({ visible: true })).toHaveCount(1)
+    await expect(marks(page)).toHaveCount(0, { timeout: 12_000 })
+  })
+}
+
+for (const [width, height] of [[1080, 810], [810, 1080], [390, 844]] as const) {
+  test(`at ${width} pixels the frame does not cover the last sync`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await fakeDevice(page, { wakeLock: 'missing' })
+    const kitchen = await openKitchen(page, [{}])
+    await expect(page.getByRole('button', { name: 'Schermo: leggi qui' })).toBeVisible()
+    kitchen.create(2)
+    await expect(frame(page)).toBeVisible()
+    const thick = await frame(page).evaluate((element) =>
+      [element, ...element.children].reduce((sum, part) => sum + parseFloat(getComputedStyle(part).borderTopWidth), 0),
+    )
+    const line = await page.getByText('Ultima sinc').boundingBox()
+    expect(line!.y).toBeGreaterThanOrEqual(thick)
+  })
+}
+
+test('trying the sound starts it afresh, in case it has become silent without saying so', async ({ page }) => {
+  await fakeDevice(page)
+  await openKitchen(page, [{}])
+  await start(page)
+  const before = await page.evaluateHandle(() => (window as unknown as { device: { audio: unknown } }).device.audio)
+  await service(page).click()
+  await page.getByRole('button', { name: 'Prova il suono' }).click()
+  await expect.poll(() => signals(page)).toBe(2)
+  await expect(page.getByRole('dialog')).toContainText('Il suono è attivo')
+  expect(await page.evaluate((before) => (window as unknown as { device: { audio: unknown } }).device.audio === before, before)).toBe(false)
+})
+
 test('an order that arrives while the app is hidden is signalled when it is back', async ({ page }) => {
   await fakeDevice(page)
   const kitchen = await openKitchen(page, [{}])
@@ -118,6 +170,8 @@ for (const role of ['cashier', 'operator']) {
     await expect.poll(() => held(page)).toBe(1)
     await setHidden(page, true)
     expect(await held(page)).toBe(0)
+    // Later than the attempt that follows a release: now only coming back can ask again.
+    await page.waitForTimeout(1500)
     await setHidden(page, false)
     await expect.poll(() => held(page)).toBe(1)
   })
