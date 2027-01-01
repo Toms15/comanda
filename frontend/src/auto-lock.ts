@@ -1,23 +1,29 @@
-import { readonly, ref } from 'vue'
+import { ref } from 'vue'
 
 const KEY = 'comanda.auto-lock-off'
+/** From the preparations to the end of the night, and never until the same time of the next day. */
+const LASTS_MS = 16 * 3_600_000
 
 function recall() {
   try {
-    return localStorage.getItem(KEY) !== null
+    return Number(localStorage.getItem(KEY) ?? NaN)
   } catch {
-    return false
+    return NaN
   }
 }
 
-const off = ref(recall())
-/** The user says to have changed the settings of this device, so the screen stays on whatever the app can do. */
-export const autoLockOff = readonly(off)
+const at = ref(recall())
+
+/**
+ * The user has said to have changed the settings of this device, so the screen stays on whatever the app can do. Only for the
+ * evening: once it is over they have to be put back.
+ */
+export const isAutoLockOff = (now: number) => Math.abs(now - at.value) < LASTS_MS
 
 export function rememberAutoLockOff() {
-  off.value = true
+  at.value = Date.now()
   try {
-    localStorage.setItem(KEY, 'true')
+    localStorage.setItem(KEY, String(at.value))
   } catch {
     // Storage is full or denied: asked again at the next start.
   }

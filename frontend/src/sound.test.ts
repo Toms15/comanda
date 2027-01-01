@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { createSound, type Audio } from './sound'
+import { createSound, deviceSound, type Audio } from './sound'
 
 beforeEach(() => void vi.useFakeTimers())
-afterEach(() => void vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 const CHIME = 0.9
 
@@ -11,6 +14,8 @@ class FakeAudio extends EventTarget {
   state: AudioContextState = 'suspended'
   destination = {} as AudioDestinationNode
   started = 0
+  /** Those heard to the end. */
+  ended = 0
   /** The system does not give the sound back. */
   held = false
   /** Says to be running, but is not. */
@@ -42,16 +47,18 @@ class FakeAudio extends EventTarget {
   })
   decodeAudioData = async () => ({ duration: CHIME }) as AudioBuffer
   createBufferSource() {
+    let timer: ReturnType<typeof setInterval> | undefined
     const source = Object.assign(new EventTarget(), {
       buffer: null,
       connect: () => {},
-      stop: () => {},
+      stop: () => clearInterval(timer),
       start: () => {
         this.started++
         const end = this.currentTime + CHIME
-        const timer = setInterval(() => {
+        timer = setInterval(() => {
           if (this.currentTime < end) return
           clearInterval(timer)
+          this.ended++
           source.dispatchEvent(new Event('ended'))
         }, 50)
       },
@@ -159,6 +166,36 @@ describe('starting the service', () => {
     await pass(10_000)
     expect(sound.state.value).toBe('off')
   })
+
+  test('leaving before the file has arrived, nothing is heard once it does', async () => {
+    let arrive = (_: ArrayBuffer) => {}
+    const { sound, played } = openDevice({ load: () => new Promise((resolve) => (arrive = resolve)) })
+    void sound.start()
+    await pass(100)
+    sound.stop()
+    arrive(new ArrayBuffer(8))
+    await pass(3000)
+    expect(played()).toBe(0)
+    expect(sound.state.value).toBe('off')
+  })
+
+  test('asks to be heard in silent mode too, before opening the sound', () => {
+    const audioSession = { type: 'auto' }
+    const types: string[] = []
+    vi.stubGlobal('navigator', { audioSession })
+    vi.stubGlobal('fetch', () => new Promise(() => {}))
+    vi.stubGlobal(
+      'AudioContext',
+      class extends FakeAudio {
+        constructor() {
+          super()
+          types.push(audioSession.type)
+        }
+      },
+    )
+    void deviceSound('new-order.wav').start()
+    expect(types).toEqual(['playback'])
+  })
 })
 
 describe('a signal', () => {
@@ -225,6 +262,20 @@ describe('when the system takes the sound away', () => {
     await Promise.all([sound.check(), pass(5000)])
     expect(sound.state.value).toBe('on')
     expect(played()).toBe(1)
+  })
+
+  test('a signal interrupted halfway is given up, not finished once the sound is back', async () => {
+    const { sound, last } = await inService()
+    void sound.play()
+    await pass(100)
+    last().held = true
+    last().change('interrupted')
+    await pass(10_000)
+    last().held = false
+    await Promise.all([sound.check(), pass(5000)])
+    expect(sound.state.value).toBe('on')
+    // Only the trial.
+    expect(last().ended).toBe(1)
   })
 
   test('back in the foreground it is tried again, without any sound', async () => {

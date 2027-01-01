@@ -3,11 +3,12 @@ import { computed, ref, watch } from 'vue'
 import { CircleCheck, CloudOff, RefreshCw, TriangleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { autoLockOff } from '../auto-lock'
+import { isAutoLockOff } from '../auto-lock'
 import { worksOffline } from '../foreground'
 import { useLocalStore, useScreenLock, useSession, useSync } from '../injection'
 import { useLasting } from '../lasting'
 import { useLive } from '../live'
+import { useMinute } from '../minute'
 import { formatSyncTime, SYNC_TEXT } from '../sync-text'
 import ScreenHelp from './ScreenHelp.vue'
 
@@ -42,7 +43,8 @@ watch(help, (needed) => {
 })
 
 const { state: screenLock } = useScreenLock()
-const mayGoOff = computed(() => !autoLockOff.value && (screenLock.value === 'missing' || screenLock.value === 'refused'))
+const now = useMinute()
+const mayGoOff = computed(() => (screenLock.value === 'missing' || screenLock.value === 'refused') && !isAutoLockOff(now.value))
 const explainingScreen = ref(false)
 
 // Read aloud only when the outcome changes: not at every sync, nor for the short wait that comes before each outcome.

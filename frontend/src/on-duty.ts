@@ -4,6 +4,9 @@ import type { Session } from './session'
 import type { ScreenLock } from './screen-lock'
 import type { Sound } from './sound'
 
+/** Between one order and the next nothing else would tell that the sound has got stuck. */
+const SOUND_CHECK_MS = 10_000
+
 /**
  * What the system takes away while the app is hidden is asked again when it comes back, and then at every tap: Safari often
  * gives it back only within one, and whoever is working taps all the time.
@@ -22,6 +25,10 @@ export function keepOnDuty(sound: Sound, screenLock: ScreenLock, session: Sessio
     },
     { capture: true },
   )
+  // Reads its clock twice: nothing is heard.
+  setInterval(() => {
+    if (!document.hidden && sound.state.value === 'on') void sound.check()
+  }, SOUND_CHECK_MS)
   watch(
     () => session.user.value?.role,
     (role) => {

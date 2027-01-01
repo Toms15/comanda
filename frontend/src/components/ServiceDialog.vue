@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CircleCheck, Lightbulb, TriangleAlert } from '@lucide/vue'
+import { CircleCheck, Lightbulb, TriangleAlert, Volume2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useScreenLock, useSound } from '../injection'
@@ -12,14 +12,15 @@ const sound = useSound()
 const screenLock = useScreenLock()
 
 const working = computed(() => sound.state.value === 'on')
+const trying = computed(() => sound.state.value === 'starting')
 const lit = computed(() => screenLock.state.value === 'on')
 
 function end() {
   sound.stop()
   open.value = false
 }
-/** What has been started may be stuck: within a tap it can always be started afresh. */
-const tryOut = () => void (working.value ? sound.play() : sound.start())
+/** Always afresh, as a tap allows: it may be silent even if everything says that it works. The trial is heard all the same. */
+const tryOut = () => void sound.start()
 </script>
 
 <template>
@@ -30,13 +31,13 @@ const tryOut = () => void (working.value ? sound.play() : sound.start())
       </DialogHeader>
       <section aria-labelledby="sound-title" class="flex flex-col gap-2">
         <h3 id="sound-title" class="flex items-center gap-2 text-xl font-bold">
-          <component :is="working ? CircleCheck : TriangleAlert" aria-hidden="true" class="size-6 shrink-0" />
-          {{ working ? 'Il suono è attivo' : 'Il suono è fermo' }}
+          <component :is="trying ? Volume2 : working ? CircleCheck : TriangleAlert" aria-hidden="true" class="size-6 shrink-0" />
+          {{ trying ? 'Provo il suono…' : working ? 'Il suono è attivo' : 'Il suono è fermo' }}
         </h3>
-        <p v-if="!working">I nuovi ordini arrivano e si vedono, ma non suonano.</p>
+        <p v-if="!working && !trying">I nuovi ordini arrivano e si vedono, ma non suonano.</p>
         <p>Non lo senti? Alza il volume con i tasti del dispositivo, togli la modalità silenziosa e scollega gli auricolari.</p>
-        <Button type="button" variant="outline" class="touch-manipulation" :disabled="sound.state.value === 'starting'" @click="tryOut">
-          {{ working ? 'Prova il suono' : 'Riattiva il suono' }}
+        <Button type="button" variant="outline" class="touch-manipulation" :disabled="trying" @click="tryOut">
+          {{ working || trying ? 'Prova il suono' : 'Riattiva il suono' }}
         </Button>
       </section>
       <section aria-labelledby="screen-title" class="flex flex-col gap-2 border-t pt-3">

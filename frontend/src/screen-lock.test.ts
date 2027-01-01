@@ -140,4 +140,47 @@ describe('keeping the screen on', () => {
     expect(held()).toBe(1)
     vi.useRealTimers()
   })
+
+  test('taken away by the system and then refused, as with a low battery, it says so without waiting for a tap', async () => {
+    vi.useFakeTimers()
+    const { lock, device, given, tap } = openDevice({ needsTap: true })
+    lock.want(true)
+    tap()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lock.state.value).toBe('on')
+    device.refuses = true
+    given[0]!.lose()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(lock.state.value).toBe('refused')
+    vi.useRealTimers()
+  })
+
+  test('already taken away when the answer comes, it is not believed to be held', async () => {
+    vi.useFakeTimers()
+    const { lock, given, held, wait } = openDevice()
+    let go = () => {}
+    wait(new Promise((resolve) => (go = resolve)))
+    lock.want(true)
+    const push = given.push.bind(given)
+    given.push = (sentinel) => {
+      sentinel.released = given.length === 0
+      return push(sentinel)
+    }
+    go()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lock.state.value).toBe('waiting')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(lock.state.value).toBe('on')
+    expect(held()).toBe(1)
+    vi.useRealTimers()
+  })
+
+  test('is not asked for while the app is hidden', async () => {
+    const { lock, device, request, tap } = openDevice()
+    device.visible = false
+    lock.want(true)
+    tap()
+    await settle()
+    expect(request).not.toHaveBeenCalled()
+  })
 })

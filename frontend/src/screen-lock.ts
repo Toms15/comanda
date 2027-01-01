@@ -6,7 +6,7 @@ export type ScreenLockState =
   /** Not held yet, or no longer: the next tap will tell. */
   | 'waiting'
   | 'on'
-  /** The device does not allow it, for example because of its low power mode. */
+  /** The device does not allow it, for example because of its low power mode, or no longer does. */
   | 'refused'
   /** This browser does not have it. */
   | 'missing'
@@ -28,6 +28,7 @@ export function createScreenLock({ request, isVisible }: Options): ScreenLock {
   const state = shallowRef<ScreenLockState>('off')
   let wanted = false
   let held: WakeLockSentinel | null = null
+  let allowed = false
 
   const retry = (withinTap: boolean) => {
     if (!request || !wanted || held || !isVisible()) return
@@ -38,6 +39,7 @@ export function createScreenLock({ request, isVisible }: Options): ScreenLock {
   const ask = async (request: () => Promise<WakeLockSentinel>, withinTap: boolean) => {
     try {
       const sentinel = await request()
+      allowed = true
       if (!wanted || held) return void sentinel.release().catch(() => {})
       held = sentinel
       state.value = 'on'
@@ -52,7 +54,7 @@ export function createScreenLock({ request, isVisible }: Options): ScreenLock {
       else sentinel.addEventListener('release', lose)
     } catch {
       // WebKit refuses whatever does not come from a tap, until it has allowed it once. Hidden in the meantime, it says nothing either.
-      if (withinTap && wanted && !held && isVisible()) state.value = 'refused'
+      if ((withinTap || allowed) && wanted && !held && isVisible()) state.value = 'refused'
     }
   }
 
