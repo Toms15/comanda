@@ -11,6 +11,11 @@ const start = async (page: Page) => {
   await expect(service(page)).toContainText('Suono attivo')
 }
 
+/** One second at a time, so that what the app does in between has the time to happen. */
+const pass = async (page: Page, seconds: number) => {
+  for (let second = 0; second < seconds; second++) await page.clock.runFor(1000)
+}
+
 test('once the service has started, each new order is heard and seen once', async ({ page }) => {
   await fakeDevice(page)
   const kitchen = await openKitchen(page, [{}, {}])
@@ -39,15 +44,17 @@ test('once the service has started, each new order is heard and seen once', asyn
 })
 
 test('many orders together are one signal, and each one is marked', async ({ page }) => {
+  await page.clock.install()
   await fakeDevice(page)
   const kitchen = await openKitchen(page, [{}])
   await start(page)
   for (let number = 2; number <= 4; number++) kitchen.create(number)
   await expect(spoken(page)).toHaveText('3 nuovi ordini: n. 2, n. 3, n. 4')
   await expect(marks(page)).toHaveCount(3)
-  await page.waitForTimeout(1000)
+  await pass(page, 3)
   expect(await signals(page)).toBe(2)
-  await expect(frame(page)).toBeHidden({ timeout: 12_000 })
+  await pass(page, 9)
+  await expect(frame(page)).toBeHidden()
   await expect(marks(page).filter({ visible: true })).not.toHaveCount(3)
 })
 
@@ -73,6 +80,7 @@ for (const [name, open] of [
   ['of the stock', (page: Page) => page.getByRole('button', { name: 'Scorte' }).click()],
 ] as const) {
   test(`behind the window ${name} a new order has not been seen yet`, async ({ page }) => {
+    await page.clock.install()
     await fakeDevice(page, { wakeLock: 'missing' })
     const kitchen = await openKitchen(page, [{}], { stock: [{ name: 'Salamella' }] })
     await start(page)
@@ -81,13 +89,15 @@ for (const [name, open] of [
     kitchen.create(2)
     await expect(frame(page)).toBeVisible()
     // Beyond the time for which one that has been seen is marked.
-    await expect(frame(page)).toBeHidden({ timeout: 12_000 })
-    await page.waitForTimeout(1500)
+    await pass(page, 12)
+    await expect(frame(page)).toBeHidden()
+    await pass(page, 2)
     await expect(marks(page)).toHaveCount(1)
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toBeHidden()
     await expect(marks(page).filter({ visible: true })).toHaveCount(1)
-    await expect(marks(page)).toHaveCount(0, { timeout: 12_000 })
+    await pass(page, 12)
+    await expect(marks(page)).toHaveCount(0)
   })
 }
 

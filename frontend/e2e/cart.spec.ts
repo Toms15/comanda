@@ -1,5 +1,4 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
-import { closeOtherDevices, openAdmin } from './admin'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import {
   cart,
   confirmation,
@@ -8,13 +7,10 @@ import {
   expectTotal,
   nameField,
   notice,
-  openCashier,
   simulateKeyboard,
   tile,
-  unique,
 } from './cashier'
-
-test.afterEach(closeOtherDevices)
+import { openKitchen } from './kitchen'
 
 const SCREENS = {
   'iPad 10.2': { width: 1080, height: 810, keyboard: 400 },
@@ -23,17 +19,14 @@ const SCREENS = {
 }
 type Screen = (typeof SCREENS)[keyof typeof SCREENS]
 
-// Many products to create, one request at a time.
-test.describe.configure({ timeout: 60_000 })
-
 /** A cashier with these many different products in the cart, and how the admin changes them. */
-async function fillCart(page: Page, browser: Browser, screen: Screen, count: number) {
-  const admin = await openAdmin(browser)
-  const products = Array.from({ length: count }, (_, index) => unique(`Voce${index + 1}`))
-  const changes = []
-  for (const product of products) changes.push(await admin.addProduct(product, 550))
+async function fillCart(page: Page, screen: Screen, count: number) {
+  const products = Array.from({ length: count }, (_, index) => `Voce${index + 1}`)
   await page.setViewportSize(screen)
-  await openCashier(page)
+  // More than those in the cart: the grid scrolls, as with a real price list.
+  const others = Array.from({ length: 24 }, (_, index) => `Altro ${index + 1}`)
+  const kitchen = await openKitchen(page, [], { stock: [...products, ...others].map((name) => ({ name })), role: 'cashier' })
+  const changes = products.map((_, index) => ({ price_cents }: { price_cents: number }) => kitchen.reprice(index + 1, price_cents))
   for (const product of products) await tile(page, product).click()
   return { products, changes }
 }
@@ -48,10 +41,10 @@ const whole = (item: Locator) =>
     return corners.every(([x, y]) => element.contains(document.elementFromPoint(x, y)))
   })
 
-test('a change that arrives just before the tap on «Ho visto» is not taken as seen', async ({ page, browser }) => {
-  const { products, changes } = await fillCart(page, browser, SCREENS['iPad 10.2'], 2)
+test('a change that arrives just before the tap on «Ho visto» is not taken as seen', async ({ page }) => {
+  const { products, changes } = await fillCart(page, SCREENS['iPad 10.2'], 2)
   await nameField(page).fill('Mario')
-  await changes[0]!({ price_cents: 600 })
+  changes[0]!({ price_cents: 600 })
   await expect(notice(page)).toContainText(`${products[0]}: ora 6,00 €`)
   await expect(page.getByRole('button', { name: 'Ho visto' })).toBeEnabled()
 
@@ -65,7 +58,7 @@ test('a change that arrives just before the tap on «Ho visto» is not taken as 
       document.title = 'toccato'
     }).observe(document.body, { subtree: true, childList: true, characterData: true })
   }, `${products[1]}: ora`)
-  await changes[1]!({ price_cents: 700 })
+  changes[1]!({ price_cents: 700 })
   await expect(page).toHaveTitle('toccato')
   await expect(notice(page)).toContainText('2 modifiche al listino')
   await expect(notice(page)).toContainText(`${products[1]}: ora 7,00 €`)
@@ -78,13 +71,13 @@ test('a change that arrives just before the tap on «Ho visto» is not taken as 
 })
 
 for (const [device, screen] of Object.entries(SCREENS)) {
-  test(`${device}: «Ho visto» is always whole and never where + or − were, and every change can be read`, async ({ page, browser }) => {
-    const { products, changes } = await fillCart(page, browser, screen, 8)
+  test(`${device}: «Ho visto» is always whole and never where + or − were, and every change can be read`, async ({ page }) => {
+    const { products, changes } = await fillCart(page, screen, 8)
     if (device === 'iPhone') await page.getByRole('button', { name: /^Carrello \(8\)/ }).click()
     const steppers = page.getByRole('button', { name: /^(Togli|Aggiungi) un Voce/ })
     const before = await boxes(steppers)
 
-    for (const change of changes) await change({ price_cents: 600 })
+    for (const change of changes) change({ price_cents: 600 })
     await expect(notice(page)).toContainText('8 modifiche al listino')
     const button = page.getByRole('button', { name: 'Ho visto' })
     await expect(button).toBeEnabled()
@@ -104,8 +97,8 @@ for (const [device, screen] of Object.entries(SCREENS)) {
 }
 
 for (const device of ['iPad 10.2', 'iPad 11'] as const) {
-  test(`${device}: a long cart says how many lines are out of sight, and shows at least five`, async ({ page, browser }) => {
-    await fillCart(page, browser, SCREENS[device], 8)
+  test(`${device}: a long cart says how many lines are out of sight, and shows at least five`, async ({ page }) => {
+    await fillCart(page, SCREENS[device], 8)
     await expectTotal(page, '44,00', 8)
     const list = cart(page).getByRole('list', { name: 'Carrello' })
     const inSight = () =>
@@ -127,8 +120,8 @@ for (const device of ['iPad 10.2', 'iPad 11'] as const) {
   })
 }
 
-test('an amount that makes no sense never reaches the next customer', async ({ page, browser }) => {
-  const { products } = await fillCart(page, browser, SCREENS['iPad 10.2'], 1)
+test('an amount that makes no sense never reaches the next customer', async ({ page }) => {
+  const { products } = await fillCart(page, SCREENS['iPad 10.2'], 1)
   const amount = page.getByLabel('Importo ricevuto in euro')
   const problem = page.getByText('Scrivi al massimo due cifre dopo la virgola')
   const typeNonsense = async () => {
@@ -161,9 +154,9 @@ test('an amount that makes no sense never reaches the next customer', async ({ p
 
 for (const [device, screen] of Object.entries(SCREENS)) {
   for (const withKeyboard of [false, true]) {
-    test(`${device}${withKeyboard ? ' with the keyboard open' : ''}: the first tap on «Conferma» counts, whatever was being typed`, async ({ page, browser }) => {
+    test(`${device}${withKeyboard ? ' with the keyboard open' : ''}: the first tap on «Conferma» counts, whatever was being typed`, async ({ page }) => {
       if (withKeyboard) await simulateKeyboard(page)
-      const { products } = await fillCart(page, browser, screen, 1)
+      const { products } = await fillCart(page, screen, 1)
       if (withKeyboard) {
         // It opens with a field, and closes as soon as the field is left: also halfway through a tap.
         await page.evaluate((open) => {
@@ -219,8 +212,8 @@ const forgetNumbering = (page: Page) =>
       }),
   )
 
-test('while saving, the number stays the one confirmed even if the next one changes', async ({ page, browser }) => {
-  await fillCart(page, browser, SCREENS['iPad 10.2'], 1)
+test('while saving, the number stays the one confirmed even if the next one changes', async ({ page }) => {
+  await fillCart(page, SCREENS['iPad 10.2'], 1)
   await forgetNumbering(page)
   await nameField(page).fill('Lento')
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
@@ -269,8 +262,8 @@ test('while saving, the number stays the one confirmed even if the next one chan
 })
 
 for (const [device, screen] of Object.entries(SCREENS)) {
-  test(`${device}: repeated taps where «Ho visto» comes up do not dismiss what nobody has read`, async ({ page, browser }) => {
-    const { changes } = await fillCart(page, browser, screen, 1)
+  test(`${device}: repeated taps where «Ho visto» comes up do not dismiss what nobody has read`, async ({ page }) => {
+    const { changes } = await fillCart(page, screen, 1)
     // Every 250 ms, on whatever is there. Inside the page, or a slow machine would leave enough time to read.
     await page.evaluate(() => {
       const tap = (left: number) => {
@@ -289,7 +282,7 @@ for (const [device, screen] of Object.entries(SCREENS)) {
         setTimeout(tap, 250, 8)
       }).observe(document.body, { subtree: true, childList: true })
     })
-    await changes[0]!({ price_cents: 600 })
+    changes[0]!({ price_cents: 600 })
     // The change takes up to 5 seconds to arrive, and the taps two more.
     await expect(page).toHaveTitle(/chiuso|finito/, { timeout: 10_000 })
     await expect(page).toHaveTitle('finito')
@@ -306,13 +299,15 @@ for (const [screen, width, height, text] of [
   ['a low screen', 1024, 600, '100%'],
   ['larger text', 1080, 810, '150%'],
 ] as const) {
-  test(`${screen}: the page never scrolls away, and «Conferma» stays inside the cart`, async ({ page, browser }) => {
-    const { products } = await fillCart(page, browser, { width, height, keyboard: 0 }, 9)
+  test(`${screen}: the page never scrolls away, and «Conferma» stays inside the cart`, async ({ page }) => {
+    const { products } = await fillCart(page, { width, height, keyboard: 0 }, 9)
     await page.addStyleTag({ content: `html { font-size: ${text} }` })
     // In the cart, but far below what is in sight.
     await tile(page, products[0]!).scrollIntoViewIfNeeded()
     const excess = () => page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
     await expect.poll(excess).toBeLessThanOrEqual(0)
+    // With larger text the button grows little by little, and the two boxes are not measured in the same moment.
+    await page.evaluate(() => Promise.all(document.getAnimations().map(({ finished }) => finished)))
 
     const [card] = await boxes(cart(page).locator('[data-slot=card]'))
     const [button] = await boxes(confirmButton(page))

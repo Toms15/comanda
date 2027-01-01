@@ -128,9 +128,20 @@ test('a number of an open order is used only after answering, once for each of t
   await correct(page, '8')
   await expect(cart(page)).toContainText('È diMario(in preparazione)')
   await fill(page, 'Anna')
+  // From inside the page: on a slow machine the key would get there when it is right that it closes the window.
+  await page.evaluate(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('[role=dialog]')) return
+      observer.disconnect()
+      setTimeout(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        document.title = 'premuto'
+      }, 100)
+    }).observe(document.body, { subtree: true, childList: true })
+  })
   await confirmButton(page).click()
   await expect(question(page)).toContainText('Mario in preparazione')
-  await page.keyboard.press('Escape')
+  await expect(page).toHaveTitle('premuto')
   await expect(question(page)).toBeVisible()
   await expect(shareIt(page)).toBeEnabled()
   await expect.poll(async () => (await page.keyboard.press('Escape'), await question(page).isVisible())).toBe(false)

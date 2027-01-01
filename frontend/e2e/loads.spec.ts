@@ -23,7 +23,22 @@ async function openStock(page: Page, product: string) {
   await expect(stock(page).getByRole('heading', { name: product, exact: true })).toBeFocused()
 }
 
-test('what the operator loads or marks reaches the cashier by itself, and nothing moves', async ({ page, browser }) => {
+/** Where they are within the grid: a click may scroll it, with the many products of the other tests. */
+const placesOf = (page: Page, products: string[]) =>
+  Promise.all(
+    products.map((name) =>
+      tile(page, name).evaluate((element) => {
+        let scrolled = 0
+        for (let parent = element.parentElement; parent; parent = parent.parentElement) scrolled += parent.scrollTop
+        const { left, top, width, height } = element.getBoundingClientRect()
+        return [left, top + scrolled, width, height].map(Math.round)
+      }),
+    ),
+  )
+
+test('what the operator loads reaches the cashier by itself, and nothing moves', async ({ page, browser }) => {
+  // Three devices, and a round of the sync between one step and the next.
+  test.slow()
   const [product, free] = [unique('Salamella'), unique('Acqua')]
   const customer = unique('Zoë')
   const admin = await openAdmin(browser)
@@ -31,24 +46,16 @@ test('what the operator loads or marks reaches the cashier by itself, and nothin
   await admin.addProduct(free, 100)
   await openCashier(page)
   await expect(tile(page, product)).toContainText('30 pz')
-  for (let i = 0; i < 28; i++) await tile(page, product).click()
+  await tile(page, product).evaluate((button: HTMLElement) => {
+    for (let i = 0; i < 28; i++) button.click()
+  })
+  await expect(tile(page, product)).toContainText('2 pz')
   await nameField(page).fill(customer)
   await confirmButton(page).click()
   await page.getByRole('button', { name: 'Nuovo ordine' }).click()
   await expect(tile(page, product)).toContainText('2 pz')
   await emptyQueue(page)
-  // Within the grid: a click may scroll it, with the many products of the other tests.
-  const places = () =>
-    Promise.all(
-      [product, free].map((name) =>
-        tile(page, name).evaluate((element) => {
-          let scrolled = 0
-          for (let parent = element.parentElement; parent; parent = parent.parentElement) scrolled += parent.scrollTop
-          const { left, top, width, height } = element.getBoundingClientRect()
-          return [left, top + scrolled, width, height].map(Math.round)
-        }),
-      ),
-    )
+  const places = () => placesOf(page, [product, free])
   const before = await places()
 
   const operator = await openOperator(browser)
@@ -78,7 +85,26 @@ test('what the operator loads or marks reaches the cashier by itself, and nothin
   await expect(quantity(operator)).toHaveText('30 pz', { timeout: 5000 })
   expect(await places()).toEqual(before)
 
-  // Sold out by word of the operator, whatever the count says, and also without one.
+
+  const adminPage = await (await browser.newContext()).newPage()
+  await login(adminPage, 'admin')
+  await adminPage.getByRole('button', { name: `Modifica ${product}` }).click()
+  await expect(adminPage.getByRole('dialog')).toContainText('Già venduti 30 e caricati 30, in tutte le serate: ne restano 30.')
+})
+
+test('what the operator marks as sold out reaches cashier and admin, whatever the count says, and nothing moves', async ({ page, browser }) => {
+  test.slow()
+  const [product, free] = [unique('Salamella'), unique('Acqua')]
+  const admin = await openAdmin(browser)
+  await admin.addProduct(product, 550, { initial_quantity: 30 })
+  await admin.addProduct(free, 100)
+  await openCashier(page)
+  await expect(tile(page, product)).toContainText('30 pz')
+  const places = () => placesOf(page, [product, free])
+  const before = await places()
+  const operator = await openOperator(browser)
+  await openStock(operator, product)
+
   await button(operator, 'Esaurito').click()
   await expect(tile(page, product)).toContainText('Esaurito', { timeout: 5000 })
   await tile(page, product).click()
@@ -95,7 +121,7 @@ test('what the operator loads or marks reaches the cashier by itself, and nothin
   const adminPage = browser.contexts().at(-1)!.pages()[0]!
   await expect(adminPage.getByRole('row', { name: new RegExp(product) })).toContainText('Esaurito')
   await adminPage.getByRole('button', { name: `Modifica ${product}` }).click()
-  await expect(adminPage.getByRole('dialog')).toContainText('Già venduti 30 e caricati 30, in tutte le serate: ne restano 30.')
+  await expect(adminPage.getByRole('dialog')).toContainText('Quantità iniziale')
   await adminPage.getByLabel('Quantità iniziale').fill('40')
   await adminPage.getByRole('button', { name: 'Salva' }).click()
   await expect(stock(operator).getByRole('button', { name: product })).toContainText('Esaurito40', { timeout: 5000 })

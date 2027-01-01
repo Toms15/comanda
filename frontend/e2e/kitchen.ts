@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import { adjustmentId } from '../src/operations'
 import { nameUuid } from '../src/uuid'
 import { login } from './login'
+import { syncNow } from './offline'
 
 const EVENING = 'e0000000-0000-4000-8000-000000000001'
 const DEVICE = 'd0000000-0000-4000-8000-000000000001'
@@ -17,7 +18,8 @@ export type Stocked = { name: string; quantity?: number; threshold?: number; sta
 
 /**
  * An operator's device whose server only has these orders, numbered from 1: so nothing arrives from the other tests.
- * It accepts what it is sent, until `offline` says otherwise. With `silent` it never answers.
+ * It accepts what it is sent, until `offline` says otherwise. With `silent` it never answers. Whatever changes here, the app
+ * asks at once: how often it does by itself is up to the tests of the sync, and to those with the real server.
  */
 export async function openKitchen(page: Page, examples: Example[], { stock = [], pageSize = Infinity, role = 'operator', evening = true }: { stock?: Stocked[]; pageSize?: number; role?: string; evening?: boolean } = {}) {
   const products = [...new Set([...stock.map(({ name }) => name), ...examples.flatMap(({ lines = [['Salamella', 1]] }) => lines.map(([name]) => name))])]
@@ -58,7 +60,21 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
     }),
   ]
   /** Something the server has to say at the next request, as if it came from another device. */
-  const arrive = (item: (typeof entries)[number]) => void entries.push(item)
+  const arrive = (item: (typeof entries)[number]) => {
+    entries.push(item)
+    hurry()
+  }
+  let hurrying = false
+  /** Once for all that changes together. */
+  const hurry = () => {
+    if (hurrying) return
+    hurrying = true
+    setTimeout(() => {
+      hurrying = false
+      // The page may be loading, or closed: then it asks by itself.
+      syncNow(page).catch(() => {})
+    })
+  }
   const status = (number: number, status: string, sequence = 5) =>
     arrive(operation(crypto.randomUUID(), 'order.status', 'operator', now, { order_id: idOf('a', number), status, sequence }))
   /** As the cashier does, or another one. */
@@ -106,5 +122,10 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
     return route.fulfill({ json: { ...answers, entries: news, cursor: next, more: next < entries.length, operator_seen_ago: kitchen.operatorSeenAgo, cashier_seen_ago: kitchen.cashierSeenAgo } })
   })
   await login(page, role)
-  return kitchen
+  return new Proxy(kitchen, {
+    set(target, name, value) {
+      hurry()
+      return Reflect.set(target, name, value)
+    },
+  })
 }

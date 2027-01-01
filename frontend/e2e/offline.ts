@@ -12,6 +12,9 @@ export const readyOffline = (page: Page) =>
     if (!serviceWorker.controller) await controlled
   })
 
+/** As when the network comes back: the app syncs at once, and the test does not wait for its next round, up to 15 seconds away. */
+export const syncNow = (page: Page) => page.evaluate(() => void dispatchEvent(new Event('online')))
+
 /** Another transaction keeps the orders, or another table, busy, so nothing can be saved, until the title of the page is «libero». */
 export const keepDatabaseBusy = (page: Page, table = 'orders') =>
   page.evaluate(

@@ -8,6 +8,11 @@ process.env.E2E_PASSWORD ??= randomUUID()
 const port = Number(process.env.E2E_PORT ?? 8123)
 const baseURL = `http://127.0.0.1:${port}`
 
+/** They change the price list, and work in the evening opened by `evening.spec.ts`. */
+const DURING_THE_EVENING = [
+  'sync', 'orders', 'cart', 'stock', 'loads', 'preparation', 'numbers', 'order-list', 'cancel', 'closing', 'service', 'count',
+].map((name) => `${name}.spec.ts`)
+
 export default defineConfig({
   testDir: 'e2e',
   forbidOnly: !!process.env.CI,
@@ -24,11 +29,11 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'app', testIgnore: ['evening.spec.ts', 'sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts', 'loads.spec.ts', 'preparation.spec.ts', 'numbers.spec.ts', 'order-list.spec.ts', 'cancel.spec.ts', 'closing.spec.ts', 'service.spec.ts', 'count.spec.ts', 'between-evenings.spec.ts', 'webkit.spec.ts'] },
+    { name: 'app', testIgnore: ['evening.spec.ts', ...DURING_THE_EVENING, 'between-evenings.spec.ts', 'webkit.spec.ts'] },
     // Opens the evening in which the next ones work.
     { name: 'evening', testMatch: 'evening.spec.ts' },
     // After the admin's tests, which expect to find the price list empty and to change it alone.
-    { name: 'sync', testMatch: ['sync.spec.ts', 'orders.spec.ts', 'cart.spec.ts', 'stock.spec.ts', 'loads.spec.ts', 'preparation.spec.ts', 'numbers.spec.ts', 'order-list.spec.ts', 'cancel.spec.ts', 'closing.spec.ts', 'service.spec.ts', 'count.spec.ts'], dependencies: ['app', 'evening'], fullyParallel: true },
+    { name: 'sync', testMatch: DURING_THE_EVENING, dependencies: ['app', 'evening'], fullyParallel: true },
     // Closes the evening of all the others, so it comes last.
     { name: 'between', testMatch: 'between-evenings.spec.ts', dependencies: ['sync', 'webkit'] },
     // Service worker and local database in WebKit, which is what every iPad runs.
