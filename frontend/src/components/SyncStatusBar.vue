@@ -66,7 +66,8 @@ const { checking, problem, signIn } = useSignIn()
       <div :class="['relative flex h-12 items-center gap-2 self-start rounded-full border-2 px-4', look.class]">
         <component :is="look.icon" aria-hidden="true" class="size-7 shrink-0" />
         <div>
-          <p :class="['font-bold', help && 'leading-5.5', sync.status.value === 'waiting' ? 'text-lg' : help ? 'text-xl' : 'text-2xl']">{{ text.label }}</p>
+          <!-- The longest one is on two lines where the header is full: what is beside would cover the last sync. -->
+          <p :class="['font-bold', help && 'leading-5.5', sync.status.value === 'waiting' ? ['text-lg', !help && 'lg:max-xl:w-min lg:max-xl:leading-5.5 lg:max-xl:whitespace-normal'] : help ? 'text-xl' : 'text-2xl']">{{ text.label }}</p>
           <!-- The whole pill is the button. -->
           <button
             v-if="help"
