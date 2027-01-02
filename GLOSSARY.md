@@ -32,6 +32,22 @@ Le operazioni fatte su un dispositivo che il server non ha ancora confermato. Ap
 Un'operazione che il server ha detto di non accettare. Resta salvata sul dispositivo con il motivo, e si può riprovare.
 _Avoid_: Errore, operazione persa
 
+**Posto** (`seat`):
+Il diritto di lavorare come cassa o come operatore. Per ogni ruolo lo ha un solo dispositivo per volta; l'admin non ne ha bisogno.
+_Avoid_: Licenza, sessione
+
+**Subentro** (`takeover`):
+Il passaggio confermato del posto a un altro dispositivo. Richiede la rete.
+_Avoid_: Trasferimento, cambio utente
+
+**Generazione** (`generation`):
+Il numero d'ordine dei subentri di un ruolo. Ciò che è deciso in una generazione più alta vale su ciò che è deciso in una precedente.
+_Avoid_: Versione
+
+**Dispositivo sostituito**:
+Un dispositivo che ha perso il posto per un subentro. Smette di lavorare appena lo apprende, ma la sua coda è accettata lo stesso.
+_Avoid_: Dispositivo bloccato, scollegato
+
 ### Listino
 
 **Listino** (`price list`):

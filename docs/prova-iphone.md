@@ -161,6 +161,18 @@ iPhone o iPad: ________ Versione: ________
 
 Alla fine rimetti Blocco automatico com'era.
 
+### Subentro (#19)
+
+Servono due iPad, A e B, con l'app installata e l'utente cassa. Comincia con A e una serata aperta.
+
+| | Prova | Risultato atteso | Esito |
+| --- | --- | --- | --- |
+| 32 | Metti A in modalità aereo, conferma un ordine e comincia il successivo senza confermarlo. Accedi con B | B dice che la cassa è già attiva e da quanto A non si sente | |
+| 33 | Su B tocca **Usa questo dispositivo…**, poi **Subentra** | B riceve i dati e propone il numero dopo l'ultimo arrivato al server | |
+| 34 | Togli la modalità aereo ad A | A dice che è stato sostituito, mostra l'ordine non confermato e invia quello in coda, che compare su B | |
+| 35 | Chiudi e riapri A, poi tocca **Torna a lavorare qui…** | A riprende il posto e B risulta sostituito | |
+| 36 | Con l'utente operatore e «Suono attivo» su A, subentra con B e conferma un ordine | Suona solo B; lo schermo di A si può spegnere | |
+
 ## 4. Chiudere
 
 1. Ferma `cloudflared` con `Ctrl+C`: l'indirizzo smette di funzionare.
