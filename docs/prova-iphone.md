@@ -183,7 +183,7 @@ A: ________ B: ________ Luce: ________
 | --- | --- | --- | --- |
 | 37 | Chiudi l'app su B e conferma un ordine su A | Entro 15 secondi in alto compare «Mostra QR», senza spostare i prodotti | |
 | 38 | Metti A e B in modalità aereo e riapri B. Su A conferma un ordine con 8 prodotti, nome e nota con accenti ed emoji, poi tocca **Mostra QR**. Su B tocca **Scansiona QR** e inquadralo | Si legge in pochi secondi: «Importato», con numero, nome e nota giusti. La spia della fotocamera si spegne | |
-| 39 | Conferma altri due ordini. Su A tocca **Mostra QR** in alto e poi **Fatto, prossimo ordine**; su B **Scansiona il prossimo** | Gli ordini passano uno dopo l'altro. Su A diventano «QR mostrato» | |
+| 39 | Conferma altri due ordini. Su A tocca **Mostra QR** in alto e poi **Fatto, prossimo ordine**; su B **Scansiona il prossimo** | Gli ordini passano uno dopo l'altro. Su A diventano «QR mostrato» e in alto resta «N senza conferma», che sparisce quando B torna in rete | |
 | 40 | Rileggi uno di questi QR, poi inquadra un QR qualsiasi, per esempio di una confezione | «Già presente», poi «Non è un ordine» | |
 | 41 | Se il listino lo permette, fai un ordine con oltre 20 prodotti diversi e leggi tutti i suoi QR | B dice quali mancano e salva solo alla fine | |
 | 42 | Su B tocca **Inizia** su un ordine letto. Togli la modalità aereo prima a B, poi ad A | Su A c'è un solo ordine, «In preparazione» e «Ricevuto dall'operatore» | |
