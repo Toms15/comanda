@@ -58,7 +58,7 @@ class SyncController extends Controller
             ...$page,
             ...$outcome,
             // What this server understands: an operation an older one has refused can then be sent again.
-            'types' => array_column(OperationType::cases(), 'value'),
+            'types' => [...array_column(OperationType::cases(), 'value'), ...OperationIntake::FROM_QR],
             "{$other->value}_seen_ago" => Presence::ago($other),
             ...($seat ? ['seat' => $seat] : []),
             // For who counts the stock.

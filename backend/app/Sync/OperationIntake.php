@@ -19,7 +19,13 @@ use Throwable;
  */
 final class OperationIntake
 {
-    /** @var array<string, bool> By device. */
+    /**
+     * What the operator has read from a QR on the cashier's screen, and sends for them: marked with `via` beside the operation, which stays
+     * as the cashier wrote it. Told to the devices together with the types, so what an older server has refused is sent again.
+     */
+    public const FROM_QR = ['order.create:qr'];
+
+    /** @var array<string, bool> By role and device. */
     private array $outOfSeat = [];
 
     private function __construct(private readonly SyncLog $log, private readonly ?string $device) {}
@@ -56,9 +62,9 @@ final class OperationIntake
             if (! $operation) {
                 $id = is_array($input) && is_string($input['id'] ?? null) ? $input['id'] : null;
                 $refused[] = ['id' => $id, 'reason' => 'malformed'];
-            } elseif ($operation->author !== $sender) {
+            } elseif ($operation->author !== $sender && ! self::isFromQr($input, $operation, $sender)) {
                 $refused[] = ['id' => $operation->id, 'reason' => 'role'];
-            } elseif ($this->save($operation)) {
+            } elseif ($this->save($operation, $sender)) {
                 $accepted[] = $operation->id;
             }
         }
@@ -66,16 +72,22 @@ final class OperationIntake
         return ['accepted' => $accepted, 'refused' => $refused];
     }
 
+    /** Only from the operator, and only what the cashier shows: nothing else of another role is accepted, whatever it says of itself. */
+    private static function isFromQr(array $input, Operation $operation, Role $sender): bool
+    {
+        return $sender === Role::Operator && ($input['via'] ?? null) === 'qr' && in_array("{$operation->type->value}:qr", self::FROM_QR, true);
+    }
+
     /**
      * MySQL can undo the whole transaction, and not only the failed query: a dropped connection, a deadlock, a full lock
      * table, a lock timeout with innodb_rollback_on_timeout. Then the savepoint is gone too, whatever the error was, and
      * going back to it fails. That error is not caught here, so nothing is written outside the lock and nothing is accepted.
      */
-    private function save(Operation $operation): bool
+    private function save(Operation $operation, Role $sender): bool
     {
         DB::unprepared('savepoint operation');
         try {
-            $this->accept($operation);
+            $this->accept($operation, $sender);
 
             return true;
         } catch (Throwable $error) {
@@ -92,7 +104,7 @@ final class OperationIntake
         return new RuntimeException("$message: ".$error::class." {$error->getCode()}");
     }
 
-    private function accept(Operation $operation): void
+    private function accept(Operation $operation, Role $sender): void
     {
         $known = $this->log->findOperation($operation->id);
         if ($known) {
@@ -109,12 +121,12 @@ final class OperationIntake
             $operation = $operation->withGeneration(Seats::generationOf($operation->author, $operation->device));
         }
         $this->log->appendOperation($operation);
-        $this->flagReplaced($operation);
+        $this->flagReplaced($operation, $sender);
         match ($operation->type) {
             OperationType::EveningOpen => $this->openEvening($operation),
             OperationType::EveningClose => $this->changeEvening($operation, closed: true),
             OperationType::EveningReopen => $this->changeEvening($operation, closed: false),
-            OperationType::OrderCreate => $this->createOrder($operation),
+            OperationType::OrderCreate => $this->createOrder($operation, fromQr: $operation->author !== $sender),
             OperationType::OrderCancel => $this->cancelOrder($operation),
             OperationType::OrderResolve => $this->resolveOrder($operation),
             OperationType::OrderReceived => $this->markReceived($operation),
@@ -125,11 +137,15 @@ final class OperationIntake
         };
     }
 
-    /** Only what had not arrived before: an operation sent again is no news. */
-    private function flagReplaced(Operation $operation): void
+    /**
+     * Only what had not arrived before: an operation sent again is no news. What was read from a QR is up to the device that made it, as
+     * if that one had sent it: whoever passes it on has nothing to do with it.
+     */
+    private function flagReplaced(Operation $operation, Role $sender): void
     {
-        $device = $this->device ?? $operation->device;
-        if ($this->outOfSeat[$device] ??= Seats::isOutOfSeat($operation->author, $device, identified: $this->device !== null)) {
+        $sending = $operation->author === $sender ? $this->device : null;
+        $device = $sending ?? $operation->device;
+        if ($this->outOfSeat["{$operation->author->value} $device"] ??= Seats::isOutOfSeat($operation->author, $device, identified: $sending !== null)) {
             $this->flag('replaced-device', ['id' => $operation->id, 'type' => $operation->type->value, 'device' => $device]);
         }
     }
@@ -159,7 +175,7 @@ final class OperationIntake
         ]);
     }
 
-    private function createOrder(Operation $operation): void
+    private function createOrder(Operation $operation, bool $fromQr): void
     {
         ['evening_id' => $eveningId, 'number' => $number, 'lines' => $lines] = $operation->data;
 
@@ -167,7 +183,10 @@ final class OperationIntake
         $evening = DB::table('evenings')->where('id', $eveningId)->first();
         if (! $evening) {
             DB::table('evenings')->insert(['id' => $eveningId]);
-            $this->flag('unknown-evening', ['evening_id' => $eveningId, 'order_id' => $operation->id]);
+            // From a QR it is as it should be: the cashier without network, who has the evening, sends it later.
+            if (! $fromQr) {
+                $this->flag('unknown-evening', ['evening_id' => $eveningId, 'order_id' => $operation->id]);
+            }
         } elseif ($evening->closed ?? false) {
             // By the order of arrival, not by the clocks: what was made before the closing on the same device is sent before it.
             $this->flag('order-after-close', ['evening_id' => $eveningId, 'order_id' => $operation->id]);

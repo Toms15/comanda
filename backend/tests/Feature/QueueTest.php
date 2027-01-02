@@ -57,5 +57,5 @@ test('what depends on a refused operation is kept, and falls into place when tha
 });
 
 test('the server says which operations it understands, so that those refused by an older one can be sent again', function () {
-    send([])->assertOk()->assertJson(['types' => array_column(OperationType::cases(), 'value')]);
+    send([])->assertOk()->assertJsonPath('types', [...array_column(OperationType::cases(), 'value'), 'order.create:qr']);
 });
