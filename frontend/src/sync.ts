@@ -5,6 +5,7 @@ import type { Clock } from './clock'
 import type { LocalStore } from './local-store'
 import { followContact, type Contact } from './contact'
 import { OPERATION_TYPES, type Operation } from './operations'
+import { readAwaited, readSeat, type Awaited, type Rival, type SeatRequest } from './seat'
 import type { Role } from './session'
 import { isOurRefusal, readAnswers, readSeen, readSyncPage, readTypes, type SyncPage } from './sync-page'
 
@@ -37,6 +38,10 @@ export type Sync = {
    * only when the attempt is given up.
    */
   slow: Readonly<Ref<boolean>>
+  /** The device that works in place of this one, as of the last answer. Null if there is none, or nobody has said it yet. */
+  rival: Readonly<Ref<Rival | null>>
+  /** The devices that were replaced and may still have something to send. Only for the operator, who counts the stock. */
+  awaited: Readonly<Ref<readonly Awaited[]>>
   /** Syncs now, then keeps going. Called again, it drops the attempt in progress and starts over. */
   start: () => void
   stop: () => void
@@ -48,7 +53,7 @@ export type Sync = {
  * The role is that of the operations: the server refuses them all if another user has signed in meanwhile. `types` are the
  * operations this version understands.
  */
-export type SyncRequest = { cursor: number; types: readonly string[]; role?: Role; operations?: Operation[] }
+export type SyncRequest = { cursor: number; types: readonly string[]; seat?: SeatRequest; role?: Role; operations?: Operation[] }
 
 type Options = {
   /** Rejects when the server cannot be reached. */
@@ -73,6 +78,8 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
   const status = shallowRef<SyncStatus>('waiting')
   const operator = shallowRef<Contact>({ state: 'unknown' })
   const cashier = shallowRef<Contact>({ state: 'unknown' })
+  const rival = shallowRef<Rival | null>(null)
+  const awaited = shallowRef<Awaited[]>([])
   const slow = shallowRef(false)
   const blocks = createBlocks(store.pending)
   let running: AbortController | null = null
@@ -100,6 +107,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       // past it, and what it has lost would never be sent again.
       const rebuild: Rebuild | null = begun ?? ((await store.doubtsServer()) ? fromZero : null)
       const cursor = rebuild ? rebuild.page.cursor : saved
+      const identity = await store.identify()
       const operations = await blocks.next(reading)
       reading = false
       const [first] = operations
@@ -109,7 +117,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       void clock.sleep(SLOW, attempt.signal).then(() => {
         if (!attempt.signal.aborted && blame === 'offline') slow.value = true
       })
-      const { status, data } = await send({ cursor, types: OPERATION_TYPES, ...(first && { role: first.author, operations }) }, attempt.signal)
+      const { status, data } = await send({ cursor, types: OPERATION_TYPES, ...(identity && { seat: identity }), ...(first && { role: first.author, operations }) }, attempt.signal)
       const answeredAt = clock.now()
       // Only a prompt answer ends it: with a slow network it would go on and off at each attempt.
       if (answeredAt - askedAt < SLOW) slow.value = false
@@ -140,14 +148,25 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       const seen = readSeen(data)
       operator.value = followContact(operator.value, seen.operator, answeredAt)
       cashier.value = followContact(cashier.value, seen.cashier, answeredAt)
+      awaited.value = readAwaited(data, answeredAt)
+      const seat = readSeat(data)
+      const seated = seat === null || seat.active
+      if (seat && seat.role === identity?.role) {
+        // Before the page: a device that was replaced must not tell that the operator has received what is in it.
+        blame = 'storage'
+        await store.hearSeat(seat, answeredAt)
+        rival.value = seat.active
+          ? null
+          : { generation: seat.generation, since: answeredAt - seat.since_ago, contact: followContact(rival.value?.contact ?? { state: 'unknown' }, seat.seen_ago, answeredAt), queued: seat.queued }
+      }
       if (rebuild) {
         const whole = { ...page, entries: [...rebuild.page.entries, ...page.entries] }
         if (page.more) return { ...rebuild, page: whole }
         blame = 'storage'
-        if (!(await store.rebuild(rebuild.replaces, whole, clock.now()))) return 'failing'
+        if (!(await store.rebuild(rebuild.replaces, whole, clock.now(), seated))) return 'failing'
       } else {
         blame = 'storage'
-        await store.applyPage(cursor, page, clock.now())
+        await store.applyPage(cursor, page, clock.now(), seated)
       }
       if (types.length > 0) await store.retryUnknown(types)
       if (page.more || (await blocks.hasMore())) return 'more'
@@ -207,6 +226,8 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
     status: readonly(status),
     operator: readonly(operator),
     cashier: readonly(cashier),
+    rival: readonly(rival),
+    awaited: readonly(awaited),
     slow: readonly(slow),
     start() {
       running?.abort()

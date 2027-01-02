@@ -1,5 +1,6 @@
 import type { Contact } from './contact'
 import { MAX_COUNTED } from './operations'
+import type { Awaited } from './seat'
 import type { SyncStatus } from './sync'
 import { atTime } from './sync-text'
 
@@ -31,17 +32,30 @@ function explainContact(who: string, what: string, contact: Contact, now: number
   return null
 }
 
-const ofCashier = (contact: Contact, now: number) => explainContact('La cassa', 'ordini o annullamenti', contact, now)
+const WHO = {
+  cashier: { name: 'La cassa', what: 'ordini o annullamenti' },
+  operator: { name: "L'app dell'operatore", what: 'carichi o conteggi' },
+} as const
+
+/** A device that was replaced by another one. What it had left when last heard of is not all: it may have gone on without the network. */
+export function explainAwaited({ role, replacedAt, seenAt, queued }: Awaited, now: number): string {
+  const { name, what } = WHO[role]
+  const left = queued ? `, con ${queued === 1 ? '1 operazione' : `${queued} operazioni`} da inviare` : ''
+  const seen = seenAt === null ? "non si sa quando si è collegata l'ultima volta" : `si è collegata l'ultima volta ${atTime(seenAt, now)}${left}`
+  return `${name} sostituita ${atTime(replacedAt, now)} può avere ${what} non ancora arrivati: ${seen}.`
+}
+
+const ofCashier = (contact: Contact, now: number) => explainContact(WHO.cashier.name, WHO.cashier.what, contact, now)
 
 /** What may be missing on a device of the operator: only what is known, without ever saying that everything is here. */
-export function missingHere(status: SyncStatus, syncedAt: number | null, doubtful: boolean, cashier: Contact, now: number): string[] {
+export function missingHere(status: SyncStatus, syncedAt: number | null, doubtful: boolean, cashier: Contact, now: number, awaited: readonly Awaited[] = []): string[] {
   if (doubtful) return ['I dati si stanno ricontrollando con il server: possono mancare ordini o annullamenti.']
-  if (status === 'online') return [ofCashier(cashier, now)].filter((text) => text !== null)
+  if (status === 'online') return [ofCashier(cashier, now), ...awaited.map((device) => explainAwaited(device, now))].filter((text) => text !== null)
   const last = syncedAt === null ? 'I dati della cassa non sono mai arrivati.' : `I dati della cassa risalgono ${atTime(syncedAt, now)}.`
   if (status === 'waiting') return [`Connessione in corso. ${last}`]
   return [`${status === 'offline' ? 'Senza rete' : 'Senza sincronizzazione'}. ${last}`]
 }
 
 /** What may be missing on the server. */
-export const missingOnServer = (cashier: Contact, operator: Contact, now: number): string[] =>
-  [ofCashier(cashier, now), explainContact("L'app dell'operatore", 'carichi o conteggi', operator, now)].filter((text) => text !== null)
+export const missingOnServer = (cashier: Contact, operator: Contact, now: number, awaited: readonly Awaited[] = []): string[] =>
+  [ofCashier(cashier, now), explainContact(WHO.operator.name, WHO.operator.what, operator, now), ...awaited.map((device) => explainAwaited(device, now))].filter((text) => text !== null)

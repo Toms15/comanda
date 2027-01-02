@@ -424,5 +424,23 @@
       {"id": "1055918f-c557-55f8-b38a-0edef1f4bb2f", "type": "stock.adjustment", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786730600000, "data": {"product_id": 1, "quantity": -2, "sequence": 1}}
     ],
     "expected": {"stock": {"1": 18, "2": null}, "movements": [], "states": {"1": {"status": "sold_out", "expected": null}}}
+  },
+  {
+    "name": "a load of the device that was replaced adds up, but does not change what the new one says of the product",
+    "settings": [{"product_id": 1, "initial_quantity": 10}],
+    "operations": [
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786731300000, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 9}},
+      {"id": "b0000000-0000-4000-8000-000000000002", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000004", "at": 1786730470000, "generation": 1, "data": {"product_id": 1, "status": "sold_out", "sequence": 1}}
+    ],
+    "expected": {"stock": {"1": 40, "2": null}, "movements": [], "states": {"1": {"status": "sold_out", "expected": null}}}
+  },
+  {
+    "name": "a load of the new device counts more than a later state of the one it has replaced",
+    "settings": [{"product_id": 1, "initial_quantity": 10}],
+    "operations": [
+      {"id": "b0000000-0000-4000-8000-000000000001", "type": "product.status", "author": "operator", "device": "d0000000-0000-4000-8000-000000000002", "at": 1786731300000, "data": {"product_id": 1, "status": "sold_out", "sequence": 9}},
+      {"id": "b0000000-0000-4000-8000-000000000002", "type": "stock.movement", "author": "operator", "device": "d0000000-0000-4000-8000-000000000004", "at": 1786730470000, "generation": 1, "data": {"product_id": 1, "kind": "load", "quantity": 30, "sequence": 1}}
+    ],
+    "expected": {"stock": {"1": 40, "2": null}, "movements": [], "states": {"1": {"status": "available", "expected": null}}}
   }
 ]

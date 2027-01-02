@@ -29,13 +29,15 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'app', testIgnore: ['evening.spec.ts', ...DURING_THE_EVENING, 'between-evenings.spec.ts', 'webkit.spec.ts'] },
+    { name: 'app', testIgnore: ['evening.spec.ts', ...DURING_THE_EVENING, 'between-evenings.spec.ts', 'takeover.spec.ts', 'webkit.spec.ts'] },
     // Opens the evening in which the next ones work.
     { name: 'evening', testMatch: 'evening.spec.ts' },
     // After the admin's tests, which expect to find the price list empty and to change it alone.
     { name: 'sync', testMatch: DURING_THE_EVENING, dependencies: ['app', 'evening'], fullyParallel: true },
-    // Closes the evening of all the others, so it comes last.
+    // Closes the evening of all the others, so it comes after them.
     { name: 'between', testMatch: 'between-evenings.spec.ts', dependencies: ['sync', 'webkit'] },
+    // Real devices that take each other's place. Last, because what they decide prevails on the devices of the others, which do not say who they are.
+    { name: 'takeover', testMatch: 'takeover.spec.ts', dependencies: ['between'] },
     // Service worker and local database in WebKit, which is what every iPad runs.
     { name: 'webkit', testMatch: 'webkit.spec.ts', dependencies: ['app', 'evening'], use: { defaultBrowserType: 'webkit' } },
   ],

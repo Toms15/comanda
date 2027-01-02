@@ -7,6 +7,7 @@ import { Field, FieldLabel } from '@/components/ui/field'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { missingOnServer } from '../counting'
 import type { Category, PriceList } from '../price-list'
+import { atTime } from '../sync-text'
 import CountForm from './CountForm.vue'
 
 /** The count made by the admin, one product after the other. It is the server that says whether it can be done. */
@@ -20,9 +21,15 @@ const groups = computed(() =>
 )
 const chosen = ref<number | ''>('')
 const product = computed(() => groups.value.flatMap(({ products }) => products).find(({ id }) => id === chosen.value))
-const missing = computed(() => missingOnServer(stand.value.cashier, stand.value.operator, props.now))
+const missing = computed(() => missingOnServer(stand.value.cashier, stand.value.operator, props.now, stand.value.awaited))
 
 const busy = ref(false)
+async function stopWaiting(id: number) {
+  if (busy.value) return
+  busy.value = true
+  problem.value = (await props.priceList.stopWaiting(id)) ?? ''
+  busy.value = false
+}
 const problem = ref('')
 const problemText = ref<HTMLElement | null>(null)
 /** On a phone it would come out behind the buttons, as if nothing had happened. */
@@ -106,6 +113,12 @@ watch(uncertain, (still) => {
         @count="count"
         @close="emit('close')"
       >
+        <template v-if="stand.awaited.length > 0" #missing>
+          <p>Se quel dispositivo è rotto o non tornerà più, smetti di aspettarlo. Se invece torna, i suoi dati sono accettati lo stesso.</p>
+          <Button v-for="{ id, role, replacedAt } in stand.awaited" :key="id" type="button" variant="outline" class="mt-2 mr-2 touch-manipulation" :disabled="busy" @click="stopWaiting(id)">
+            Non aspettare più {{ role === 'cashier' ? 'la cassa sostituita' : "l'operatore sostituito" }} {{ atTime(replacedAt, now) }}
+          </Button>
+        </template>
         <p v-if="problem" ref="problemText" role="alert" class="font-semibold text-destructive">{{ problem }}</p>
       </CountForm>
       <DialogFooter v-else>

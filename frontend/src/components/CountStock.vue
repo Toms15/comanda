@@ -22,7 +22,7 @@ const emit = defineEmits<{ close: [] }>()
 const sync = useSync()
 const state = useLive(useLocalStore().syncState)
 const now = useMinute()
-const missing = computed(() => missingHere(sync.status.value, state.value?.syncedAt ?? null, props.counting.doubtful, sync.cashier.value, now.value))
+const missing = computed(() => missingHere(sync.status.value, state.value?.syncedAt ?? null, props.counting.doubtful, sync.cashier.value, now.value, sync.awaited.value))
 
 const failed = ref(false)
 const changed = ref(false)
@@ -55,6 +55,7 @@ async function save(counted: number, seen: number) {
         <DialogTitle class="leading-tight wrap-anywhere">Conta i pezzi: {{ name }}</DialogTitle>
       </DialogHeader>
       <CountForm :stock="stock" :undelivered="counting.undelivered" :closed="counting.closed" :missing="missing" :busy="stockSaving.busy" :problem="`${changed} ${failed}`" @count="save" @close="emit('close')">
+        <template v-if="sync.awaited.value.length > 0" #missing><p>Se quel dispositivo non tornerà più, l'admin può toglierlo da questo avviso in «Conta i pezzi».</p></template>
         <p v-if="changed" ref="changedText" role="alert" class="font-semibold text-destructive">Non registrato: la giacenza era appena cambiata. Controlla la differenza e conferma di nuovo.</p>
         <SavingProblem :slow="stockSaving.slow" :failed="failed" />
       </CountForm>

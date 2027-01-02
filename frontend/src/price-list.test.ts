@@ -530,9 +530,21 @@ describe('counting the pieces', () => {
     const priceList = await openPriceList(stand(10), stand(10, 0, {}), stand(10, 0, { evening_open: true, cashier_seen_ago: 60_000 }))
     expect(priceList.stand.value).toMatchObject({ eveningOpen: false, cashier: { state: 'here' }, operator: { state: 'never' } })
     await priceList.load()
-    expect(priceList.stand.value).toEqual({ eveningOpen: true, cashier: { state: 'unknown' }, operator: { state: 'unknown' } })
+    expect(priceList.stand.value).toEqual({ eveningOpen: true, cashier: { state: 'unknown' }, operator: { state: 'unknown' }, awaited: [] })
     await priceList.load()
     expect(priceList.stand.value).toMatchObject({ eveningOpen: true, cashier: { state: 'away', ago: 60_000 } })
+  })
+
+  test('a replaced device that will never come back is no longer waited for', async () => {
+    const awaited = [{ id: 4, role: 'cashier', replaced_ago: 1000, seen_ago: null, queued: 2 }]
+    const before = { evening_open: false, cashier_seen_ago: 1000, operator_seen_ago: 1000, awaited }
+    const priceList = await openPriceList(stand(10, 0, before), 'offline', stand(10, 0, { ...before, awaited: [] }))
+    expect(priceList.stand.value.awaited).toMatchObject([{ id: 4, role: 'cashier', seenAt: null, queued: 2 }])
+    expect(await priceList.stopWaiting(4)).toMatch(/Il server non risponde/)
+    expect(priceList.stand.value.awaited).toHaveLength(1)
+    expect(await priceList.stopWaiting(4)).toBeNull()
+    expect(priceList.requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/admin/awaited/4/dismiss' })
+    expect(priceList.stand.value.awaited).toEqual([])
   })
 
   test('what the counts have changed is told apart from sales and loads, and the quantity to type still adds up', () => {

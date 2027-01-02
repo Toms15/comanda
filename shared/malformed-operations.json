@@ -111,6 +111,9 @@
     {"name": "count with the id of another sequence", "base": "adjustment", "set": {"data.sequence": 2}},
     {"name": "count with sequence zero", "base": "adjustment", "set": {"data.sequence": 0}},
     {"name": "count by the cashier", "base": "adjustment", "set": {"author": "cashier"}},
-    {"name": "count without its product", "base": "adjustment", "unset": ["data.product_id"]}
+    {"name": "count without its product", "base": "adjustment", "unset": ["data.product_id"]},
+    {"name": "generation zero, which is left out", "base": "status", "set": {"generation": 0}},
+    {"name": "generation that is not an integer", "base": "order", "set": {"generation": 1.5}},
+    {"name": "generation as text", "base": "close", "set": {"generation": "1"}}
   ]
 }

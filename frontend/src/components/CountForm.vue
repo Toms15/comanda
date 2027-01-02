@@ -71,6 +71,7 @@ function submit() {
         <strong class="block">Possono mancare dei dati</strong>
         <p v-for="text in missing" :key="text">{{ text }}</p>
         <p>Una vendita già fatta che arriva dopo il conteggio viene tolta una seconda volta. Se puoi aspetta, oppure riconta dopo.</p>
+        <slot name="missing" />
       </div>
     </div>
     <p v-if="undelivered > 0" class="text-base leading-snug compact:text-sm">

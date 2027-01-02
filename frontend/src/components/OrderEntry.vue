@@ -38,7 +38,7 @@ const SLOW_MS = 4000
 /** After a change of screen, the second tap of a nervous finger must not press what has come under it. */
 const SETTLE_MS = 500
 
-/** `active` is false while something else is in its place. `serving` is false once the evening is closed: then nothing can be confirmed. */
+/** `active` is false while something else is in its place. `serving` is false once the evening is closed, or another device works in place of this one: then nothing can be confirmed. */
 const props = defineProps<{ evening: Evening; active: boolean; serving: boolean }>()
 const store = useLocalStore()
 const sync = useSync()
@@ -314,7 +314,9 @@ const inProgress = computed(() => started.value && !confirmed.value)
 /** The last order is still on the screen, for its slip and its change. */
 const showing = computed(() => confirmed.value !== null)
 const giving = computed(() => showing.value && received.value !== null)
-defineExpose({ inProgress, showing, giving, redo, next })
+/** To be made again elsewhere, if this device is no longer the one at work. */
+const draft = computed(() => (inProgress.value ? { lines: inCart(lines.value), customer: customer.value.trim(), note: note.value.trim(), totalCents: total.value } : null))
+defineExpose({ inProgress, draft, showing, giving, redo, next })
 </script>
 
 <template>

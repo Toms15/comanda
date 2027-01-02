@@ -155,14 +155,18 @@ function earliest(known: OrderReceived | undefined, other: OrderReceived): Order
 }
 
 /**
- * The highest sequence counts. Two devices of the same role may use the same one: then the later by their clocks, then the
- * higher id. Any rule would do, as long as everybody follows the same one.
+ * What the latest device says counts, and then the highest sequence. Two devices of the same generation may use the same one: then the
+ * later by their clocks, then the higher id. Any rule would do, as long as everybody follows the same one.
  */
 function highest<T extends EveningChange | OrderStatusChange | ProductStatusChange | StockMovement>(known: T | undefined, other: T): T {
-  if (!known) return other
-  const difference = sequenceOf(other) - sequenceOf(known) || other.at - known.at
+  // The same one: what comes now is the version of the server, which if older has dropped the generation.
+  if (!known || known.id === other.id) return other
+  const difference = generationOf(other) - generationOf(known) || sequenceOf(other) - sequenceOf(known) || other.at - known.at
   return difference > 0 || (difference === 0 && other.id >= known.id) ? other : known
 }
+
+/** Without one it was made before any takeover. */
+const generationOf = ({ generation = 0 }: Operation) => generation
 
 /** The place of a state or of a load among those of its evening, order or product: the next one takes the following. Corrections have none. */
 export const sequenceOf = (operation: EveningChange | OrderStatusChange | ProductStatusChange | StockMovement | undefined): number =>

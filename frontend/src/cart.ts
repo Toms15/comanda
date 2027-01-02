@@ -4,6 +4,9 @@ import { MAX_QUANTITY } from './operations'
 /** A product with the name and the price it is sold at, in whole cents. */
 export type Line = { productId: number; name: string; priceCents: number; quantity: number }
 
+/** An order that has not been confirmed, to be read and made again elsewhere. */
+export type Draft = { lines: Line[]; customer: string; note: string; totalCents: number }
+
 /** Something the cashier has to know before confirming, because the cart is no longer what it was. */
 export type CartChange =
   | { kind: 'price'; name: string; from: number; to: number }

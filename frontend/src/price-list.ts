@@ -3,6 +3,7 @@ import type { Api, ApiResult } from './api'
 import { followContact, type Contact } from './contact'
 import { formatDifference } from './counting'
 import { parsePrice } from './money'
+import { readAwaited, type Awaited } from './seat'
 import { MAX_COUNTED, PRODUCT_STATUSES, type ProductStatus } from './operations'
 
 export type Product = {
@@ -62,7 +63,7 @@ export type Attempt = {
 export type Refusal = { fields: Partial<Record<'name' | 'price' | 'category' | 'initial' | 'threshold', string>>; message: string | null }
 
 /** What the admin has to know before counting, when the list was last received. */
-export type Stand = { eveningOpen: boolean; cashier: Contact; operator: Contact }
+export type Stand = { eveningOpen: boolean; cashier: Contact; operator: Contact; awaited: readonly Awaited[] }
 
 /** Why a count is not registered. `unsure`: the server did not answer, so it may be. */
 export type CountProblem = { message: string; unsure: boolean }
@@ -86,6 +87,8 @@ export type PriceList = {
    * Answers with the stock the server has now, which may be another if something has arrived since.
    */
   countStock: (product: Pick<Product, 'id' | 'stock' | 'lastAdjustment'>, counted: number) => Promise<{ stock: number } | CountProblem>
+  /** Nobody waits any more for a device that was replaced. What it sends is accepted all the same. */
+  stopWaiting: (id: number) => Promise<Problem>
   moveCategory: (id: number, step: -1 | 1) => Promise<Problem>
   moveProduct: (id: number, step: -1 | 1) => Promise<Problem>
 }
@@ -99,7 +102,7 @@ export function createPriceList(api: Api, checkSession: () => Promise<unknown>):
   const categories = shallowRef<Category[] | null>(null)
   const uncertain = shallowRef(false)
   const receivedAt = shallowRef<number | null>(null)
-  const stand = shallowRef<Stand>({ eveningOpen: true, cashier: { state: 'unknown' }, operator: { state: 'unknown' } })
+  const stand = shallowRef<Stand>({ eveningOpen: true, cashier: { state: 'unknown' }, operator: { state: 'unknown' }, awaited: [] })
   /** The last list received, to go back to when a move fails. */
   let saved: Category[] | null = null
   /** Orders already on screen and not yet sent: only the latest of each list matters. */
@@ -261,6 +264,12 @@ export function createPriceList(api: Api, checkSession: () => Promise<unknown>):
         return { message: explainCount(result), unsure: unanswered }
       }),
 
+    stopWaiting: (id) =>
+      inTurn(async () => {
+        const { ok, result } = await request('POST', `/api/admin/awaited/${id}/dismiss`)
+        return ok ? null : explainLoad(result)
+      }),
+
     moveCategory: (id, step) =>
       move('/api/admin/categories/order', categories.value ?? [], id, step, (items) => (categories.value = items)),
 
@@ -380,7 +389,7 @@ function explainMove(result: ApiResult | null): string {
 function readStand(data: unknown, at: number): Stand {
   const { evening_open: eveningOpen, cashier_seen_ago: cashier, operator_seen_ago: operator } = data as Record<string, unknown>
   const contact = (ago: unknown) => followContact({ state: 'unknown' }, ago === null || Number.isSafeInteger(ago) ? (ago as number | null) : undefined, at)
-  return { eveningOpen: eveningOpen !== false, cashier: contact(cashier), operator: contact(operator) }
+  return { eveningOpen: eveningOpen !== false, cashier: contact(cashier), operator: contact(operator), awaited: readAwaited(data, at) }
 }
 
 /** Null when the answer is not a price list, for example the login page of a hotspot. */

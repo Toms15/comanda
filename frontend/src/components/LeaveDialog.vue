@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { useLocalStore, useSession, useSync } from '../injection'
 import { mustStay, type Leaving } from '../leaving'
 import { useLive } from '../live'
+import { canWork } from '../seat'
 import { useSettling } from '../settling'
 import { useSignIn } from '../sign-in'
 import { SYNC_TEXT } from '../sync-text'
@@ -17,6 +18,7 @@ const sync = useSync()
 const store = useLocalStore()
 const { checking, problem, signIn } = useSignIn()
 
+const seat = useLive(store.seat)
 const live = useLive(store.unsent)
 const unsent = computed(() => (props.leaving.state === 'unknown' ? null : (live.value ?? props.leaving.unsent)))
 const stuck = computed(() => !unsent.value || mustStay(unsent.value))
@@ -46,7 +48,7 @@ const settling = useSettling(() => true, () => stuck.value)
       <template v-else-if="stuck">
         <p role="status"><strong>{{ what }}</strong> Può inviare da qui solo «{{ session.user.value?.username }}».</p>
         <p>{{ advice }}</p>
-        <p>Intanto puoi continuare a lavorare.</p>
+        <p v-if="canWork(seat)">Intanto puoi continuare a lavorare.</p>
         <p v-if="problem" role="alert" class="font-semibold text-destructive">{{ problem }}</p>
       </template>
       <p v-else-if="unsent.refused > 0">

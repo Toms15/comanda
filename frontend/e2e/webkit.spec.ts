@@ -65,6 +65,8 @@ test.describe('without the service worker, which would hide the requests from th
     await page.getByRole('button', { name: 'Chiudi serata…' }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Chiudi lo stesso' }).click()
     await expect(page.getByRole('heading', { name: 'Apri una nuova serata' })).toBeVisible()
+    // Reloading before the answer would send it again, rightly.
+    await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
     await page.reload()
     await expect(page.getByLabel('Numero del primo foglietto')).toHaveValue('2')
     await page.getByRole('button', { name: "Riapri l'ultima serata…" }).click()

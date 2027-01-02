@@ -14,6 +14,7 @@ import {
   adjustmentId, cancelId, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, type EveningOpen, type Money, type Operation, type OrderStatus,
   type ProductStatus,
 } from './operations'
+import { canWork, describeSeat, followSeat, type Seat, type SeatAnswer, type SeatRequest, type SeatRole } from './seat'
 import type { Claim, Role, User } from './session'
 import { lastAdjustment, loadsOf, movementOf, movementsOf, newsOf, stateOf, sumOf, type Load, type Movement, type StockNews } from './stock'
 import type { Answers, SyncPage } from './sync-page'
@@ -170,6 +171,12 @@ export type LocalStore = {
   pending: (limit: number, held?: ReadonlySet<string>, closings?: boolean) => Promise<Operation[]>
   /** Takes out of the queue what the server has answered about. `types`: the operations it understands, if it says so. */
   settle: (accepted: Answers['accepted'], refused: Answers['refused'], types?: string[]) => Promise<void>
+  /** Whether this device is the one at work, as far as it knows. Null until the server has said it. */
+  seat: () => Promise<Seat | null>
+  /** What the server has to know of this device. Null for who has no seat. */
+  identify: () => Promise<SeatRequest | null>
+  /** What the server says of the seat. A command being saved ends first, and the next ones save nothing if the seat is lost. */
+  hearSeat: (answer: SeatAnswer, at: number) => Promise<void>
   /** Also opens the database again if it had failed: Dexie never does it by itself. */
   syncState: () => Promise<SyncState>
   /**
@@ -179,14 +186,17 @@ export type LocalStore = {
   doubtServer: () => Promise<void>
   /** Still so after a restart. */
   doubtsServer: () => Promise<boolean>
-  /** Saves a page received after the given cursor together with the new cursor, or nothing at all. */
-  applyPage: (after: number, page: SyncPage, at: number) => Promise<void>
+  /**
+   * Saves a page received after the given cursor together with the new cursor, or nothing at all. `seated`: when it was read the
+   * server knew that the seat belongs to this device, so after the last page it can work.
+   */
+  applyPage: (after: number, page: SyncPage, at: number, seated?: boolean) => Promise<void>
   /**
    * Same, but the page holds the whole log and its price list takes the place of the old one. Orders and evenings are never
    * removed, and those of this role that the server has lost go back in the queue. False if the server has lost the price
    * list too: then only the queue changes, because the old price list is better than none.
    */
-  rebuild: (after: number, page: SyncPage, at: number) => Promise<boolean>
+  rebuild: (after: number, page: SyncPage, at: number, seated?: boolean) => Promise<boolean>
 }
 
 /** The first reception takes a few seconds, whatever the number of pages. */
@@ -248,7 +258,18 @@ export function openDatabase(options?: DexieOptions): Database {
     const sync = await meta.get('sync')
     if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
   })
+  // The previous app dropped the generation of the operations it received. Those in the queue have none, which is right.
+  db.version(10).upgrade(async (transaction) => {
+    const meta = transaction.table<SyncState, string>('meta')
+    const sync = await meta.get('sync')
+    if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
+  })
   return db
+}
+
+/** Another device has the seat, or this one has not received everything yet: nothing is saved. */
+export class NotAtWork extends Error {
+  override name = 'NotAtWork'
 }
 
 export function createLocalStore(db: Database, { user, now }: Options): LocalStore {
@@ -256,6 +277,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
   const readSyncState = async () => ((await db.meta.get('sync')) as SyncState | undefined) ?? { cursor: 0, syncedAt: null }
   const readNews = async () => ((await db.meta.get('stockNews')) as NewsBatch | undefined) ?? null
   const isDoubtful = async () => (await db.meta.get('doubtful')) !== undefined
+  const readSeats = async () => ((await db.meta.get('seats')) as Partial<Record<Role, Seat>> | undefined) ?? {}
   const readCurrentEvening = async () => currentEvening(await db.evenings.toArray())
 
   // From here on, only inside a transaction.
@@ -356,11 +378,19 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     if (added.length > 0) await db.movements.bulkPut(added)
   }
 
+  /** One for each database: the app on the home screen and the browser are two, and so is a device whose data has been deleted. */
+  const readDevice = async () => {
+    let device = (await db.meta.get('device')) as string | undefined
+    if (!device) await db.meta.put((device = crypto.randomUUID() as string), 'device')
+    return device
+  }
+
   /** Checked before saving: what the server would refuse must never be confirmed to the customer. */
   const perform = async (type: Operation['type'], author: Role, data: object, id: string = crypto.randomUUID(), at = now()) => {
-    let device = await db.meta.get('device')
-    if (!device) await db.meta.put((device = crypto.randomUUID()), 'device')
-    const operation = operationSchema.parse({ id, type, author, device, at, data })
+    const seat = (await readSeats())[author]
+    if (!canWork(seat)) throw new NotAtWork()
+    const device = await readDevice()
+    const operation = operationSchema.parse({ id, type, author, device, at, ...(seat?.generation && { generation: seat.generation }), data })
     await apply(operation, false)
     await own()
     await db.queue.add(operation)
@@ -400,7 +430,8 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
 
   /** The operator's device tells that it has the orders, however they got here. */
   const confirmReceived = async () => {
-    if (role() !== 'operator') return
+    // Nobody looks at a device that has been replaced: the cashier must not believe that the order has got there.
+    if (role() !== 'operator' || !canWork((await readSeats()).operator)) return
     for (const { id } of await db.orders.where('unconfirmed').equals(1).toArray()) {
       await perform('order.received', 'operator', { order_id: id })
     }
@@ -472,8 +503,16 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     await db.orders.filter(isOver).modify({ cancelSeen: true })
   }
 
+  /** It has received everything there was when it took the seat. */
+  const beginWork = async (at: number) => {
+    const current = role()
+    const seats = await readSeats()
+    const seat = current && seats[current]
+    if (seat?.state === 'receiving') await db.meta.put({ ...seats, [current!]: { ...seat, state: 'active', since: at } satisfies Seat }, 'seats')
+  }
+
   /** `tell`: what the operator says is news for the cashier. */
-  const save = async (page: SyncPage, at: number, tell: boolean) => {
+  const save = async (page: SyncPage, at: number, tell: boolean, seated: boolean) => {
     const news: StockNews[] = []
     const { syncedAt } = await readSyncState()
     if (syncedAt === null && (await db.orders.count()) === 0) await db.meta.put(at, 'receiving')
@@ -490,6 +529,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     await db.meta.put({ cursor: page.cursor, syncedAt: page.more ? syncedAt : at }, 'sync')
     // Not before the last page, which may say that they were already confirmed.
     if (page.more) return
+    if (seated) await beginWork(at)
     await confirmReceived()
     if (syncedAt !== null) return
     // Interrupted for long, the operator may have seen, or begun, an order cancelled only later.
@@ -759,6 +799,27 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
           .anyOf([...accepted, ...refused.map(({ id }) => id)])
           .delete()
       }),
+    seat: async () => {
+      const current = role()
+      return (current && (await readSeats())[current]) ?? null
+    },
+    identify: () =>
+      db.transaction('rw', db.queue, db.meta, async () => {
+        const current = role()
+        if (!current || current === 'admin') return null
+        const queued = (await isDoubtful()) ? null : await queuedBy(current)
+        return describeSeat(current satisfies SeatRole, await readDevice(), (await readSeats())[current], queued)
+      }),
+    hearSeat: (answer, at) =>
+      db.transaction('rw', db.meta, async () => {
+        const seats = await readSeats()
+        const known = seats[answer.role]
+        const next = followSeat(known, answer, at, (await readSyncState()).syncedAt !== null)
+        if (!next) return
+        await db.meta.put({ ...seats, [answer.role]: next }, 'seats')
+        // Another device has used other slips in the meantime: it goes on from the highest number known.
+        if (known && next.state === 'receiving' && answer.role === 'cashier') await db.meta.delete('numbering')
+      }),
     async syncState() {
       if (!db.isOpen()) await db.open()
       return readSyncState()
@@ -770,21 +831,21 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
         await resendReopenings()
       }),
     doubtsServer: isDoubtful,
-    applyPage: (after, page, at) =>
+    applyPage: (after, page, at, seated = true) =>
       db.transaction('rw', db.tables, async () => {
         // Another tab has moved on in the meantime: this page would bring old data back.
         const { cursor, syncedAt } = await readSyncState()
         // On a device that is receiving everything for the first time nothing is newer than the rest.
-        if (cursor === after && !(await isDoubtful())) await save(page, at, syncedAt !== null)
+        if (cursor === after && !(await isDoubtful())) await save(page, at, syncedAt !== null, seated)
       }),
-    rebuild: (after, page, at) =>
+    rebuild: (after, page, at, seated = true) =>
       db.transaction('rw', db.tables, async () => {
         if ((await readSyncState()).cursor !== after) return true
         await requeueLost(page)
         if (!page.entries.some(({ type }) => type !== 'operation')) return false
         await db.categories.clear()
         await db.products.clear()
-        await save(page, at, false)
+        await save(page, at, false, seated)
         await dropLostCounts(page)
         await db.meta.delete('doubtful')
         return true

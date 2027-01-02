@@ -7,9 +7,11 @@ import OpenEvening from '../components/OpenEvening.vue'
 import OperatorPresence from '../components/OperatorPresence.vue'
 import OrderEntry from '../components/OrderEntry.vue'
 import OrderList from '../components/OrderList.vue'
+import SeatPanel from '../components/SeatPanel.vue'
 import StorageProblem from '../components/StorageProblem.vue'
 import SyncStatusBar from '../components/SyncStatusBar.vue'
 import ToVerifyCount from '../components/ToVerifyCount.vue'
+import { useSeat } from '../at-work'
 import { useLocalStore } from '../injection'
 import { useLive } from '../live'
 import type { Evening } from '../local-store'
@@ -20,7 +22,8 @@ import { useSettling } from '../settling'
 const store = useLocalStore()
 const evening = useLive(store.evening)
 const closedEvening = useLive(store.closedEvening)
-useScreenOn(() => (evening.value === undefined ? undefined : evening.value !== null))
+const { seat, seated, away, turn } = useSeat()
+useScreenOn(() => (away.value ? false : evening.value === undefined ? undefined : evening.value !== null))
 const toVerify = useLive(store.toVerify)
 const entry = useTemplateRef<InstanceType<typeof OrderEntry>>('entry')
 
@@ -48,9 +51,16 @@ watch(evening, (now) => now && (last.value = now), { immediate: true, flush: 'sy
 const working: ComputedRef<Evening | undefined> = computed(() => evening.value ?? (evening.value === null && (entry.value?.inProgress || entry.value?.showing) ? last.value : undefined))
 
 /** Whether an evening has to be opened. The whole screen changes: a second tap must not press what has come under it. */
-const opening = computed(() => evening.value !== undefined && !evening.value && !entry.value?.showing)
+const opening = computed(() => !away.value && evening.value !== undefined && !evening.value && !entry.value?.showing)
+/** Another device is at work, or this one has still to receive everything. First the last order is done with: its change may not have been given yet. */
+const stopped = computed(() => away.value && !entry.value?.showing)
+watch(seated, (now) => {
+  if (now) return
+  closing.value = null
+  void show(false)
+})
 const turns = ref(0)
-watch(opening, () => turns.value++)
+watch([opening, turn], () => turns.value++)
 const settling = useSettling(() => turns.value > 0, () => turns.value, 700)
 
 /** The evening the cashier is asked about: the window goes on speaking of it until it has an answer. */
@@ -86,6 +96,7 @@ function redo(order: Order) {
           :variant="listing === list ? 'default' : 'outline'"
           class="relative touch-manipulation px-3 max-sm:px-2 max-sm:text-base"
           :aria-pressed="listing === list"
+          :disabled="!seated"
           @click="show(list)"
         >
           {{ list ? 'Ordini' : 'Vendita' }}
@@ -94,7 +105,7 @@ function redo(order: Order) {
       </div>
     </template>
     <template #status>
-      <SyncStatusBar class="lg:order-2 lg:min-w-0 lg:border-0 lg:p-0"><OperatorPresence :serving="!!evening" /></SyncStatusBar>
+      <SyncStatusBar class="lg:order-2 lg:min-w-0 lg:border-0 lg:p-0"><OperatorPresence :serving="!!evening && !away" /></SyncStatusBar>
     </template>
     <OrderList
       v-if="listing"
@@ -104,13 +115,14 @@ function redo(order: Order) {
       @redo="redo"
       @close-evening="closing = evening?.id ?? null"
     />
+    <SeatPanel v-if="stopped && selling" role="cashier" :seat="seat ?? null" :draft="entry?.draft" />
     <!-- Only hidden, so that whatever has been started is found as it was. -->
-    <div v-show="selling" class="contents" :inert="settling">
+    <div v-show="selling && !stopped" class="contents" :inert="settling">
       <div v-if="working" v-show="evening || entry?.showing" class="contents">
-        <OrderEntry ref="entry" :evening="working" :active="selling && !!evening" :serving="!!evening" />
+        <OrderEntry ref="entry" :evening="working" :active="selling && !!evening && !stopped" :serving="!!evening && !away" />
       </div>
       <OpenEvening v-if="opening" :waiting="entry?.inProgress ?? false" />
-      <StorageProblem v-else-if="!evening && !working" />
+      <StorageProblem v-else-if="!evening && !working && !stopped" />
     </div>
     <CloseEvening
       v-if="closing"

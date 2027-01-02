@@ -36,7 +36,8 @@ const text = (max: number) => z.string().check(z.refine((value) => /[^ \t\n\r\0\
 
 /** The last moment `Date` can show: no clock goes further. */
 const time = integer(0, 8_640_000_000_000_000)
-const base = { id: uuid, device: uuid, at: time }
+/** `generation` is that of the seat of the device that made it. Left out when it is 0, as in the operations made before the seats. */
+const base = { id: uuid, device: uuid, at: time, generation: z.optional(sequence) }
 const cashier = z.literal('cashier')
 const operator = z.literal('operator')
 
