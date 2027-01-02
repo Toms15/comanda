@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\OperationType;
 use App\Enums\Role;
 use App\Models\Product;
 use App\Models\User;
@@ -174,4 +175,26 @@ function permutations(array $items): array
     }
 
     return $all;
+}
+
+const CASHIER_DEVICE = 'd0000000-0000-4000-8000-0000000000ca';
+const OPERATOR_DEVICE = 'd0000000-0000-4000-8000-0000000000fe';
+
+/** As a device sends what it has read from the screen of the other. */
+function fromQr(array $operation): array
+{
+    return [...$operation, 'via' => 'qr'];
+}
+
+function sendBy(Role $role, string $device, array $operations): TestResponse
+{
+    return test()->actingAs(User::factory()->create(['role' => $role]))->postJson('/api/sync', [
+        'cursor' => 0, 'types' => array_column(OperationType::cases(), 'value'),
+        'seat' => ['role' => $role->value, 'device' => $device], 'role' => $role->value, 'operations' => $operations,
+    ])->assertOk();
+}
+
+function receipt(string $order): array
+{
+    return operation('order.received', ['order_id' => $order], ['device' => OPERATOR_DEVICE]);
 }

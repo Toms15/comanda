@@ -20,10 +20,11 @@ use Throwable;
 final class OperationIntake
 {
     /**
-     * What the operator has read from a QR on the cashier's screen, and sends for them: marked with `via` beside the operation, which stays
-     * as the cashier wrote it. Told to the devices together with the types, so what an older server has refused is sent again.
+     * What one role has read from a QR on the screen of the other, and sends for it: the operator what the cashier has said about an order,
+     * the cashier what the operator has said about the stock. It is marked with `via` beside the operation, which stays as its author wrote
+     * it. Told to the devices together with the types, so what an older server has refused is sent again.
      */
-    public const FROM_QR = ['order.create:qr'];
+    public const FROM_QR = ['order.create:qr', 'order.cancel:qr', 'stock.movement:qr', 'stock.adjustment:qr', 'product.status:qr'];
 
     /** @var array<string, bool> By role and device. */
     private array $outOfSeat = [];
@@ -62,7 +63,7 @@ final class OperationIntake
             if (! $operation) {
                 $id = is_array($input) && is_string($input['id'] ?? null) ? $input['id'] : null;
                 $refused[] = ['id' => $id, 'reason' => 'malformed'];
-            } elseif ($operation->author !== $sender && ! self::isFromQr($input, $operation)) {
+            } elseif ($operation->author !== $sender && ! self::isFromQr($input, $operation, $sender)) {
                 $refused[] = ['id' => $operation->id, 'reason' => 'role'];
             } elseif ($this->save($operation, $sender)) {
                 $accepted[] = $operation->id;
@@ -72,10 +73,12 @@ final class OperationIntake
         return ['accepted' => $accepted, 'refused' => $refused];
     }
 
-    /** Only what the cashier shows, and only they can have made, so who sends it for them is the operator. Nothing else of another role is accepted. */
-    private static function isFromQr(array $input, Operation $operation): bool
+    /** Only what the other device shows. Nothing else of another role is accepted, nor what the admin does, which no QR holds. */
+    private static function isFromQr(array $input, Operation $operation, Role $sender): bool
     {
-        return ($input['via'] ?? null) === 'qr' && in_array("{$operation->type->value}:qr", self::FROM_QR, true);
+        return ($input['via'] ?? null) === 'qr'
+            && in_array("{$operation->type->value}:qr", self::FROM_QR, true)
+            && $operation->author === ($sender === Role::Operator ? Role::Cashier : Role::Operator);
     }
 
     /**

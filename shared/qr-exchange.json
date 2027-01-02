@@ -1,0 +1,5 @@
+{
+  "about": "What each role can read from a QR on the screen of the other, and send for it. By the name of the base in malformed-operations.json: whatever is not here is refused.",
+  "operator": ["order", "cancel", "cancelDelivered"],
+  "cashier": ["load", "correction", "productStatus", "adjustment"]
+}

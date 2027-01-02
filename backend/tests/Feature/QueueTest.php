@@ -3,6 +3,7 @@
 use App\Enums\OperationType;
 use App\Enums\Role;
 use App\Models\Product;
+use App\Sync\OperationIntake;
 use Illuminate\Support\Facades\DB;
 
 /** Everything that must not change when the same operations come again. */
@@ -57,5 +58,5 @@ test('what depends on a refused operation is kept, and falls into place when tha
 });
 
 test('the server says which operations it understands, so that those refused by an older one can be sent again', function () {
-    send([])->assertOk()->assertJsonPath('types', [...array_column(OperationType::cases(), 'value'), 'order.create:qr']);
+    send([])->assertOk()->assertJsonPath('types', [...array_column(OperationType::cases(), 'value'), ...OperationIntake::FROM_QR]);
 });

@@ -5,28 +5,6 @@ use App\Models\Product;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Testing\TestResponse;
-
-const CASHIER_DEVICE = 'd0000000-0000-4000-8000-0000000000ca';
-const OPERATOR_DEVICE = 'd0000000-0000-4000-8000-0000000000fe';
-
-/** As the operator sends what they have read from the cashier's screen. */
-function fromQr(array $operation): array
-{
-    return [...$operation, 'via' => 'qr'];
-}
-
-function sendBy(Role $role, string $device, array $operations): TestResponse
-{
-    return test()->actingAs(User::factory()->create(['role' => $role]))->postJson('/api/sync', [
-        'cursor' => 0, 'seat' => ['role' => $role->value, 'device' => $device], 'role' => $role->value, 'operations' => $operations,
-    ])->assertOk();
-}
-
-function receipt(string $order): array
-{
-    return operation('order.received', ['order_id' => $order], ['device' => OPERATOR_DEVICE]);
-}
 
 test('an order read from a QR counts once, whoever brings it first and however often', function (bool $operatorFirst) {
     $product = Product::factory()->create();
@@ -69,13 +47,13 @@ test('from the operator nothing else of another role is accepted, whatever it sa
     'an order without the mark' => fn () => order((string) Str::uuid()),
     'another mark' => fn () => [...order((string) Str::uuid()), 'via' => 'copy'],
     'a mark that is not text' => fn () => [...order((string) Str::uuid()), 'via' => ['qr']],
-    'a cancellation' => fn () => fromQr(cancel((string) Str::uuid())),
+    'a cancellation without the mark' => fn () => cancel((string) Str::uuid()),
     'an outcome' => fn () => fromQr(outcome((string) Str::uuid(), 'kept')),
     'an evening' => fn () => fromQr(opening()),
     'a closing' => fn () => fromQr(closing((string) Str::uuid())),
 ]);
 
-test('a malformed order is refused also from a QR, and the cashier gains nothing from the mark', function () {
+test('a malformed order is refused also from a QR, and the cashier passes on nothing about the orders', function () {
     sendBy(Role::Operator, OPERATOR_DEVICE, [fromQr(order((string) Str::uuid(), ['customer' => ' ']))])->assertJsonPath('refused.0.reason', 'malformed');
     sendBy(Role::Cashier, CASHIER_DEVICE, [fromQr(receipt((string) Str::uuid())), fromQr(status((string) Str::uuid(), 'ready', 1))])
         ->assertJsonPath('accepted', [])->assertJsonPath('refused.*.reason', ['role', 'role']);
