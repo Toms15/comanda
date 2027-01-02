@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { Hourglass, Info, Search, TriangleAlert, X } from '@lucide/vue'
+import { Hourglass, Info, ScanQrCode, Search, TriangleAlert, X } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
@@ -29,10 +29,10 @@ const SLOW_MS = 1000
 
 /**
  * `eveningId`: the one in progress or, until another is opened, the last one closed. `serving`: it is in progress. `selling`: there is an
- * order in progress. `missing`: there is an evening to be closed whose opening has never arrived.
+ * order in progress. `missing`: there is an evening to be closed whose opening has never arrived. `scannable`: this device is at work.
  */
-const props = defineProps<{ eveningId: string | undefined; serving: boolean; selling: boolean; missing: boolean }>()
-const emit = defineEmits<{ redo: [order: TrackedOrder]; closeEvening: []; closeMissing: [] }>()
+const props = defineProps<{ eveningId: string | undefined; serving: boolean; selling: boolean; missing: boolean; scannable: boolean }>()
+const emit = defineEmits<{ redo: [order: TrackedOrder]; closeEvening: []; closeMissing: []; scan: [] }>()
 const store = useLocalStore()
 const { status, operator } = useSync()
 const orders = useLive(store.trackedOrders)
@@ -120,26 +120,32 @@ function read(order: TrackedOrder) {
     <h2 id="order-list-title" class="sr-only">Ordini della serata</h2>
     <!-- Below the header, which stays in sight too. On a phone only the search does: there is no room for more. -->
     <div class="max-md:contents md:max-lg:sticky md:max-lg:top-under-header md:max-lg:z-10 md:max-lg:-mx-6 md:max-lg:-mt-3 md:max-lg:bg-background md:max-lg:px-6 md:max-lg:pt-3 md:max-lg:pb-1 md:flex md:gap-2">
-      <div role="search" class="relative min-w-0 max-md:sticky max-md:top-under-header max-md:z-10 max-md:-mx-6 max-md:-mt-3 max-md:bg-background max-md:px-6 max-md:py-2 md:grow">
-        <Search aria-hidden="true" class="pointer-events-none absolute top-4 left-4 size-6 max-md:top-6 max-md:left-10" />
-        <Input
-          id="order-search"
-          v-model="typed"
-          aria-label="Cerca un ordine per numero o nome"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="off"
-          spellcheck="false"
-          enterkeyhint="search"
-          placeholder="Numero o nome"
-          class="h-14 px-13 text-xl"
-          @keydown.enter="($event.target as HTMLElement).blur()"
-        />
-        <Button v-if="typed" type="button" variant="ghost" size="icon" class="absolute top-1 right-1 touch-manipulation max-md:top-3 max-md:right-7" aria-label="Cancella la ricerca" @click="clear">
-          <X aria-hidden="true" class="size-6" />
+      <div class="flex min-w-0 gap-2 max-md:sticky max-md:top-under-header max-md:z-10 max-md:-mx-6 max-md:-mt-3 max-md:bg-background max-md:px-6 max-md:py-2 md:grow">
+        <div role="search" class="relative min-w-0 grow">
+          <Search aria-hidden="true" class="pointer-events-none absolute top-4 left-4 size-6" />
+          <Input
+            id="order-search"
+            v-model="typed"
+            aria-label="Cerca un ordine per numero o nome"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+            enterkeyhint="search"
+            placeholder="Numero o nome"
+            class="h-14 px-13 text-xl"
+            @keydown.enter="($event.target as HTMLElement).blur()"
+          />
+          <Button v-if="typed" type="button" variant="ghost" size="icon" class="absolute top-1 right-1 touch-manipulation" aria-label="Cancella la ricerca" @click="clear">
+            <X aria-hidden="true" class="size-6" />
+          </Button>
+        </div>
+        <!-- Of the operator's screen, for the stock. Only an icon where the search needs the room. -->
+        <Button type="button" variant="outline" class="h-14 shrink-0 touch-manipulation px-3 max-lg:flex-col max-lg:gap-0 max-lg:text-sm max-lg:leading-tight" aria-haspopup="dialog" :disabled="!scannable" @click="emit('scan')">
+          <ScanQrCode aria-hidden="true" class="size-6" /><span><span class="max-lg:sr-only">Scansiona </span>QR</span>
         </Button>
       </div>
-      <div role="group" aria-label="Quali ordini" class="grid w-full grid-cols-3 gap-2 md:w-114">
+      <div role="group" aria-label="Quali ordini" class="grid w-full shrink-0 grid-cols-3 gap-2 md:w-104 lg:w-114">
         <Button
           v-for="({ name }, key) in VIEWS"
           :key="key"

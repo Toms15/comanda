@@ -6,13 +6,14 @@ import { isCounted, type Counting, type CountOutcome } from './counting'
 import {
   allClosed, arrivalIn, currentEvening, isMissing, lastChange, lastEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
 } from './merge'
+import type { Slip, StockOperation } from './exchange-qr'
 import { deliveryOf, sendingOf, type Delivery, type TrackedOrder } from './delivery'
 import { nextNumber } from './numbering'
 import { isOpen, undelivered } from './open-orders'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
 import {
   adjustmentId, cancelId, kindOf, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, senderOf, type EveningOpen, type Money, type Operation,
-  type OrderCreate, type OrderStatus, type ProductStatus, type Queued,
+  type OrderCancel, type OrderCreate, type OrderStatus, type ProductStatus, type Queued,
 } from './operations'
 import { canWork, describeSeat, followSeat, type Seat, type SeatAnswer, type SeatRequest, type SeatRole } from './seat'
 import type { Claim, Role, User } from './session'
@@ -85,6 +86,15 @@ export type MissingEvening = { id: string; orders: number; open: number }
 /** `known`: it was already here, however it had arrived. */
 export type Scanned = { order: Order; known: boolean }
 
+/** `order` is null if it has not arrived here yet: then the slip is all there is to call it by. */
+export type ScannedCancel = { slip: Slip; order: Order | null; known: boolean }
+
+/** An order that is not here, known only from the QR of its cancellation. */
+export type UnknownCancelled = Slip & { id: string; at: number; reason: string | null }
+
+/** What the cashier may still not have of what the operator has said about the stock. `onServer`: those the server has already. */
+export type StockToPass = { operations: StockOperation[]; onServer: string[] }
+
 /** The data cashier and operator work on. */
 export type LocalStore = {
   priceList: () => Promise<CategoryOnSale[]>
@@ -132,10 +142,25 @@ export type LocalStore = {
    * they do with it. It may also be cancelled, or already begun on another device: that is in the answer.
    */
   importOrder: (operation: OrderCreate) => Promise<Scanned>
-  /** As the cashier has made it, to be shown in a QR. Undefined if it is not here. */
-  orderCreate: (orderId: string) => Promise<OrderCreate | undefined>
-  /** The cashier has shown its QR: it no longer has to stand out. */
-  markQrShown: (orderId: string) => Promise<void>
+  /**
+   * The same of a cancellation. The order may not be here yet: it will be cancelled as soon as it arrives, and until then the operator
+   * is told by what the QR calls it.
+   */
+  importCancel: (operation: OrderCancel, slip: Slip) => Promise<ScannedCancel>
+  /** Of the orders that are not here, those whose cancellation the operator has not said to have seen. From the oldest. */
+  unknownCancelled: () => Promise<UnknownCancelled[]>
+  /** The cashier has read from the operator's screen what was said about the stock. Answers with what was not here yet, which is news. */
+  importStock: (operations: StockOperation[]) => Promise<StockOperation[]>
+  /** From the oldest. */
+  stockToPass: () => Promise<StockToPass>
+  /** Of those on the server, the ones the cashier has certainly asked for since. */
+  passStock: (ids: string[]) => Promise<void>
+  /** As the cashier has made them, to be shown in a QR. Undefined if the order is not here. */
+  forQr: (orderId: string) => Promise<{ create: OrderCreate; cancel?: OrderCancel } | undefined>
+  /** The cashier has shown its QR, or that of its cancellation: it no longer has to stand out. */
+  markQrShown: (orderId: string, type: 'order' | 'cancel') => Promise<void>
+  /** The operator has certainly asked the server for news since these cancellations were there. */
+  passCancels: (orderIds: string[]) => Promise<void>
   /** The operator has seen that it is cancelled. Known only to this device: another one has to be told too. */
   seeCancellation: (orderId: string) => Promise<void>
   /** The orders just arrived that nobody has signalled yet, from now on signalled: so only one tab does, and only once. */
@@ -343,7 +368,8 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     const queued = new Set((await db.queue.toArray()).map(({ id }) => id))
     const refused = new Set(await db.refused.toCollection().primaryKeys())
     const doubtful = await isDoubtful()
-    const shown = new Set(records.flatMap(({ id, qrShown }) => (qrShown ? id : [])))
+    const shown = new Set(records.flatMap(({ id, cancel, qrShown, cancelQrShown }) => ((cancel ? cancelQrShown : qrShown) ? id : [])))
+    const toPass = new Set(records.flatMap(({ id, cancelToPass }) => (cancelToPass ? id : [])))
     const opened = new Set((await db.evenings.toArray()).flatMap(({ id, open }) => (open ? id : [])))
     return toOrders(records).map((order) => {
       const sending = (id: string) => ({ queued: queued.has(id), refused: refused.has(id), doubtful })
@@ -351,6 +377,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
         ...order,
         delivery: deliveryOf(order, sending(order.id)),
         cancelDelivery: order.cancellation && sendingOf(sending(cancelId(order.id))),
+        cancelToPass: toPass.has(order.id),
         qrShown: shown.has(order.id),
         unopened: !opened.has(order.eveningId),
       }
@@ -364,16 +391,22 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
       evening: ids.evening === undefined ? undefined : await db.evenings.get(ids.evening),
       order: ids.order === undefined ? undefined : await db.orders.get(ids.order),
       product: ids.product === undefined ? undefined : await db.productStates.get(ids.product),
-      movement: ids.movement === undefined ? undefined : (await db.movements.get(ids.movement))?.operation,
+      movement: ids.movement === undefined ? undefined : (await db.movements.get(ids.movement)),
     }
-    const { evening, order, product, movement } = merge(operation, known, fromServer)
+    const { evening, order, product, movement } = merge(operation, { ...known, movement: known.movement?.operation }, fromServer)
     if (evening) await db.evenings.put(evening)
-    if (product) await db.productStates.put(product)
-    if (movement) await db.movements.put(movementOf(movement))
+    if (product) await db.productStates.put({ ...product, ...(known.product?.scanned && known.product.last?.id === product.last?.id && { scanned: true }) })
+    if (movement) await db.movements.put({ ...movementOf(movement), ...(known.movement?.scanned && { scanned: true }) })
     if (order) {
       const unconfirmed = order.create && !order.received ? 1 : undefined
       const arrival = await arrivalOf(order, known.order, fromServer)
-      await db.orders.put({ ...order, evening: order.create?.data.evening_id, unconfirmed, arrival })
+      // What an operator who was there from before does not have to be told of again is not among what is received the first time.
+      const isNews = operation.type === 'order.cancel' && !known.order?.cancel && role() === 'cashier' && (!fromServer || (await readSyncState()).syncedAt !== null)
+      await db.orders.put({
+        ...order, evening: order.create?.data.evening_id, unconfirmed, arrival,
+        ...(order.create && { slip: undefined }),
+        ...(isNews && { cancelToPass: true }),
+      })
       await replaceMovements(known.order ? movementsOf(known.order) : [], movementsOf(order))
     }
     if (operation.type === 'stock.movement') return known.movement === undefined
@@ -481,6 +514,38 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     await db.queue.bulkAdd([...operations, ...waiting])
   }
 
+  /** After what is waiting, which they do not depend on, but before the closings: then the pieces are counted. */
+  const putBeforeClosings = async (operations: Queued[]) => {
+    if (operations.length === 0) return
+    await own()
+    const waiting = await db.queue.toArray()
+    const first = waiting.findIndex(isClosing)
+    if (first < 0) return void (await db.queue.bulkAdd(operations))
+    await db.queue.clear()
+    await db.queue.bulkAdd([...waiting.slice(0, first), ...operations, ...waiting.slice(first)])
+  }
+
+  /** Nobody takes in anything on a device that is not at work. */
+  const mustWorkAs = async (reader: SeatRole) => {
+    if (role() !== reader || !canWork((await readSeats())[reader])) throw new NotAtWork()
+  }
+  const fromQr = <T extends Operation>(operation: T) => ({ ...operation, via: 'qr' as const })
+
+  const tellNews = async (news: StockNews[], at: number) => {
+    if (news.length === 0) return
+    const before = await readNews()
+    await db.meta.put({ at, items: [...(before && !before.seen ? before.items : []), ...news], seen: false } satisfies NewsBatch, 'stockNews')
+  }
+
+  /** What the cashier is known to have. In doubt it is not here, and is shown again: then nothing happens. */
+  const readPassed = async () => new Set(((await db.meta.get('passed')) as string[] | undefined) ?? [])
+  /** What the operators have said about the stock and still counts, from the oldest: of a product, only the last state. */
+  const readSaid = async (): Promise<StockOperation[]> => {
+    const movements = (await db.movements.orderBy('operation.at').toArray()).flatMap(({ operation }) => (operation?.author === 'operator' ? operation : []))
+    const states = (await db.productStates.toArray()).flatMap(({ last }) => (last?.type === 'product.status' ? last : []))
+    return [...movements, ...states].sort((a, b) => a.at - b.at)
+  }
+
   /**
    * The server may have lost them, and still have the closing before: the orders waiting would seem late. So they go first, without
    * waiting to know, which would hold paid orders back. If it has them already, nothing changes.
@@ -518,11 +583,18 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     const evenings = (await db.evenings.toArray()).flatMap((evening) => operationsOf({ evening }))
     const records = await db.orders.toArray()
     const orders = records.flatMap((order) => operationsOf({ order }))
-    // The cashier sends them again too, once back online: whoever is first.
-    const scanned = records.flatMap(({ create, scanned }) => (create && scanned ? { ...create, via: 'qr' as const } : []))
-    const movements = (await db.movements.orderBy('operation.at').toArray()).flatMap(({ operation }) => operation ?? [])
+    const moved = await db.movements.orderBy('operation.at').toArray()
+    const products = await db.productStates.toArray()
+    // Who made them sends them again too, once back online: whoever is first. The role tells which ones are of this device.
+    const scanned = [
+      ...records.flatMap(({ create, scanned }) => (create && scanned ? fromQr(create) : [])),
+      ...records.flatMap(({ cancel, cancelScanned }) => (cancel && cancelScanned ? fromQr(cancel) : [])),
+      ...moved.flatMap(({ operation, scanned }) => (operation && scanned ? fromQr(operation) : [])),
+      ...products.flatMap(({ last, scanned }) => (last?.type === 'product.status' && scanned ? fromQr(last) : [])),
+    ]
+    const movements = moved.flatMap(({ operation }) => operation ?? [])
     // A load can also be the last word on its product.
-    const states = (await db.productStates.toArray()).flatMap((product) => operationsOf({ product })).filter(({ type }) => type === 'product.status')
+    const states = products.flatMap((product) => operationsOf({ product })).filter(({ type }) => type === 'product.status')
     const others = [...orders, ...movements, ...states].sort((a, b) => a.at - b.at)
     const lost = ([...evenings.filter((operation) => !isClosing(operation)), ...scanned, ...others, ...evenings.filter(isClosing)] as Queued[])
       .filter((operation) => senderOf(operation) === role() && !known.has(operation.id))
@@ -563,10 +635,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
       else if (type === 'product') await db.products.put(data)
       else if ((await apply(data, true)) && (data.type === 'stock.movement' || data.type === 'product.status')) news.push(newsOf(data))
     }
-    if (tell && news.length > 0 && role() === 'cashier') {
-      const before = await readNews()
-      await db.meta.put({ at, items: [...(before && !before.seen ? before.items : []), ...news], seen: false } satisfies NewsBatch, 'stockNews')
-    }
+    if (tell && role() === 'cashier') await tellNews(news, at)
     await db.meta.put({ cursor: page.cursor, syncedAt: page.more ? syncedAt : at }, 'sync')
     // Not before the last page, which may say that they were already confirmed.
     if (page.more) return
@@ -702,7 +771,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     toVerify: async () => toOrders(await db.orders.toArray()).filter(isToVerify),
     importOrder: (operation) =>
       db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
-        if (role() !== 'operator' || !canWork((await readSeats()).operator)) throw new NotAtWork()
+        await mustWorkAs('operator')
         const before = await db.orders.get(operation.id)
         const known = before?.create !== undefined
         if (!known) {
@@ -711,13 +780,71 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
           // Who has just read it needs no sound, but still has to find its card.
           await db.orders.put({ ...order, scanned: true, ...(!order.status && !order.cancel && { arrival: 'told' }) })
           await own()
-          await db.queue.add({ ...operation, via: 'qr' })
+          await db.queue.add(fromQr(operation))
           if (!order.received) await perform('order.received', 'operator', { order_id: operation.id })
         }
         return { known, order: toOrders([(await db.orders.get(operation.id))!])[0]! }
       }),
-    orderCreate: async (orderId) => (await db.orders.get(orderId))?.create,
-    markQrShown: async (orderId) => void (await db.orders.update(orderId, { qrShown: true })),
+    importCancel: (operation, slip) =>
+      db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
+        await mustWorkAs('operator')
+        const { order_id: orderId } = operation.data
+        const known = (await db.orders.get(orderId))?.cancel !== undefined
+        if (!known) {
+          await apply(operation, false)
+          const order = (await db.orders.get(orderId))!
+          await db.orders.put({ ...order, cancelScanned: true, ...(!order.create && { slip }) })
+          await own()
+          await db.queue.add(fromQr(operation))
+        }
+        const [order = null] = toOrders([(await db.orders.get(orderId))!])
+        return { slip: order ?? slip, order, known }
+      }),
+    unknownCancelled: async () => {
+      const records = await db.orders.filter(({ create, cancel, cancelSeen, slip }) => !create && !!cancel && !!slip && !cancelSeen).toArray()
+      return records.map(({ id, cancel, slip }) => ({ id, at: cancel!.at, reason: cancel!.data.reason ?? null, ...slip! })).sort((a, b) => a.at - b.at)
+    },
+    importStock: (operations) =>
+      db.transaction('rw', [db.movements, db.productStates, db.queue, db.meta], async () => {
+        await mustWorkAs('cashier')
+        const added: StockOperation[] = []
+        for (const operation of operations) {
+          const isState = operation.type === 'product.status'
+          if (!isState && (await db.movements.get(operation.id))) continue
+          const isNews = await apply(operation, false)
+          // A state that something later has already taken the place of: it changes nothing, wherever it arrives.
+          if (isState && !isNews) continue
+          if (isState) await db.productStates.update(operation.data.product_id, { scanned: true })
+          else await db.movements.update(operation.id, { scanned: true })
+          added.push(operation)
+        }
+        await putBeforeClosings(added.map(fromQr))
+        await tellNews(added.flatMap((operation) => (operation.type === 'stock.adjustment' ? [] : newsOf(operation))), now())
+        return added
+      }),
+    stockToPass: () =>
+      db.transaction('r', [db.movements, db.productStates, db.queue, db.refused, db.meta], async () => {
+        const passed = await readPassed()
+        const operations = (await readSaid()).filter(({ id }) => !passed.has(id))
+        if (operations.length === 0 || (await isDoubtful())) return { operations, onServer: [] }
+        const here = new Set([...(await db.queue.toArray()).map(({ id }) => id), ...(await db.refused.toCollection().primaryKeys())])
+        return { operations, onServer: operations.flatMap(({ id }) => (here.has(id) ? [] : id)) }
+      }),
+    passStock: (ids) =>
+      db.transaction('rw', [db.movements, db.productStates, db.meta], async () => {
+        // Without those that no longer count.
+        const said = new Set((await readSaid()).map(({ id }) => id))
+        await db.meta.put([...(await readPassed()), ...ids].filter((id) => said.has(id)), 'passed')
+      }),
+    forQr: async (orderId) => {
+      const order = await db.orders.get(orderId)
+      return order?.create && { create: order.create, ...(order.cancel && { cancel: order.cancel }) }
+    },
+    markQrShown: async (orderId, type) => void (await db.orders.update(orderId, type === 'cancel' ? { cancelQrShown: true } : { qrShown: true })),
+    passCancels: (orderIds) =>
+      db.transaction('rw', db.orders, async () => {
+        for (const id of orderIds) await db.orders.update(id, { cancelToPass: undefined })
+      }),
     seeCancellation: (orderId) =>
       db.transaction('rw', db.orders, async () => {
         const order = await db.orders.get(orderId)

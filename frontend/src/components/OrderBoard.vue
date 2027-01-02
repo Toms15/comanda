@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useLocalStore, useSound, useSync } from '../injection'
 import { useLive } from '../live'
+import type { UnknownCancelled } from '../local-store'
 import type { Order } from '../merge'
 import { isOpen } from '../open-orders'
 import { isCovered } from '../open-windows'
@@ -12,6 +13,7 @@ import { useMinute } from '../minute'
 import { useNewOrders } from '../new-orders'
 import { useScreenOn, useVisible } from '../on-duty'
 import type { OrderStatus } from '../operations'
+import { createPassing } from '../passing'
 import { toPrepare, waitingTime, type Time } from '../preparation'
 import { STATUS_TEXT } from '../status-text'
 import { createSteady, OWN_MOVE_MS, slidUnder, SURPRISE_MS, type Place } from '../steady'
@@ -26,6 +28,7 @@ import ServiceButton from './ServiceButton.vue'
 import StockDialog from './StockDialog.vue'
 import StorageProblem from './StorageProblem.vue'
 import ToPrepare from './ToPrepare.vue'
+import UnknownCancelledDialog from './UnknownCancelled.vue'
 import UnseenCount from './UnseenCount.vue'
 
 /** Delivered orders on the screen at first, and added each time: there can be hundreds. */
@@ -62,6 +65,11 @@ const byStatus = computed(() => {
 /** Without those cancelled, which are no work. */
 const openCount = (status: OrderStatus) => byStatus.value[status].filter(isOpen).length
 const cancelled = computed(() => (orders.value ?? []).filter(needsLook).sort((a, b) => a.cancellation!.at - b.cancellation!.at))
+const unknown = useLive(store.unknownCancelled)
+/** Also those of which there is no card. */
+const alarms = computed(() => [...(unknown.value ?? []), ...cancelled.value])
+const reading = ref<string | null>(null)
+const readingNow = computed(() => unknown.value?.find(({ id }) => id === reading.value))
 const totals = computed(() => toPrepare(orders.value ?? []))
 const waiting = (order: Order) => waitingTime(order, now.value)
 const deliveredAt = (order: Order): Time => {
@@ -77,6 +85,18 @@ watch([stockOpen, scanning], ([stock, scan]) => {
   if (stock || scan) return
   settling.value = true
   setTimeout(() => (settling.value = false), SETTLE_MS)
+})
+const toPass = useLive(store.stockToPass)
+const follow = createPassing()
+// Each answer of the server brings another contact, even when nothing has changed.
+watch(sync.cashier, async (contact) => {
+  if (contact.state === 'unknown' || contact.state === 'never') return
+  try {
+    const passed = follow((await store.stockToPass()).onServer, contact.ago)
+    if (passed.length > 0) await store.passStock(passed)
+  } catch (error) {
+    console.error('Stock not passed', error)
+  }
 })
 const visible = useVisible()
 const sound = useSound()
@@ -98,7 +118,7 @@ const arrived = computed(() => {
 const evening = useLive(store.evening)
 // Somebody may still be waiting after the closing, and who starts before the opening has to hear the first order.
 useScreenOn(() => {
-  if (scanning.value || sound.state.value !== 'off' || evening.value || orders.value?.some(isOpen)) return true
+  if (scanning.value || stockOpen.value || sound.state.value !== 'off' || evening.value || orders.value?.some(isOpen)) return true
   return evening.value === undefined || orders.value === undefined ? undefined : false
 })
 
@@ -216,7 +236,8 @@ async function see(event: MouseEvent, order: Order) {
 }
 
 /** Brings the cancelled order in front of the operator, whichever list it is in. */
-async function lookAt(order: Order) {
+async function lookAt(order: Order | UnknownCancelled) {
+  if (!('status' in order)) return void (reading.value = order.id)
   await show(order.status)
   const card = cardOf(order.id)
   card?.scrollIntoView({ block: 'center' })
@@ -243,7 +264,8 @@ async function show(next: typeof view.value) {
 
 <template>
   <StorageProblem v-if="!orders" />
-  <Empty v-else-if="orders.length === 0">
+  <CancelledAlarm v-if="orders?.length === 0" :orders="alarms" class="mx-auto w-full max-w-lg" @show="lookAt" />
+  <Empty v-if="orders?.length === 0">
     <EmptyHeader>
       <EmptyTitle>Nessun ordine</EmptyTitle>
       <EmptyDescription>Gli ordini confermati dalla cassa arrivano qui da soli.</EmptyDescription>
@@ -255,7 +277,7 @@ async function show(next: typeof view.value) {
     </EmptyContent>
   </Empty>
   <section
-    v-else
+    v-else-if="orders"
     ref="board"
     :inert="settling"
     aria-labelledby="orders-title"
@@ -324,7 +346,7 @@ async function show(next: typeof view.value) {
     <!-- Always as tall, whatever it says. On a small screen at the bottom, always at hand. -->
     <div class="sticky bottom-0 z-10 order-last -mx-6 border-t bg-background px-6 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:order-none lg:m-0 lg:border-0 lg:p-0">
       <!-- Over the orders too, and moves none of them. -->
-      <CancelledAlarm :orders="cancelled" class="mb-2 lg:hidden" @show="lookAt" />
+      <CancelledAlarm :orders="alarms" class="mb-2 lg:hidden" @show="lookAt" />
       <div class="flex items-end gap-4 lg:h-14 lg:items-center lg:justify-end">
         <!-- Taller than the rest on a phone: it grows upwards, over the orders, and moves none of them. -->
         <p v-if="slow.length > 0" role="alert" class="min-h-15 min-w-0 grow text-base leading-5 font-semibold lg:min-h-0 lg:text-right">
@@ -350,13 +372,13 @@ async function show(next: typeof view.value) {
       </div>
     </div>
     <p role="status" class="sr-only">{{ announcement }}</p>
-    <p v-if="cancelled.length > 0" role="alert" class="sr-only">Ordini annullati da guardare: {{ cancelled.map(({ number }) => `n. ${number}`).join(', ') }}</p>
+    <p v-if="alarms.length > 0" role="alert" class="sr-only">Ordini annullati da guardare: {{ alarms.map(({ number }) => `n. ${number}`).join(', ') }}</p>
 
     <div class="lg:col-span-2 lg:grid lg:min-h-0 lg:grid-cols-[11.5rem_minmax(0,1fr)] lg:gap-3">
       <div :class="['flex min-w-0 flex-col gap-3 lg:min-h-0', view !== 'totals' && 'max-lg:hidden']">
         <ServiceButton class="h-14 lg:w-full max-lg:hidden" @explain="emit('explain')" />
         <!-- From here on only the alarm is to be pressed, so what is new comes below it and pushes down the rest. -->
-        <CancelledAlarm :orders="cancelled" class="max-lg:hidden" @show="lookAt" />
+        <CancelledAlarm :orders="alarms" class="max-lg:hidden" @show="lookAt" />
         <NewOrderNotice :orders="newOrders" class="max-lg:hidden" />
         <ToPrepare :products="totals" class="grow" />
       </div>
@@ -400,5 +422,6 @@ async function show(next: typeof view.value) {
   <p role="status" class="sr-only">{{ arrived }}</p>
   <NewOrderFrame v-if="newOrders.length > 0" :turn="turn" />
   <ScanOrders v-model:open="scanning" />
-  <StockDialog v-model:open="stockOpen" :arrived="unseen.size" :cancelled="cancelled.length" />
+  <StockDialog v-model:open="stockOpen" :arrived="unseen.size" :cancelled="alarms.length" :to-pass="toPass?.operations ?? []" />
+  <UnknownCancelledDialog v-if="readingNow" :order="readingNow" @close="reading = null" />
 </template>

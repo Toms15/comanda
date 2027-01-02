@@ -234,6 +234,6 @@ test('the cashier remembers which QRs have been shown, and never takes them for 
   await cashier.openEvening(1)
   await cashier.confirmOrder({ id: order.id, number: 1, customer: 'Zoë', note: '', lines: [{ productId: 1, name: 'Acqua', priceCents: 100, quantity: 1 }] })
   expect(await cashier.trackedOrders()).toMatchObject([{ qrShown: false, delivery: 'queued' }])
-  await cashier.markQrShown(order.id)
+  await cashier.markQrShown(order.id, 'order')
   expect(await createDevice('cashier', db).trackedOrders()).toMatchObject([{ qrShown: true, delivery: 'queued' }])
 })

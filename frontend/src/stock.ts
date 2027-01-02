@@ -11,9 +11,9 @@ import { nameUuid } from './uuid'
 
 /**
  * A change of the quantity of a product. That of an order has an id that comes from the order, that of the operator, or a count, the id of
- * its operation, kept here: so each can only count once.
+ * its operation, kept here: so each can only count once. `scanned`: the cashier has read it on this device from the operator's screen.
  */
-export type Movement = { id: string; productId: number; quantity: number; orderId?: string; operation?: StockMovement | StockAdjustment }
+export type Movement = { id: string; productId: number; quantity: number; orderId?: string; operation?: StockMovement | StockAdjustment; scanned?: true }
 
 export type Stock = { quantity: number; threshold: number }
 

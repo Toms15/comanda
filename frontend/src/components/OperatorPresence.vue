@@ -7,7 +7,7 @@ import { operatorText } from '../sync-text'
 /** `serving`: with no evening open nobody expects the operator to be there. `away`: nor does a device that is not at work show anything. */
 const props = defineProps<{ serving: boolean; away: boolean }>()
 const { waiting, toShow, show } = useOffers()
-/** The orders to be passed on with a QR: as long as there are any, they are what there is to say of the operator. */
+/** What is to be passed on with a QR: as long as there are any, they are what there is to say of the operator. */
 const left = computed(() => (props.away ? 0 : toShow.value.length))
 /** Once all the QRs have been shown: whether they were read is not known here, and until it is they are not forgotten. */
 const unconfirmed = computed(() => (props.away || left.value ? 0 : waiting.value.length))
@@ -21,7 +21,24 @@ const icon = computed(() => (warn.value ? TriangleAlert : shown.value.text === '
 const announcement = ref('')
 watch(warn, (now) => (announcement.value = now ? "L'operatore non è collegato." : ''))
 const offer = ref('')
-watch(left, (now) => (offer.value = now === 0 ? '' : now === 1 ? "1 ordine non è arrivato all'operatore: mostra il QR." : `${now} ordini non sono arrivati all'operatore: mostra i QR.`), { immediate: true })
+const cancels = computed(() => (props.away ? 0 : toShow.value.filter(({ cancellation }) => cancellation).length))
+const what = computed(() => {
+  const [all, cancelled] = [left.value, cancels.value]
+  if (cancelled === 0) return all === 1 ? '1 ordine' : `${all} ordini`
+  if (cancelled === all) return all === 1 ? '1 annullato' : `${all} annullati`
+  return `${all} da mostrare`
+})
+watch(
+  () => [left.value, cancels.value] as const,
+  ([all, cancelled]) => {
+    const orders = all - cancelled
+    offer.value = [
+      cancelled > 0 && (cancelled === 1 ? "1 annullamento può non essere arrivato all'operatore: mostra il QR." : `${cancelled} annullamenti possono non essere arrivati all'operatore: mostra i QR.`),
+      orders > 0 && (orders === 1 ? "1 ordine non è arrivato all'operatore: mostra il QR." : `${orders} ordini non sono arrivati all'operatore: mostra i QR.`),
+    ].filter(Boolean).join(' ')
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -37,7 +54,7 @@ watch(left, (now) => (offer.value = now === 0 ? '' : now === 1 ? "1 ordine non �
           @click="show(toShow[0]!.id)"
         >
           <strong class="block underline underline-offset-2">Mostra QR</strong>
-          <span class="tabular-nums">{{ left === 1 ? '1 ordine' : `${left} ordini` }}</span>
+          <span class="tabular-nums">{{ what }}</span>
         </button>
       </template>
       <component v-if="!left" :is="icon" aria-hidden="true" class="size-6 shrink-0 max-sm:size-5" />

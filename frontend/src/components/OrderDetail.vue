@@ -39,6 +39,8 @@ function showQr(order: TrackedOrder) {
   show(order.id)
 }
 const cancelled = computed(() => !!props.order?.cancellation)
+/** Once it is delivered the operator has nothing left to do. */
+const hasQr = computed(() => !!props.order && (isOpen(props.order) || (cancelled.value && props.order.status !== 'delivered')))
 </script>
 
 <template>
@@ -83,7 +85,7 @@ const cancelled = computed(() => !!props.order?.cancellation)
       <DialogFooter :inert="settling">
         <Button v-if="cancelled" type="button" variant="outline" size="lg" class="touch-manipulation" :disabled="!serving || selling" @click="emit('redo', order)">Rifai l'ordine</Button>
         <Button v-else type="button" variant="outline" size="lg" class="mr-auto touch-manipulation border-2 border-destructive text-destructive" @click="asking = 'cancel'">Annulla l'ordine…</Button>
-        <Button v-if="isOpen(order)" type="button" :variant="offered ? 'default' : 'outline'" size="lg" class="touch-manipulation px-4" @click="showQr(order)"><QrCode aria-hidden="true" />Mostra QR</Button>
+        <Button v-if="hasQr" type="button" :variant="offered ? 'default' : 'outline'" size="lg" class="touch-manipulation px-4" @click="showQr(order)"><QrCode aria-hidden="true" />Mostra QR</Button>
         <Button type="button" variant="outline" size="lg" class="touch-manipulation" @click="emit('close')">Chiudi</Button>
       </DialogFooter>
       <CancelOrder :open="asking === 'cancel'" :order="order" @close="asking = null" />

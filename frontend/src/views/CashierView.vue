@@ -9,6 +9,7 @@ import OperatorPresence from '../components/OperatorPresence.vue'
 import OrderEntry from '../components/OrderEntry.vue'
 import OrderList from '../components/OrderList.vue'
 import OrderQr from '../components/OrderQr.vue'
+import ScanStock from '../components/ScanStock.vue'
 import SeatPanel from '../components/SeatPanel.vue'
 import StorageProblem from '../components/StorageProblem.vue'
 import SyncStatusBar from '../components/SyncStatusBar.vue'
@@ -34,12 +35,14 @@ const closedEvening = useLive(store.closedEvening)
 const { seat, lost, away, turn } = useSeat()
 const orders = useLive(store.trackedOrders)
 const sync = useSync()
-const offers = useQrOffers({ orders, ...sync })
+const offers = useQrOffers({ orders, ...sync, pass: (ids) => void store.passCancels(ids).catch((error: unknown) => console.error('Cancellations not passed', error)) })
 /** The order whose QR is asked for. */
 const showing = ref<string | null>(null)
+/** What the operator has said about the stock, from their screen. */
+const scanning = ref(false)
 provide(qrOffersKey, { ...offers, show: (orderId) => (showing.value = orderId) })
 // Also with the evening closed: the camera needs the screen.
-useScreenOn(() => showing.value !== null || (away.value ? false : evening.value === undefined ? undefined : evening.value !== null))
+useScreenOn(() => showing.value !== null || scanning.value || (away.value ? false : evening.value === undefined ? undefined : evening.value !== null))
 const toVerify = useLive(store.toVerify)
 const entry = useTemplateRef<InstanceType<typeof OrderEntry>>('entry')
 
@@ -77,6 +80,8 @@ watch(lost, (now) => {
   showing.value = null
   void show(false)
 })
+// Nothing can be taken in any more.
+watch(away, (now) => now && (scanning.value = false))
 /**
  * An evening of which only the orders have arrived. Its opening may be on its way, before those orders in the queue of the device
  * that has it: so it has to be missing for a while, and the server answering. Without the network nobody can tell.
@@ -140,6 +145,8 @@ function redo(order: Order) {
       :serving="!!evening"
       :selling="entry?.inProgress ?? true"
       :missing="overdue"
+      :scannable="!away"
+      @scan="scanning = true"
       @close-missing="closingMissing = true"
       @redo="redo"
       @close-evening="closing = evening?.id ?? null"
@@ -161,6 +168,7 @@ function redo(order: Order) {
       <StorageProblem v-else-if="!evening && !working && !stopped" />
     </div>
     <OrderQr v-if="showing && orders" :order-id="showing" :orders="orders" @close="showing = null" />
+    <ScanStock v-model:open="scanning" />
     <CloseMissingEvening v-if="closingMissing" @close="closingMissing = false" />
     <CloseEvening
       v-if="closing"

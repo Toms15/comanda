@@ -3,11 +3,12 @@ import { computed } from 'vue'
 import { Ban } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import type { Order } from '../merge'
+import type { UnknownCancelled } from '../local-store'
 import { useSettling } from '../settling'
 
-/** The cancelled orders the operator has not confirmed to have seen, wherever they are: always in sight, until there are none. */
-const props = defineProps<{ orders: Order[] }>()
-const emit = defineEmits<{ show: [order: Order] }>()
+/** The cancelled orders the operator has not confirmed to have seen, wherever they are, also if they have never arrived: always in sight, until there are none. */
+const props = defineProps<{ orders: (Order | UnknownCancelled)[] }>()
+const emit = defineEmits<{ show: [order: Order | UnknownCancelled] }>()
 const first = computed(() => props.orders[0])
 /** On a small screen it comes over the orders, maybe under a finger. */
 const settling = useSettling(() => props.orders.length > 0)

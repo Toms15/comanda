@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
 import { cards, cart, confirmButton, nameField, notice, openCashier, openOperator, order, tile, unique } from './cashier'
-import { openKitchen, type Example } from './kitchen'
+import { made, openKitchen, type Example } from './kitchen'
 import { freeDatabase, keepDatabaseBusy, readyOffline } from './offline'
 
 test.afterEach(closeOtherDevices)
@@ -25,7 +25,7 @@ async function openDetail(page: Page, text: string) {
 const askToCancel = (page: Page) => button(page, "Annulla l'ordine…").click()
 /** What this device has sent about cancelled orders. */
 const sent = (kitchen: Awaited<ReturnType<typeof openKitchen>>) =>
-  kitchen.sent.filter(({ type }) => type === 'order.cancel' || type === 'order.resolve').map(({ type, data: { order_id: _, ...data } }) => ({ type, ...data }))
+  made(kitchen).filter(({ type }) => type === 'order.cancel' || type === 'order.resolve').map(({ type, data: { order_id: _, ...data } }) => ({ type, ...data }))
 
 for (const [device, viewport] of DEVICES) {
   test(`on ${device} an order nobody has started is cancelled after asking, and its pieces go back`, async ({ page }) => {
@@ -97,7 +97,7 @@ for (const [device, viewport] of DEVICES) {
     await expect(page.getByRole('button', { name: /^Conclusi/ })).toContainText('4')
     await expect(alarm).toHaveCount(0)
     // It is no state of the preparation.
-    expect(kitchen.sent.filter(({ type }) => type !== 'order.received')).toEqual([])
+    expect(made(kitchen).filter(({ type }) => type !== 'order.received')).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
   })
 }
@@ -146,10 +146,10 @@ test('an order still in the queue can be cancelled, and the cashier is told to w
   await askToCancel(page)
   await expect(button(page, 'No')).toHaveAttribute('aria-pressed', 'true')
   await cancelButton(page).click()
-  await expect(dialog(page)).toContainText("L'annullamento non è ancora partito: avvisa a voce l'operatore.")
+  await expect(dialog(page)).toContainText("L'annullamento non è ancora partito: avvisa l'operatore a voce o mostragli il QR.")
   kitchen.offline = false
   await expect(dialog(page)).toContainText("L'annullamento è sul server", { timeout: 15_000 })
-  expect(kitchen.sent.map(({ type }) => type)).toEqual(['order.create', 'order.cancel'])
+  expect(made(kitchen).map(({ type }) => type)).toEqual(['order.create', 'order.cancel'])
 })
 
 test('an order to verify is told everywhere, is closed by saying where the money is, and lapses if the delivery was a mistake', async ({ page }) => {
@@ -256,7 +256,7 @@ for (const [name, side, known] of [['Ho visto', 0.75, true], ["L'ho già consegn
     await page.waitForTimeout(900)
     await expect(cards(page, 'Cliente 2')).toContainText('Non prepararlo')
     await expect(page.getByRole('button', { name: /^Ho visto/ })).toBeVisible()
-    expect(kitchen.sent.filter(({ type }) => type === 'order.status').map(({ data }) => data.status)).toEqual(['preparing', 'ready'])
+    expect(made(kitchen).filter(({ type }) => type === 'order.status').map(({ data }) => data.status)).toEqual(['preparing', 'ready'])
   })
 }
 
@@ -360,7 +360,7 @@ test('the operator can say that a cancelled order had been handed over, and corr
   await page.waitForTimeout(700)
   await page.getByRole('button', { name: 'Non è vero, è ancora qui (n. 1)' }).click()
   await expect(cards(page, 'Cliente 1')).toContainText('Non consegnarlo')
-  await expect.poll(() => kitchen.sent.filter(({ type }) => type === 'order.status').map(({ data }) => data.status)).toEqual(['delivered', 'ready'])
+  await expect.poll(() => made(kitchen).filter(({ type }) => type === 'order.status').map(({ data }) => data.status)).toEqual(['delivered', 'ready'])
 })
 
 test('if the device is slow, the window says so and stays, and cancels once', async ({ page }) => {

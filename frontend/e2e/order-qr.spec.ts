@@ -1,13 +1,13 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import type { OrderCreate } from '../src/operations'
-import { orderQrs } from '../src/order-qr'
+import { orderQrs } from '../src/exchange-qr'
 import { closeOtherDevices, openAdmin } from './admin'
 import { fakeCamera, frame, frameText, liveCameras } from './camera'
-import { cards, confirmation, confirmButton, nameField, openCashier, stored, tile, unique } from './cashier'
+import { cards, confirmation, confirmButton, nameField, openCashier, order, stored, tile, unique } from './cashier'
 import { fakeDevice, held, setHidden } from './device'
 import { panel } from './devices'
 import { exampleOrder } from './example-order'
-import { openKitchen } from './kitchen'
+import { made, openKitchen } from './kitchen'
 import { login } from './login'
 import { readyOffline, syncNow } from './offline'
 
@@ -81,6 +81,108 @@ for (const first of ['cashier', 'operator'] as const) {
     await expect(tile(page, product)).toContainText('9 pz')
   })
 }
+
+/** Reads from the screen of one device to the camera of the other all the QRs there are, one after the other. */
+async function readAll(from: Page, to: Page) {
+  const shown = from.getByRole('dialog').getByRole('img', { name: /^QR/ })
+  const next = from.getByRole('button', { name: /^Prossimo QR/ })
+  for (;;) {
+    const before = await shown.getAttribute('aria-label')
+    await frame(to, await shown.screenshot())
+    if (!(await next.isVisible())) return
+    await expect(to.getByText(new RegExp(before!.replace(/.*parte (\d+) di (\d+)$/, 'divis[oe] in $2 QR: manca(no)? .*')))).toBeVisible()
+    await next.click()
+    await expect(shown).not.toHaveAttribute('aria-label', before!)
+  }
+}
+
+// Scenario 8 of the spec.
+for (const first of ['cashier', 'operator'] as const) {
+  test(`a load read from the screen of the operator without network, and then from the server, counts once, when the ${first} is back first`, async ({ page, browser }) => {
+    test.setTimeout(60_000)
+    const product = unique('Calzone fritto')
+    await (await openAdmin(browser)).addProduct(product, 250, { initial_quantity: 2 })
+    await fakeCamera(page)
+    await openCashier(page)
+    const operator = await openOperatorWithCamera(browser)
+    await expect(tile(page, product)).toContainText('2 pz', { timeout: 10_000 })
+    await operator.getByRole('button', { name: 'Scorte' }).click()
+    const stock = operator.getByRole('dialog', { name: 'Scorte', exact: true })
+    await stock.getByRole('button', { name: product }).click()
+    // The loads of the other tests are for the cashier too: only a few are left once they have surely been received.
+    await expect.poll(async () => Number(/(\d+) prodott/.exec((await stock.getByRole('button', { name: /^QR per la cassa/ }).textContent())!)![1]), { timeout: 20_000 }).toBeLessThan(8)
+    await Promise.all([page, operator].map(readyOffline))
+    await Promise.all([page, operator].map((device) => device.context().setOffline(true)))
+
+    await stock.getByRole('button', { name: 'Carica 20', exact: true }).click()
+    await expect(stock.locator('[data-quantity]')).toHaveText(/22/)
+    await stock.getByRole('button', { name: /^QR per la cassa/ }).click()
+    await page.getByRole('button', { name: /^Ordini/ }).click()
+    await openScan(page)
+    await readAll(operator, page)
+    await operator.getByRole('button', { name: 'Fatto', exact: true }).click()
+    await expect(outcome(page)).toContainText('Scorte aggiornate')
+    await expect(outcome(page)).toContainText(`${product}: 20 pezzi pronti`)
+    await close(page)
+    await page.getByRole('button', { name: 'Vendita' }).click()
+    await expect(tile(page, product)).toContainText('22 pz')
+
+    for (const device of first === 'cashier' ? [page, operator] : [operator, page]) {
+      await device.context().setOffline(false)
+      await syncNow(device)
+      await expect(device.getByText('Operazioni in coda: 0')).toBeVisible({ timeout: 20_000 })
+    }
+    // A sale goes around them all: by then each has what the other has sent.
+    await tile(page, product).click()
+    await nameField(page).fill(unique('Ugo'))
+    await confirmButton(page).click()
+    await expect(stock.locator('[data-quantity]')).toHaveText(/21/, { timeout: 15_000 })
+    await page.getByRole('button', { name: 'Nuovo ordine' }).click()
+    await expect(tile(page, product)).toContainText('21 pz')
+  })
+}
+
+test('a cancellation read from the screen of the cashier stops the order without network, and is the same one once back', async ({ page, browser }) => {
+  test.setTimeout(60_000)
+  const product = unique('Crocchetta')
+  await (await openAdmin(browser)).addProduct(product, 250, { initial_quantity: 5 })
+  await openCashier(page)
+  const operator = await openOperatorWithCamera(browser)
+  await expect(tile(page, product)).toBeVisible({ timeout: 10_000 })
+  const customer = unique('Ines')
+  await order(page, product, customer)
+  await cards(operator, customer).getByRole('button', { name: /^Inizia/ }).click({ timeout: 15_000 })
+  await Promise.all([page, operator].map((device) => expect(device.getByText('Operazioni in coda: 0')).toBeVisible()))
+  await Promise.all([page, operator].map(readyOffline))
+  await Promise.all([page, operator].map((device) => device.context().setOffline(true)))
+
+  await page.getByRole('button', { name: /^Ordini/ }).click()
+  await page.getByLabel('Cerca un ordine per numero o nome').fill(customer)
+  await page.getByRole('listitem').filter({ hasText: customer }).getByRole('button').click()
+  await page.getByRole('button', { name: "Annulla l'ordine…" }).click()
+  await page.getByRole('button', { name: 'Sì, tornano a scorta' }).click()
+  await page.getByLabel(/Motivo/).fill('Ha cambiato idea')
+  await page.getByRole('button', { name: "Annulla l'ordine", exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Mostra QR' }).click()
+  await openScan(operator)
+  await frame(operator, await page.getByRole('img', { name: /^QR di annullamento/ }).screenshot())
+  await expect(outcome(operator)).toContainText('Ordine annullato')
+  await expect(outcome(operator)).toContainText('Smetti di prepararlo.')
+  await close(operator)
+  await expect(cards(operator, customer)).toContainText('Ha cambiato idea')
+  await cards(operator, customer).getByRole('button', { name: /^Ho visto/ }).click()
+
+  for (const device of [operator, page]) {
+    await device.context().setOffline(false)
+    await syncNow(device)
+    await expect(device.getByText('Operazioni in coda: 0')).toBeVisible({ timeout: 20_000 })
+    await expect(device.getByText('Operazioni rifiutate')).toBeHidden()
+  }
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('listitem').filter({ hasText: customer })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Vendita' }).click()
+  await expect(tile(page, product)).toContainText('5 pz')
+})
 
 test('an order not received in 15 seconds offers its QR, and nothing moves under the finger', async ({ page }) => {
   await page.clock.install()
@@ -163,7 +265,7 @@ test('the operator reads good and bad QRs, and the camera is on only while it lo
   expect(await liveCameras(page)).toBe(1)
 
   await frameText(page, 'https://example.com/<b>ciao</b>')
-  await expect(outcome(page)).toContainText('Non è un ordine')
+  await expect(outcome(page)).toContainText('Non è un QR della cassa')
   await expect(page.getByRole('dialog')).not.toContainText('example.com')
   expect(await liveCameras(page)).toBe(0)
 
@@ -197,7 +299,7 @@ test('the operator reads good and bad QRs, and the camera is on only while it lo
   await expect(cards(page, 'Ada')).toHaveCount(1)
   await expect(cards(page, 'Ada')).toContainText('Nuovo')
   await expect(cards(page, 'Leo')).toHaveCount(1)
-  const sent = () => kitchen.sent.map((operation) => [operation.type, (operation as { via?: string }).via])
+  const sent = () => made(kitchen).map((operation) => [operation.type, (operation as { via?: string }).via])
   await expect.poll(sent).toEqual([['order.create', 'qr'], ['order.received', undefined], ['order.create', 'qr'], ['order.received', undefined]])
 })
 
@@ -355,6 +457,6 @@ for (const [device, viewport] of [['an iPad', { width: 1080, height: 810 }], ['a
     await expect(window).toBeHidden()
     await expect(notice).toBeHidden()
     await expect(page.getByRole('listitem').filter({ hasText: 'Cliente 1' })).toBeVisible()
-    await expect.poll(() => kitchen.sent.map(({ type, data }) => [type, data.sequence])).toEqual([['evening.close', 1]])
+    await expect.poll(() => made(kitchen).map(({ type, data }) => [type, data.sequence])).toEqual([['evening.close', 1]])
   })
 }

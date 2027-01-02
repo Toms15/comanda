@@ -42,7 +42,7 @@ function describe({ type, data }: Operation, order: string, product: string): st
 /** Why, in clear words. */
 export function explainRefusal(reason: string, { via }: Pick<Queued, 'via'> = {}): string {
   if (reason === 'malformed') return "Il server non la riconosce: di solito ha una versione più vecchia dell'app."
-  if (reason === 'role' && via) return "Il server ha una versione più vecchia dell'app: non accetta ancora gli ordini letti da QR. Partirà da sola quando sarà aggiornato."
+  if (reason === 'role' && via) return "Il server ha una versione più vecchia dell'app: non accetta ancora ciò che si legge da un QR. Partirà da sola quando sarà aggiornato."
   if (reason === 'role') return 'Il server non la accetta da questo tipo di utente.'
   return `Il server non la accetta (motivo: ${reason}).`
 }

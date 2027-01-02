@@ -23,8 +23,8 @@ const stock = computed(() => {
 /** Whoever is preparing it has to stop. */
 const warnOperator = computed(() => {
   if (props.order.status === 'delivered') return null
-  if (props.order.cancelDelivery === 'queued') return "L'annullamento non è ancora partito: avvisa a voce l'operatore."
-  if (props.order.cancelDelivery === 'refused') return "Il server ha rifiutato l'annullamento: avvisa a voce l'operatore."
+  if (props.order.cancelDelivery === 'queued') return "L'annullamento non è ancora partito: avvisa l'operatore a voce o mostragli il QR."
+  if (props.order.cancelDelivery === 'refused') return "Il server ha rifiutato l'annullamento: avvisa l'operatore a voce o mostragli il QR."
   return "L'annullamento è sul server: l'operatore lo vede appena si sincronizza."
 })
 </script>

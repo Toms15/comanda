@@ -42,6 +42,9 @@ const base = { id: uuid, device: uuid, at: time, generation: z.optional(sequence
 const cashier = z.literal('cashier')
 const operator = z.literal('operator')
 
+/** What the cashier calls an order by. */
+export const slipSchema = z.object({ number: slip, customer: text(MAX_CUSTOMER_LENGTH) })
+
 /** Its id is the id of the evening. */
 const eveningOpen = z.object({
   ...base,
@@ -204,11 +207,11 @@ export type ProductStatusChange = z.infer<typeof productStatus>
 export type Operation = z.infer<typeof operation>
 
 /**
- * As it waits in the queue and is sent. `via` is beside the operation, which stays as its author wrote it: the operator has read
- * it from a QR on the cashier's screen, and sends it for them.
+ * As it waits in the queue and is sent. `via` is beside the operation, which stays as its author wrote it: it was read from a QR on
+ * the screen of the other device, and is sent for whoever made it.
  */
 export type Queued = Operation & { via?: 'qr' }
-/** The role that has to send it: what has been read from a QR belongs to who has read it. */
-export const senderOf = ({ author, via }: Pick<Queued, 'author' | 'via'>): Role => (via === 'qr' ? 'operator' : author)
+/** The role that has to send it: what has been read from a QR belongs to who has read it, which is always the other one. */
+export const senderOf = ({ author, via }: Pick<Queued, 'author' | 'via'>): Role => (via !== 'qr' ? author : author === 'cashier' ? 'operator' : 'cashier')
 /** What a server has to understand to accept it, as it says in `types`: one may know the orders, and not those read from a QR. */
 export const kindOf = ({ type, via }: Pick<Queued, 'type' | 'via'>) => (via ? `${type}:${via}` : type)

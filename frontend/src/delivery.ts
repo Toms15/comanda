@@ -4,9 +4,10 @@ import type { Order } from './merge'
 export type Delivery = 'queued' | 'refused' | 'server' | 'received'
 /**
  * `cancelDelivery` is how far its cancellation has got, null if it is not cancelled: nobody says whether the operator has it.
- * `qrShown`: its QR has been shown, which does not mean that it was read. `unopened`: the opening of its evening has never arrived here.
+ * `cancelToPass`: as far as is known here, they may not. `qrShown`: its QR, or that of its cancellation once it is cancelled, has been
+ * shown, which does not mean that it was read. `unopened`: the opening of its evening has never arrived here.
  */
-export type TrackedOrder = Order & { delivery: Delivery; cancelDelivery: Exclude<Delivery, 'received'> | null; qrShown: boolean; unopened: boolean }
+export type TrackedOrder = Order & { delivery: Delivery; cancelDelivery: Exclude<Delivery, 'received'> | null; cancelToPass: boolean; qrShown: boolean; unopened: boolean }
 
 /** What this device knows of the operation that made the order. `doubtful`: the server may have lost what it had. */
 export type Sending = { queued: boolean; refused: boolean; doubtful: boolean }

@@ -1,4 +1,5 @@
 import type { Line } from './cart'
+import type { Slip } from './exchange-qr'
 import type {
   EveningChange, EveningOpen, Money, Operation, OrderCancel, OrderCreate, OrderReceived, OrderResolve, OrderStatus, OrderStatusChange, ProductStatusChange, StockAdjustment, StockMovement,
 } from './operations'
@@ -30,13 +31,26 @@ export type OrderRecord = {
   arrival?: Arrival
   /** The operator has read it on this device from the cashier's screen: if the server loses it, it is sent again from here too. */
   scanned?: true
+  /** The same of its cancellation. */
+  cancelScanned?: true
+  /** As the QR of its cancellation calls it, until the order itself arrives. It holds the name of the customer. */
+  slip?: Slip
   /** The cashier has shown its QR on this device. Nobody knows whether it was read. */
   qrShown?: true
+  /** The same of the QR of its cancellation. */
+  cancelQrShown?: true
+  /** On the cashier's device: the operator may not have received the cancellation yet. */
+  cancelToPass?: true
 }
 /** An order the operator has not seen yet: still to be signalled, or already. */
 export type Arrival = 'untold' | 'told'
 /** The last word of the operator on a product: a state, or a load, which puts it back on sale. Without it, it is available. */
-export type ProductRecord = { id: number; last?: ProductStatusChange | StockMovement }
+export type ProductRecord = {
+  id: number
+  last?: ProductStatusChange | StockMovement
+  /** The cashier has read `last` on this device from the operator's screen, as `scanned` of an order. */
+  scanned?: true
+}
 export type Records = { evening?: EveningRecord; order?: OrderRecord; product?: ProductRecord; movement?: StockMovement | StockAdjustment }
 
 /** Apart from the preparation, which goes on being what the operator says. It is never undone. */

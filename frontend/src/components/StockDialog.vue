@@ -1,29 +1,44 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { ArrowLeft } from '@lucide/vue'
+import { ArrowLeft, QrCode } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useHiddenRows } from '../hidden-rows'
-import { useLocalStore } from '../injection'
+import type { StockOperation } from '../exchange-qr'
+import { useLocalStore, useSync } from '../injection'
 import { useLive } from '../live'
 import type { ProductOnSale } from '../on-sale'
 import { availability } from '../stock'
 import HiddenRows from './HiddenRows.vue'
 import ProductStock from './ProductStock.vue'
+import StockQr from './StockQr.vue'
 
 /** The second tap of a nervous finger must not choose what has come under it. */
 const SETTLE_MS = 500
 
-/** `arrived`: the new orders nobody has seen, `cancelled` those cancelled. This covers them. */
-defineProps<{ arrived: number; cancelled: number }>()
+/**
+ * `arrived`: the new orders nobody has seen, `cancelled` those cancelled. This covers them. `toPass`: what the cashier may
+ * still not have.
+ */
+const props = defineProps<{ arrived: number; cancelled: number; toPass: StockOperation[] }>()
 const open = defineModel<boolean>('open', { required: true })
 
 const priceList = useLive(useLocalStore().priceList)
 const chosen = ref<number | null>(null)
 const product = computed(() => priceList.value?.flatMap(({ products }) => products).find(({ id }) => id === chosen.value))
 
+const showingQr = ref(false)
+const products = computed(() => new Set(props.toPass.map(({ data }) => data.product_id)).size)
+const { status, cashier } = useSync()
+/** The cashier will not have it from the server soon. */
+const isCut = computed(() => {
+  if (status.value !== 'online' && status.value !== 'waiting') return true
+  return cashier.value.state === 'away' || cashier.value.state === 'never'
+})
+
 const settling = ref(false)
 watch(open, (now) => {
+  showingQr.value = false
   if (!now) return
   chosen.value = null
   settling.value = true
@@ -99,6 +114,10 @@ function note(item: ProductOnSale): string {
             <p v-if="priceList?.length === 0" class="py-3">Nessun prodotto in vendita. Il listino arriva da solo dall'area admin.</p>
           </div>
           <HiddenRows v-bind="hidden" :words="['altro', 'altri']" class="h-6 shrink-0" />
+          <!-- Always there, so that the products stay where they are. -->
+          <Button type="button" variant="outline" :class="['mt-2 min-h-14 w-full shrink-0 touch-manipulation border-2 px-3', isCut && products > 0 && 'border-foreground bg-note hover:bg-note']" :disabled="products === 0" @click="showingQr = true">
+            <QrCode aria-hidden="true" />QR per la cassa<span class="text-base font-normal tabular-nums">{{ products === 1 ? '1 prodotto' : `${products} prodotti` }}</span>
+          </Button>
         </div>
 
         <div :class="['relative -mx-1 min-h-0 overflow-y-auto px-1 max-md:grow', !product && 'max-md:hidden']">
@@ -112,6 +131,7 @@ function note(item: ProductOnSale): string {
           <p v-else class="py-3 text-xl text-muted-foreground">Scegli un prodotto.</p>
         </div>
       </div>
+      <StockQr v-if="showingQr" :operations="toPass" @close="showingQr = false" />
     </DialogContent>
   </Dialog>
 </template>
