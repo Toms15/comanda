@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue'
-import { Boxes, Undo2 } from '@lucide/vue'
+import { Boxes, ScanQrCode, Undo2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useLocalStore, useSound, useSync } from '../injection'
@@ -21,6 +21,7 @@ import CancelledAlarm from './CancelledAlarm.vue'
 import NewOrderFrame from './NewOrderFrame.vue'
 import NewOrderNotice from './NewOrderNotice.vue'
 import OrderColumn from './OrderColumn.vue'
+import ScanOrders from './ScanOrders.vue'
 import ServiceButton from './ServiceButton.vue'
 import StockDialog from './StockDialog.vue'
 import StorageProblem from './StorageProblem.vue'
@@ -32,7 +33,7 @@ const DELIVERED = 30
 const SLOW_MS = 4000
 /** A cancelled order that has just appeared under the finger, whether it was known or not, has to be read before its buttons can be pressed. */
 const CANCELLED_MS = 1000
-/** The second tap on what closes the stock must not press the order behind it. */
+/** The second tap on what closes the stock, or the camera, must not press the order behind it. */
 const SETTLE_MS = 500
 const OPEN = ['new', 'preparing', 'ready'] as const
 
@@ -70,9 +71,10 @@ const deliveredAt = (order: Order): Time => {
 const cardOf = (id: string) => document.getElementById(`order-${id}`)
 
 const stockOpen = ref(false)
+const scanning = ref(false)
 const settling = ref(false)
-watch(stockOpen, (open) => {
-  if (open) return
+watch([stockOpen, scanning], ([stock, scan]) => {
+  if (stock || scan) return
   settling.value = true
   setTimeout(() => (settling.value = false), SETTLE_MS)
 })
@@ -96,7 +98,7 @@ const arrived = computed(() => {
 const evening = useLive(store.evening)
 // Somebody may still be waiting after the closing, and who starts before the opening has to hear the first order.
 useScreenOn(() => {
-  if (sound.state.value !== 'off' || evening.value || orders.value?.some(isOpen)) return true
+  if (scanning.value || sound.state.value !== 'off' || evening.value || orders.value?.some(isOpen)) return true
   return evening.value === undefined || orders.value === undefined ? undefined : false
 })
 
@@ -247,6 +249,7 @@ async function show(next: typeof view.value) {
       <EmptyDescription>Gli ordini confermati dalla cassa arrivano qui da soli.</EmptyDescription>
     </EmptyHeader>
     <EmptyContent>
+      <Button type="button" variant="outline" class="min-h-14 touch-manipulation" @click="scanning = true"><ScanQrCode aria-hidden="true" />Scansiona QR</Button>
       <Button type="button" variant="outline" class="min-h-14 touch-manipulation" @click="stockOpen = true"><Boxes aria-hidden="true" />Scorte</Button>
       <ServiceButton class="h-14 max-lg:hidden" @explain="emit('explain')" />
     </EmptyContent>
@@ -261,7 +264,7 @@ async function show(next: typeof view.value) {
   >
     <h2 id="orders-title" class="sr-only">Ordini</h2>
 
-    <div role="group" aria-label="Quali ordini" class="sticky top-0 z-10 -mx-6 -mt-3 grid grid-cols-3 gap-2 bg-background px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 lg:static lg:m-0 lg:flex lg:p-0">
+    <div role="group" aria-label="Quali ordini" class="sticky top-0 z-10 -mx-6 -mt-3 grid grid-cols-4 gap-2 bg-background px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 lg:static lg:m-0 lg:flex lg:p-0">
       <Button
         type="button"
         :variant="view === 'delivered' ? 'outline' : 'default'"
@@ -288,7 +291,7 @@ async function show(next: typeof view.value) {
       <Button
         type="button"
         :variant="view === 'totals' ? 'default' : 'outline'"
-        class="min-h-14 min-w-0 touch-manipulation px-1 text-base lg:hidden"
+        class="min-h-14 min-w-0 touch-manipulation px-1 text-base leading-5 whitespace-normal lg:hidden"
         :aria-pressed="view === 'totals'"
         @click="show('totals')"
       >
@@ -297,7 +300,7 @@ async function show(next: typeof view.value) {
       <Button
         type="button"
         :variant="view === 'delivered' ? 'default' : 'outline'"
-        class="min-h-14 min-w-0 touch-manipulation px-1 max-lg:flex-col-reverse max-lg:gap-0 max-lg:text-base max-lg:leading-tight lg:w-44 lg:px-3"
+        class="min-h-14 min-w-0 touch-manipulation px-1 max-lg:flex-col-reverse max-lg:gap-0 max-lg:text-base max-lg:leading-tight lg:w-38 lg:px-3 xl:w-44"
         :aria-pressed="view === 'delivered'"
         @click="show('delivered')"
       >
@@ -311,6 +314,10 @@ async function show(next: typeof view.value) {
         @click="stockOpen = true"
       >
         <Boxes aria-hidden="true" />Scorte
+      </Button>
+      <!-- Without the network it is how the orders get here: never further than one tap. -->
+      <Button type="button" variant="outline" class="min-h-14 min-w-0 touch-manipulation px-1 max-lg:col-span-2 max-lg:text-base lg:px-3 lg:leading-5 lg:whitespace-normal" aria-haspopup="dialog" @click="scanning = true">
+        <ScanQrCode aria-hidden="true" class="size-6" /><span class="lg:w-20 lg:text-left">Scansiona QR</span>
       </Button>
     </div>
 
@@ -335,9 +342,10 @@ async function show(next: typeof view.value) {
           </template>
           <template v-else>{{ undone }}</template>
         </p>
-        <Button type="button" variant="outline" class="min-h-14 w-30 shrink-0 touch-manipulation border-2 whitespace-normal sm:w-auto" :disabled="!lastMove || slow.length > 0" @click="undo">
+        <Button type="button" variant="outline" class="min-h-14 w-30 shrink-0 touch-manipulation border-2 whitespace-normal sm:w-auto lg:max-xl:w-46 lg:max-xl:px-3" :disabled="!lastMove || slow.length > 0" @click="undo">
           <Undo2 aria-hidden="true" class="size-6 max-sm:hidden" />
-          <span class="max-sm:text-base max-sm:leading-tight">Annulla ultima azione</span>
+          <!-- On two lines on an iPad: the warnings beside it need the room. -->
+          <span class="max-sm:text-base max-sm:leading-tight lg:max-xl:text-left lg:max-xl:leading-5">Annulla ultima azione</span>
         </Button>
       </div>
     </div>
@@ -391,5 +399,6 @@ async function show(next: typeof view.value) {
 
   <p role="status" class="sr-only">{{ arrived }}</p>
   <NewOrderFrame v-if="newOrders.length > 0" :turn="turn" />
+  <ScanOrders v-model:open="scanning" />
   <StockDialog v-model:open="stockOpen" :arrived="unseen.size" :cancelled="cancelled.length" />
 </template>

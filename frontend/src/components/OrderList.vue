@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import type { TrackedOrder } from '../delivery'
 import { isToVerify } from '../cancellation'
 import { useHiddenRows } from '../hidden-rows'
-import { useLocalStore, useSync } from '../injection'
+import { useLocalStore, useOffers, useSync } from '../injection'
 import { useKeyboardArea } from '../keyboard-area'
 import { useLasting } from '../lasting'
 import { useLive } from '../live'
@@ -39,6 +39,8 @@ const orders = useLive(store.trackedOrders)
 /** The device does not answer: an empty screen would look like no orders. */
 const slow = useLasting(() => !orders.value, SLOW_MS)
 const state = useLive(store.syncState)
+const { waiting, toShow } = useOffers()
+const offerOf = ({ id }: TrackedOrder) => (toShow.value.some((order) => order.id === id) ? 'to-show' : waiting.value.some((order) => order.id === id) ? 'shown' : null)
 const now = useMinute()
 
 const VIEWS = {
@@ -188,7 +190,7 @@ function read(order: TrackedOrder) {
               <span v-else :class="['flex items-center gap-1.5 font-bold whitespace-nowrap', order.cancellation && 'text-destructive']">
                 <component :is="stateOf(order).icon" aria-hidden="true" class="size-5 shrink-0" />{{ stateOf(order).name }}
               </span>
-              <DeliveryLabel :delivery="order.cancelDelivery ?? order.delivery" />
+              <DeliveryLabel :delivery="order.cancelDelivery ?? order.delivery" :offer="offerOf(order)" />
             </span>
           </button>
         </li>

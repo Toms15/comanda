@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onMounted, useTemplateRef } from 'vue'
-import { CircleCheck } from '@lucide/vue'
+import { computed, onMounted, useTemplateRef } from 'vue'
+import { CircleCheck, QrCode } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { totalCents } from '../cart'
-import { useLocalStore } from '../injection'
+import { useLocalStore, useOffers } from '../injection'
 import { useLive } from '../live'
 import type { NewOrder } from '../local-store'
 import { formatPrice } from '../money'
@@ -18,6 +18,9 @@ const received = defineModel<number | null>('received', { required: true })
 
 const store = useLocalStore()
 const delivery = useLive(() => store.delivery(props.order.id))
+
+const { toShow, show } = useOffers()
+const offered = computed(() => toShow.value.some(({ id }) => id === props.order.id))
 
 const summary = useTemplateRef<HTMLElement>('summary')
 onMounted(() => summary.value?.focus())
@@ -37,6 +40,10 @@ onMounted(() => summary.value?.focus())
           <!-- Only to be looked at: nobody has to wait for it. -->
           <p class="h-7"><DeliveryLabel v-if="delivery" :delivery="delivery" /></p>
         </div>
+        <!-- Always there, so that nothing moves when it is needed. -->
+        <Button type="button" variant="outline" size="lg" :class="['mt-3 w-full touch-manipulation border-2', offered && 'border-foreground bg-note hover:bg-note']" :inert="settling" @click="show(order.id)">
+          <QrCode aria-hidden="true" />Mostra QR all'operatore
+        </Button>
       </CardContent>
     </Card>
 

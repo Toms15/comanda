@@ -1,35 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, useTemplateRef } from 'vue'
-import { Camera, CircleAlert, CircleCheck, CircleX } from '@lucide/vue'
+import { computed, useTemplateRef } from 'vue'
+import { Camera, CircleCheck, CircleX } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { openRearCamera } from '../camera'
-import { explainScanProblem } from '../camera-problem'
-import { loadQrReader } from '../qr-reader'
-import { createQrScanner } from '../qr-scanner'
+import { CAMERA_TEXT, useQrCamera } from '../qr-camera'
 import { recognizeTrialOrder, TRIAL_SIZES } from '../trial-order'
+import CameraProblem from './CameraProblem.vue'
 
 const video = useTemplateRef('video')
-const { state, reading, failure, start, stop, pause, resume } = createQrScanner({
-  openCamera: openRearCamera,
-  loadReader: () => loadQrReader(() => video.value),
-  show(stream) {
-    if (!video.value) return
-    video.value.srcObject = stream
-    // Refused only when the camera goes off in the meantime.
-    if (stream) video.value.play().catch(() => {})
-  },
-})
+const { state, reading, problem, start, stop } = useQrCamera(video)
 
-const INSTRUCTIONS = {
-  off: '',
-  starting: 'Avvio della fotocamera…',
-  scanning: 'Inquadra il QR: deve entrare tutto e restare fermo.',
-  suspended:
-    "Il dispositivo ha sospeso la fotocamera, per esempio per una chiamata o un'altra app. Riparte da sola appena torna libera; se non succede, fermala e riavviala.",
-}
-
-const problem = computed(() => (failure.value ? explainScanProblem(failure.value) : null))
 const result = computed(() => {
   if (!reading.value) return null
   const { text, milliseconds } = reading.value
@@ -41,13 +21,6 @@ const result = computed(() => {
     bytes: new TextEncoder().encode(text).length.toLocaleString('it'),
     seconds: (milliseconds / 1000).toLocaleString('it', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
   }
-})
-
-const followVisibility = () => (document.visibilityState === 'hidden' ? pause() : resume())
-onMounted(() => document.addEventListener('visibilitychange', followVisibility))
-onBeforeUnmount(() => {
-  document.removeEventListener('visibilitychange', followVisibility)
-  stop()
 })
 </script>
 
@@ -69,19 +42,11 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <Alert v-if="problem" variant="destructive">
-      <CircleAlert aria-hidden="true" />
-      <AlertDescription>
-        <p class="font-bold">{{ problem.title }}</p>
-        <ol class="mt-2 flex list-decimal flex-col gap-2 pl-6 text-foreground">
-          <li v-for="step in problem.steps" :key="step">{{ step }}</li>
-        </ol>
-      </AlertDescription>
-    </Alert>
+    <CameraProblem v-if="problem" :problem="problem" />
 
     <!-- Always in the page, even when empty: VoiceOver announces only what changes inside it. -->
     <div role="status">
-      <p v-if="state !== 'off'">{{ INSTRUCTIONS[state] }}</p>
+      <p v-if="state !== 'off'">{{ CAMERA_TEXT[state] }}</p>
       <Alert v-else-if="result" role="group">
         <CircleCheck v-if="result.products" aria-hidden="true" />
         <CircleX v-else aria-hidden="true" />

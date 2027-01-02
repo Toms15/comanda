@@ -1,33 +1,23 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Minus, Plus } from '@lucide/vue'
-import { encode } from 'uqr'
 import { Button } from '@/components/ui/button'
+import { drawQr } from '../qr-drawing'
 import { REALISTIC_SIZE, TRIAL_SIZES, trialOrder } from '../trial-order'
+import QrCode from './QrCode.vue'
 
 const step = ref(TRIAL_SIZES.indexOf(REALISTIC_SIZE))
 const products = computed(() => TRIAL_SIZES[step.value]!)
 
 const code = computed(() => {
   const text = trialOrder(products.value)
-  // The standard asks for an empty border of 4 modules.
-  const { data, size, version } = encode(text, { ecc: 'M', boostEcc: false, border: 4 })
-  const path = data.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : ''))).join('')
-  return { path, size, version, bytes: new TextEncoder().encode(text).length.toLocaleString('it') }
+  return { text, version: drawQr(text).version, bytes: new TextEncoder().encode(text).length.toLocaleString('it') }
 })
 </script>
 
 <template>
   <div class="flex flex-col items-center gap-4 md:flex-row md:items-start md:justify-center md:gap-8">
-    <svg
-      :viewBox="`0 0 ${code.size} ${code.size}`"
-      class="aspect-square w-full max-w-[calc(100dvh-13rem)] min-w-0 rounded-lg border bg-white max-md:max-w-[34rem]"
-      shape-rendering="crispEdges"
-      role="img"
-      :aria-label="`QR di prova con ${products} prodotti`"
-    >
-      <path :d="code.path" fill="black" />
-    </svg>
+    <QrCode :text="code.text" :label="`QR di prova con ${products} prodotti`" class="aspect-square w-full max-w-[calc(100dvh-13rem)] min-w-0 rounded-lg border max-md:max-w-[34rem]" />
     <div class="flex w-full flex-col gap-4 md:w-72 md:shrink-0">
       <div role="status">
         <p class="text-2xl font-bold">Misura {{ step + 1 }} di {{ TRIAL_SIZES.length }}</p>

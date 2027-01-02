@@ -1,6 +1,7 @@
 import { inject, type InjectionKey } from 'vue'
 import type { Api } from './api'
 import type { LocalStore } from './local-store'
+import type { QrOffers } from './qr-offers'
 import type { ScreenLock } from './screen-lock'
 import type { Session } from './session'
 import type { Sound } from './sound'
@@ -14,6 +15,8 @@ export const syncKey: InjectionKey<Sync> = Symbol('sync')
 export const updateKey: InjectionKey<AppUpdate> = Symbol('update')
 export const soundKey: InjectionKey<Sound> = Symbol('sound')
 export const screenLockKey: InjectionKey<ScreenLock> = Symbol('screen lock')
+/** Only in the area of the cashier. */
+export const qrOffersKey: InjectionKey<QrOffers> = Symbol('QR offers')
 
 export function useApi(): Api {
   const api = inject(apiKey)
@@ -55,4 +58,10 @@ export function useScreenLock(): ScreenLock {
   const screenLock = inject(screenLockKey)
   if (!screenLock) throw new Error('Screen lock not provided')
   return screenLock
+}
+
+export function useOffers(): QrOffers {
+  const offers = inject(qrOffersKey)
+  if (!offers) throw new Error('QR offers not provided')
+  return offers
 }

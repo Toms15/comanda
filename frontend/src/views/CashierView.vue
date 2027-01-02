@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, useTemplateRef, watch, type ComputedRef } from 'vue'
+import { computed, nextTick, provide, ref, shallowRef, useTemplateRef, watch, type ComputedRef } from 'vue'
 import { Button } from '@/components/ui/button'
 import AreaLayout from '../components/AreaLayout.vue'
 import CloseEvening from '../components/CloseEvening.vue'
@@ -7,23 +7,31 @@ import OpenEvening from '../components/OpenEvening.vue'
 import OperatorPresence from '../components/OperatorPresence.vue'
 import OrderEntry from '../components/OrderEntry.vue'
 import OrderList from '../components/OrderList.vue'
+import OrderQr from '../components/OrderQr.vue'
 import SeatPanel from '../components/SeatPanel.vue'
 import StorageProblem from '../components/StorageProblem.vue'
 import SyncStatusBar from '../components/SyncStatusBar.vue'
 import ToVerifyCount from '../components/ToVerifyCount.vue'
 import { useSeat } from '../at-work'
-import { useLocalStore } from '../injection'
+import { qrOffersKey, useLocalStore, useSync } from '../injection'
 import { useLive } from '../live'
 import type { Evening } from '../local-store'
 import type { Order } from '../merge'
 import { useScreenOn } from '../on-duty'
+import { useQrOffers } from '../qr-offers'
 import { useSettling } from '../settling'
 
 const store = useLocalStore()
 const evening = useLive(store.evening)
 const closedEvening = useLive(store.closedEvening)
 const { seat, lost, away, turn } = useSeat()
-useScreenOn(() => (away.value ? false : evening.value === undefined ? undefined : evening.value !== null))
+const orders = useLive(store.trackedOrders)
+const offers = useQrOffers({ orders, ...useSync() })
+/** The order whose QR is asked for. */
+const showing = ref<string | null>(null)
+provide(qrOffersKey, { ...offers, show: (orderId) => (showing.value = orderId) })
+// Also with the evening closed: the camera needs the screen.
+useScreenOn(() => showing.value !== null || (away.value ? false : evening.value === undefined ? undefined : evening.value !== null))
 const toVerify = useLive(store.toVerify)
 const entry = useTemplateRef<InstanceType<typeof OrderEntry>>('entry')
 
@@ -57,6 +65,7 @@ const stopped = computed(() => away.value && !entry.value?.showing)
 watch(lost, (now) => {
   if (!now) return
   closing.value = null
+  showing.value = null
   void show(false)
 })
 const turns = ref(0)
@@ -105,7 +114,7 @@ function redo(order: Order) {
       </div>
     </template>
     <template #status>
-      <SyncStatusBar class="lg:order-2 lg:min-w-0 lg:border-0 lg:p-0"><OperatorPresence :serving="!!evening && !away" /></SyncStatusBar>
+      <SyncStatusBar class="lg:order-2 lg:min-w-0 lg:border-0 lg:p-0"><OperatorPresence :serving="!!evening && !away" :away="stopped" /></SyncStatusBar>
     </template>
     <OrderList
       v-if="listing"
@@ -124,6 +133,7 @@ function redo(order: Order) {
       <OpenEvening v-if="opening" :waiting="entry?.inProgress ?? false" />
       <StorageProblem v-else-if="!evening && !working && !stopped" />
     </div>
+    <OrderQr v-if="showing && orders" :order-id="showing" :orders="orders" @close="showing = null" />
     <CloseEvening
       v-if="closing"
       :evening-id="closing"

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { QrCode } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { totalCents } from '../cart'
 import type { TrackedOrder } from '../delivery'
+import { useOffers } from '../injection'
 import { useMinute } from '../minute'
 import { formatPrice } from '../money'
+import { isOpen } from '../open-orders'
 import { useSettling } from '../settling'
 import { DELIVERY_TEXT, STATUS_TEXT } from '../status-text'
 import { formatSyncTime } from '../sync-text'
@@ -28,6 +31,13 @@ const asking = ref<'cancel' | 'verify' | null>(null)
 watch(() => props.open, () => (asking.value = null))
 // Its buttons change when the order is cancelled, and come back under the finger when the window above goes away.
 const settling = useSettling(() => props.open, () => `${asking.value} ${!!props.order?.cancellation}`)
+const { toShow, show } = useOffers()
+const offered = computed(() => toShow.value.some(({ id }) => id === props.order?.id))
+/** The window of the QR takes the place of this one. */
+function showQr(order: TrackedOrder) {
+  emit('close')
+  show(order.id)
+}
 const cancelled = computed(() => !!props.order?.cancellation)
 </script>
 
@@ -73,6 +83,7 @@ const cancelled = computed(() => !!props.order?.cancellation)
       <DialogFooter :inert="settling">
         <Button v-if="cancelled" type="button" variant="outline" size="lg" class="touch-manipulation" :disabled="!serving || selling" @click="emit('redo', order)">Rifai l'ordine</Button>
         <Button v-else type="button" variant="outline" size="lg" class="mr-auto touch-manipulation border-2 border-destructive text-destructive" @click="asking = 'cancel'">Annulla l'ordine…</Button>
+        <Button v-if="isOpen(order)" type="button" :variant="offered ? 'default' : 'outline'" size="lg" class="touch-manipulation px-4" @click="showQr(order)"><QrCode aria-hidden="true" />Mostra QR</Button>
         <Button type="button" variant="outline" size="lg" class="touch-manipulation" @click="emit('close')">Chiudi</Button>
       </DialogFooter>
       <CancelOrder :open="asking === 'cancel'" :order="order" @close="asking = null" />
