@@ -2,9 +2,12 @@ import { isToVerify } from './cancellation'
 import { isOpen, spoken } from './open-orders'
 import type { Order } from './merge'
 
-/** The orders the cashier may look for: those of the evening, and those of the others that still need something. */
-export const ofEvening = <T extends Order>(orders: T[], eveningId: string | undefined): T[] =>
-  orders.filter((order) => order.eveningId === eveningId || isOpen(order) || isToVerify(order))
+/**
+ * The orders the cashier may look for: those of the evening, and those of the others that still need something, or whose evening
+ * was never opened as far as is known here: they would be nowhere else.
+ */
+export const ofEvening = <T extends Order & { unopened?: boolean }>(orders: T[], eveningId: string | undefined): T[] =>
+  orders.filter((order) => order.eveningId === eveningId || isOpen(order) || isToVerify(order) || order.unopened)
 
 /**
  * Open first, from the oldest: they are the next to be delivered. Then the delivered ones, from the last. The cancelled ones

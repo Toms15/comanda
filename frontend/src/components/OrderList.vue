@@ -29,10 +29,10 @@ const SLOW_MS = 1000
 
 /**
  * `eveningId`: the one in progress or, until another is opened, the last one closed. `serving`: it is in progress. `selling`: there is an
- * order in progress.
+ * order in progress. `missing`: there is an evening to be closed whose opening has never arrived.
  */
-const props = defineProps<{ eveningId: string | undefined; serving: boolean; selling: boolean }>()
-const emit = defineEmits<{ redo: [order: TrackedOrder]; closeEvening: [] }>()
+const props = defineProps<{ eveningId: string | undefined; serving: boolean; selling: boolean; missing: boolean }>()
+const emit = defineEmits<{ redo: [order: TrackedOrder]; closeEvening: []; closeMissing: [] }>()
 const store = useLocalStore()
 const { status, operator } = useSync()
 const orders = useLive(store.trackedOrders)
@@ -210,7 +210,9 @@ function read(order: TrackedOrder) {
       </Button>
     </div>
     <div class="flex shrink-0 items-center gap-4 max-lg:flex-col lg:h-12">
-      <HiddenRows v-bind="hidden" :words="['altro', 'altri']" class="grow max-lg:hidden" />
+      <HiddenRows v-bind="hidden" :words="['altro', 'altri']" class="min-w-0 grow max-lg:hidden" />
+      <!-- At the left of the others, or below them: they stay where they are. -->
+      <Button v-if="missing" type="button" variant="outline" class="touch-manipulation border-2 border-foreground bg-note px-3 max-lg:order-last max-lg:w-full" @click="emit('closeMissing')">Serata da chiudere…</Button>
       <!-- Here and not among what is used all the time: it is touched once in an evening. -->
       <Button v-if="serving" type="button" variant="outline" class="touch-manipulation max-lg:w-full" @click="emit('closeEvening')">Chiudi serata…</Button>
       <!-- Always within reach: before iPadOS 18.4 the installed app believes that the screen stays on, and it does not. -->

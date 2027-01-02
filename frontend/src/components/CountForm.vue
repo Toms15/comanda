@@ -59,7 +59,7 @@ function submit() {
 
 <template>
   <div v-if="!closed" class="flex flex-col gap-4">
-    <p role="status">Si conta solo a serata chiusa, e qui ne risulta una aperta. Se la cassa l'ha già chiusa, la chiusura deve ancora arrivare: aspetta la rete.</p>
+    <p role="status">Si conta solo a serata chiusa, e qui ne risulta una aperta. Se la cassa l'ha già chiusa, la chiusura deve ancora arrivare: aspetta la rete. Se la cassa non ne ha nessuna aperta, cerchi «Serata da chiudere…» in fondo a «Ordini».</p>
     <DialogFooter :inert="settling || busy">
       <Button type="button" variant="outline" size="lg" class="touch-manipulation" @click="emit('close')">Chiudi</Button>
     </DialogFooter>

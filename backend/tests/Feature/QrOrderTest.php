@@ -98,3 +98,37 @@ test('who passes on the order says nothing of who made it: only that one may hav
     sendBy(Role::Cashier, $replaced, [$late]);
     expect(anomalies())->toBe([['replaced-device', ['id' => $late['id'], 'type' => 'order.create', 'device' => $replaced]]]);
 });
+
+test('the same device can be at work as the cashier and replaced as the operator', function () {
+    $device = CASHIER_DEVICE;
+    DB::table('seats')->insert([
+        ['role' => 'cashier', 'device' => $device, 'generation' => 0, 'since' => 1, 'replaced_at' => null],
+        ['role' => 'operator', 'device' => $device, 'generation' => 0, 'since' => 1, 'replaced_at' => 2],
+        ['role' => 'operator', 'device' => OPERATOR_DEVICE, 'generation' => 1, 'since' => 2, 'replaced_at' => null],
+    ]);
+    $order = order((string) Str::uuid(), more: ['device' => $device]);
+    $receipt = operation('order.received', ['order_id' => $order['id']], ['device' => $device]);
+    sendBy(Role::Operator, $device, [fromQr($order), $receipt]);
+    expect(anomalies())->toBe([['replaced-device', ['id' => $receipt['id'], 'type' => 'order.received', 'device' => $device]]]);
+});
+
+test('an evening whose opening never arrives can be closed by another cashier, and then the stock can be counted', function (bool $openingArrives) {
+    $product = Product::factory()->create();
+    $admin = User::factory()->create(['role' => Role::Admin]);
+    test()->actingAs($admin)->patchJson("/api/admin/products/$product->id", ['initial_quantity' => 10])->assertOk();
+    $count = fn () => test()->actingAs($admin)->postJson("/api/admin/products/$product->id/count", ['counted' => 5, 'stock' => 8, 'sequence' => 1]);
+    $evening = opening();
+    $order = order($evening['id']);
+    sendBy(Role::Operator, OPERATOR_DEVICE, [fromQr($order)]);
+    $count()->assertStatus(409);
+
+    sendBy(Role::Cashier, CASHIER_DEVICE, [closing($evening['id'])]);
+    if ($openingArrives) {
+        // The broken device works again, with another order: late, but never lost.
+        sendBy(Role::Cashier, CASHIER_DEVICE, [$evening, $order, $late = order($evening['id'], ['number' => 2, 'lines' => [['product_id' => Product::factory()->create()->id, 'name' => 'Tè', 'price_cents' => 100, 'quantity' => 1]]])]);
+        expect(DB::table('orders')->count())->toBe(2)
+            ->and(anomalies())->toEqual([['order-after-close', ['evening_id' => $evening['id'], 'order_id' => $late['id']]]]);
+    }
+    expect(DB::table('evenings')->pluck('closed')->map(fn ($closed) => (bool) $closed)->all())->toBe([true]);
+    $count()->assertOk();
+})->with(['and it never does' => false, 'and then it does' => true]);

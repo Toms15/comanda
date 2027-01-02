@@ -3,6 +3,7 @@ import { computed, nextTick, provide, ref, shallowRef, useTemplateRef, watch, ty
 import { Button } from '@/components/ui/button'
 import AreaLayout from '../components/AreaLayout.vue'
 import CloseEvening from '../components/CloseEvening.vue'
+import CloseMissingEvening from '../components/CloseMissingEvening.vue'
 import OpenEvening from '../components/OpenEvening.vue'
 import OperatorPresence from '../components/OperatorPresence.vue'
 import OrderEntry from '../components/OrderEntry.vue'
@@ -14,6 +15,7 @@ import SyncStatusBar from '../components/SyncStatusBar.vue'
 import ToVerifyCount from '../components/ToVerifyCount.vue'
 import { useSeat } from '../at-work'
 import { qrOffersKey, useLocalStore, useSync } from '../injection'
+import { useLasting } from '../lasting'
 import { useLive } from '../live'
 import type { Evening } from '../local-store'
 import type { Order } from '../merge'
@@ -21,12 +23,18 @@ import { useScreenOn } from '../on-duty'
 import { useQrOffers } from '../qr-offers'
 import { useSettling } from '../settling'
 
+/** A device that is connected sends its evening at once. */
+const MISSING_MS = 60_000
+/** When the network is back for both, the other one may take a while to try again. */
+const BACK_MS = 20_000
+
 const store = useLocalStore()
 const evening = useLive(store.evening)
 const closedEvening = useLive(store.closedEvening)
 const { seat, lost, away, turn } = useSeat()
 const orders = useLive(store.trackedOrders)
-const offers = useQrOffers({ orders, ...useSync() })
+const sync = useSync()
+const offers = useQrOffers({ orders, ...sync })
 /** The order whose QR is asked for. */
 const showing = ref<string | null>(null)
 provide(qrOffersKey, { ...offers, show: (orderId) => (showing.value = orderId) })
@@ -65,9 +73,19 @@ const stopped = computed(() => away.value && !entry.value?.showing)
 watch(lost, (now) => {
   if (!now) return
   closing.value = null
+  closingMissing.value = false
   showing.value = null
   void show(false)
 })
+/**
+ * An evening of which only the orders have arrived. Its opening may be on its way, before those orders in the queue of the device
+ * that has it: so it has to be missing for a while, and the server answering. Without the network nobody can tell.
+ */
+const missing = useLive(store.missingEvening)
+const late = useLasting(() => !!missing.value && !away.value, MISSING_MS)
+const online = useLasting(() => sync.status.value === 'online', BACK_MS)
+const overdue = computed(() => late.value && online.value)
+const closingMissing = ref(false)
 const turns = ref(0)
 watch([opening, turn], () => turns.value++)
 const settling = useSettling(() => turns.value > 0, () => turns.value, 700)
@@ -121,6 +139,8 @@ function redo(order: Order) {
       :evening-id="evening?.id ?? closedEvening?.id"
       :serving="!!evening"
       :selling="entry?.inProgress ?? true"
+      :missing="overdue"
+      @close-missing="closingMissing = true"
       @redo="redo"
       @close-evening="closing = evening?.id ?? null"
     />
@@ -130,10 +150,18 @@ function redo(order: Order) {
       <div v-if="working" v-show="evening || entry?.showing" class="contents">
         <OrderEntry ref="entry" :evening="working" :active="selling && !!evening && !stopped" :serving="!!evening && !away" />
       </div>
-      <OpenEvening v-if="opening" :waiting="entry?.inProgress ?? false" />
+      <template v-if="opening">
+        <OpenEvening :waiting="entry?.inProgress ?? false" />
+        <!-- Below, so that nothing moves when it comes. -->
+        <div v-if="overdue" class="mx-auto mb-6 flex w-full max-w-lg flex-col gap-3 rounded-xl border-2 border-foreground bg-note p-4">
+          <p role="status"><strong class="block">C'è una serata da chiudere.</strong> È stata aperta su un altro dispositivo, che non l'ha mai detto al server. Finché non è chiusa non si possono contare le scorte.</p>
+          <Button type="button" variant="outline" size="lg" class="touch-manipulation" @click="closingMissing = true">Serata da chiudere…</Button>
+        </div>
+      </template>
       <StorageProblem v-else-if="!evening && !working && !stopped" />
     </div>
     <OrderQr v-if="showing && orders" :order-id="showing" :orders="orders" @close="showing = null" />
+    <CloseMissingEvening v-if="closingMissing" @close="closingMissing = false" />
     <CloseEvening
       v-if="closing"
       :evening-id="closing"

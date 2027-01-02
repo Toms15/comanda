@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import mergeCases from '../../shared/merge-cases.json'
 import { NotAtWork } from './local-store'
 import { cancelId, type Operation, type OrderCreate, type Queued } from './operations'
+import { ofEvening } from './order-search'
 import type { Role } from './session'
 import type { SyncRequest } from './sync'
 import { category, createDatabase, createDevice, createServer, news, openApp, product, type Reply } from './sync-fakes'
@@ -152,6 +153,78 @@ describe('until it is sent', () => {
     const sent = await talk(({ cursor }) => ({ data: { ...news(cursor).data, types: KNOWS } }))
     expect(sent).toEqual([fromQr(order)])
     expect(await store.refused()).toBe(0)
+  })
+})
+
+test('sent again after a refusal, the order goes before what was done with it, also if the clock of the cashier is ahead', async () => {
+  const { store, queue, talk } = openOperator()
+  await store.importOrder({ ...order, at: Date.now() + 3_600_000 })
+  await store.moveOrder(order.id, 'new', 'preparing')
+  await talk(({ operations = [], cursor }) => ({ data: { ...news(cursor).data, accepted: [], refused: operations.map(({ id }) => ({ id, reason: 'malformed' })) } }))
+  expect(await queue()).toEqual([])
+  await store.retryRefused()
+  expect(await queue()).toEqual(['order.create qr', 'order.received', 'order.status'])
+})
+
+describe('an evening whose opening has never arrived', () => {
+  const lost: OrderCreate = { ...example, generation: undefined }
+  delete lost.generation
+  const delivered = said('order.status', 'operator', crypto.randomUUID(), { order_id: lost.id, status: 'delivered', sequence: 1 })
+  const openCashier = async (...entries: unknown[]) => {
+    const device = openOperator('cashier')
+    await device.talk(news(2 + entries.length, [...list, ...entries.map(entry)]))
+    return device
+  }
+
+  test('is told to the cashier, who can close it once: then the stock can be counted', async () => {
+    const { store, queue } = await openCashier(lost)
+    expect(await store.evening()).toBeNull()
+    expect((await store.counting(1)).closed).toBe(false)
+    expect(await store.missingEvening()).toEqual({ id: evening.id, orders: 1, open: 1 })
+    // Something has arrived while they were reading.
+    expect(await store.closeMissingEvening({ id: evening.id, orders: 2, open: 1 })).toBe(false)
+    const seen = (await store.missingEvening())!
+    expect(await Promise.all([store.closeMissingEvening(seen), store.closeMissingEvening(seen)])).toEqual([true, false])
+    expect(await queue()).toEqual(['evening.close'])
+    expect(await store.missingEvening()).toBeNull()
+    expect((await store.counting(1)).closed).toBe(true)
+    expect(await store.evening()).toBeNull()
+  })
+
+  test('once closed stays so when the opening arrives, and so do its orders', async () => {
+    const { store, talk } = await openCashier(lost, delivered)
+    await store.closeMissingEvening((await store.missingEvening())!)
+    await talk(news(6, [entry(evening), entry({ ...other })]))
+    expect(await store.evening()).toBeNull()
+    expect(await store.closedEvening()).toMatchObject({ id: evening.id, orders: 2 })
+    expect((await store.counting(1)).closed).toBe(true)
+  })
+
+  test('is not one whose opening is here, in whatever order they arrive, nor one while the data are being checked', async () => {
+    const { store, talk, db } = await openCashier(lost)
+    await db.meta.put('cashier', 'doubtful')
+    expect(await store.missingEvening()).toBeNull()
+    await db.meta.delete('doubtful')
+    await talk(news(5, [entry(evening)]))
+    expect(await store.missingEvening()).toBeNull()
+    expect(await store.closeMissingEvening({ id: evening.id, orders: 1, open: 1 })).toBe(false)
+  })
+
+  test('is closed again on a server that has lost it', async () => {
+    const { store, queue, talk } = await openCashier(lost)
+    await store.closeMissingEvening((await store.missingEvening())!)
+    await talk(({ operations = [], cursor }) => ({ data: { ...news(cursor).data, accepted: operations.map(({ id }) => id) } }))
+    expect(await queue()).toEqual([])
+    const sent = await talk({ status: 409 }, news(3, list))
+    expect(sent.map(({ type }) => type)).toEqual(['order.create', 'evening.close'])
+  })
+
+  test('leaves its delivered orders to be found, before and after it is closed', async () => {
+    const { store } = await openCashier(lost, delivered)
+    const found = async () => ofEvening(await store.trackedOrders(), 'another').map(({ number }) => number)
+    expect(await found()).toEqual([41])
+    await store.closeMissingEvening((await store.missingEvening())!)
+    expect(await found()).toEqual([41])
   })
 })
 

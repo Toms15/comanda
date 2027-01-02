@@ -117,8 +117,10 @@ test('without network the QRs are offered at once, one order after the other, un
   })
   await expect(tile(page, 'Salamella')).toBeVisible()
   await expect(offer(page)).toBeHidden()
+  const places = () => Promise.all([tile(page, 'Salamella'), page.getByRole('button', { name: 'Esci', exact: true }), page.getByText('Operazioni in coda')].map((item) => item.boundingBox()))
   kitchen.offline = true
   await expect(offer(page)).toHaveText(/2 ordini/)
+  const before = await places()
   await offer(page).click()
   await expect(qrWindow(page)).toContainText('n. 2')
   await expect(qrWindow(page)).toContainText('Ordine 1 di 2 in attesa')
@@ -139,8 +141,19 @@ test('without network the QRs are offered at once, one order after the other, un
   await page.getByRole('button', { name: 'Fatto', exact: true }).click()
   await expect(qrWindow(page)).toBeHidden()
   await expect(offer(page)).toBeHidden()
+  // No longer an alarm, but not forgotten: it says what is known, beside the operator.
+  const left = page.getByRole('button', { name: 'senza conferma' })
+  await expect(left).toHaveText(/^2 senza conferma/)
+  await expect(page.getByText('Operatore non si sa')).toBeVisible()
+  expect(await places()).toEqual(before)
+  await left.click()
+  await expect(qrWindow(page)).toContainText('Ordine 1 di 2 in attesa')
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: /^Ordini/ }).click()
   await expect(page.getByText('Sul server: QR mostrato')).toHaveCount(2)
+  kitchen.offline = false
+  for (const number of [2, 3]) kitchen.receive(`a0000000-0000-4000-8000-00000000000${number}`)
+  await expect(left).toBeHidden()
 })
 
 test('the operator reads good and bad QRs, and the camera is on only while it looks', async ({ page }) => {
@@ -205,6 +218,20 @@ test('the camera goes off when the app is hidden, the window closed and the plac
   expect(await liveCameras(page)).toBe(0)
 })
 
+test('leaving from another tab turns the camera off too', async ({ page }) => {
+  await fakeCamera(page)
+  await openKitchen(page, [], { stock: [{ name: 'Salamella' }] })
+  await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
+  await openScan(page)
+  const tab = await page.context().newPage()
+  await tab.route('**/api/sync', (route) => route.abort())
+  await tab.goto('/')
+  await tab.getByRole('button', { name: 'Esci', exact: true }).click()
+  await expect(tab.getByLabel('Nome utente')).toBeVisible()
+  await expect(page.getByLabel('Nome utente')).toBeVisible()
+  expect(await liveCameras(page)).toBe(0)
+})
+
 test('without the permission the window says what to do', async ({ page }) => {
   await fakeCamera(page, { denied: true })
   await openKitchen(page, [], { stock: [{ name: 'Salamella' }] })
@@ -214,6 +241,43 @@ test('without the permission the window says what to do', async ({ page }) => {
 })
 
 for (const [device, viewport] of [['an iPad', { width: 1080, height: 810 }], ['an iPad held upright', { width: 810, height: 1080 }], ['a phone', { width: 390, height: 844 }]] as const) {
+  const overflowing = (page: Page) =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('button, [role=dialog], h2, section')]
+        .filter((item) => item.checkVisibility() && (item.getBoundingClientRect().right > innerWidth || item.getBoundingClientRect().left < 0))
+        .map(({ textContent }) => textContent),
+    )
+  const LONGEST = { number: 999_999, customer: 'Massimiliano Bartolomeo della Rovere Con' }
+
+  test(`on ${device} the longest name and number push nothing out of the screen of the operator`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await openKitchen(page, [LONGEST, { status: 'ready' }], { stock: [{ name: 'Salamella' }] })
+    const undo = page.getByRole('button', { name: 'Annulla ultima azione' })
+    await expect(undo).toBeVisible()
+    const place = await undo.boundingBox()
+    await page.getByRole('button', { name: 'Inizia il n. 999999' }).click()
+    await expect(page.getByText('ora «In preparazione»')).toBeVisible()
+    if (viewport.width > 1000) expect(await undo.boundingBox()).toEqual(place)
+    expect(await overflowing(page)).toEqual([])
+  })
+
+  for (const customer of [LONGEST.customer, 'W'.repeat(40)]) {
+    test(`on ${device} a name as long as ${customer} pushes nothing out of the screen of the cashier`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      const kitchen = await openKitchen(page, [{ ...LONGEST, customer, received: false }], { stock: [{ name: 'Salamella' }], role: 'cashier' })
+      await expect(tile(page, 'Salamella')).toBeVisible()
+      kitchen.offline = true
+      await tile(page, 'Salamella').click()
+      await nameField(page).fill(customer)
+      await confirmButton(page).click()
+      await expect(confirmation(page)).toContainText(customer)
+      expect(await overflowing(page)).toEqual([])
+      await offer(page).click()
+      await expect(qrWindow(page)).toContainText('999999')
+      expect(await overflowing(page)).toEqual([])
+    })
+  }
+
   test(`on ${device} everything fits, and the largest QR is read from the screen`, async ({ page, browser }) => {
     await page.setViewportSize(viewport)
     const lines = Array.from({ length: 45 }, (_, index) => [`Panino con salsiccia ${index}`, 1] as [string, number])
@@ -247,5 +311,50 @@ for (const [device, viewport] of [['an iPad', { width: 1080, height: 810 }], ['a
     }
     await expect(outcome(other)).toContainText('Massimiliano Bartolomeo della Rovere Con')
     for (const button of await other.getByRole('dialog').getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 })
+  })
+}
+
+for (const [device, viewport] of [['an iPad', { width: 1080, height: 810 }], ['a phone', { width: 390, height: 844 }]] as const) {
+  test(`on ${device} an evening whose opening never arrives can be closed, after a while and after being warned`, async ({ page }) => {
+    await page.clock.install()
+    await page.setViewportSize(viewport)
+    // Another cashier has opened it: here there is only an order the operator has read.
+    const kitchen = await openKitchen(page, [{ status: 'delivered' }], { stock: [{ name: 'Salamella' }], role: 'cashier', evening: false })
+    await expect(page.getByRole('heading', { name: 'Apri la serata' })).toBeVisible()
+    const open = page.getByRole('button', { name: 'Apri serata', exact: true })
+    const place = await open.boundingBox()
+    const notice = page.getByRole('button', { name: 'Serata da chiudere…' })
+    // In small steps, or the requests would seem never to be answered.
+    const appears = () =>
+      expect(async () => {
+        await page.clock.runFor(1000)
+        expect(await notice.isVisible()).toBe(true)
+      }).toPass({ intervals: [20], timeout: 20_000 })
+    for (let passed = 0; passed < 50; passed++) await page.clock.runFor(1000)
+    await expect(notice).toBeHidden()
+    await appears()
+    expect(await open.boundingBox()).toEqual(place)
+    // Without the network nobody can tell.
+    kitchen.offline = true
+    await expect(notice).toBeHidden()
+    kitchen.offline = false
+    await expect(page.getByText('Online', { exact: true }).first()).toBeVisible()
+    await expect(notice).toBeHidden()
+    await appears()
+
+    await page.getByRole('button', { name: /^Ordini/ }).click()
+    await expect(notice).toBeVisible()
+    await page.getByRole('button', { name: 'Consegnati 1' }).click()
+    await expect(page.getByRole('listitem').filter({ hasText: 'Cliente 1' })).toBeVisible()
+    await notice.click()
+    const window = page.getByRole('dialog', { name: 'Chiudere la serata mai arrivata?' })
+    await expect(window).toContainText('è arrivato 1 ordine.')
+    await expect(window).toContainText("L'altro dispositivo può avere ancora ordini pagati da inviare.")
+    await page.clock.runFor(800)
+    await window.getByRole('button', { name: 'Chiudi questa serata' }).click()
+    await expect(window).toBeHidden()
+    await expect(notice).toBeHidden()
+    await expect(page.getByRole('listitem').filter({ hasText: 'Cliente 1' })).toBeVisible()
+    await expect.poll(() => kitchen.sent.map(({ type, data }) => [type, data.sequence])).toEqual([['evening.close', 1]])
   })
 }

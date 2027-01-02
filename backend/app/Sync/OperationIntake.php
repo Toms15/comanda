@@ -62,7 +62,7 @@ final class OperationIntake
             if (! $operation) {
                 $id = is_array($input) && is_string($input['id'] ?? null) ? $input['id'] : null;
                 $refused[] = ['id' => $id, 'reason' => 'malformed'];
-            } elseif ($operation->author !== $sender && ! self::isFromQr($input, $operation, $sender)) {
+            } elseif ($operation->author !== $sender && ! self::isFromQr($input, $operation)) {
                 $refused[] = ['id' => $operation->id, 'reason' => 'role'];
             } elseif ($this->save($operation, $sender)) {
                 $accepted[] = $operation->id;
@@ -72,10 +72,10 @@ final class OperationIntake
         return ['accepted' => $accepted, 'refused' => $refused];
     }
 
-    /** Only from the operator, and only what the cashier shows: nothing else of another role is accepted, whatever it says of itself. */
-    private static function isFromQr(array $input, Operation $operation, Role $sender): bool
+    /** Only what the cashier shows, and only they can have made, so who sends it for them is the operator. Nothing else of another role is accepted. */
+    private static function isFromQr(array $input, Operation $operation): bool
     {
-        return $sender === Role::Operator && ($input['via'] ?? null) === 'qr' && in_array("{$operation->type->value}:qr", self::FROM_QR, true);
+        return ($input['via'] ?? null) === 'qr' && in_array("{$operation->type->value}:qr", self::FROM_QR, true);
     }
 
     /**

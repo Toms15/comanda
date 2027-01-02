@@ -230,6 +230,9 @@ const isClosed = (record: EveningRecord) => lastChange(record)?.type === 'evenin
 /** Also those known only from their orders, whose opening has still to arrive: as on the server. */
 export const allClosed = (records: EveningRecord[]) => records.every(isClosed)
 
+/** Neither closed nor opened, as far as is known here: only its orders have arrived, read from a QR. */
+export const isMissing = (record: EveningRecord) => !record.open && !isClosed(record)
+
 /**
  * The one in progress: among those still open, the one opened last. There may be two, if two devices could not talk to each
  * other: closing one brings the other back, with its orders and its numbers.

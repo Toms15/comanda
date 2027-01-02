@@ -259,7 +259,7 @@ async function show(next: typeof view.value) {
     ref="board"
     :inert="settling"
     aria-labelledby="orders-title"
-    class="mb-4 flex flex-col gap-3 lg:mb-0 lg:grid lg:min-h-0 lg:grow lg:grid-cols-[auto_1fr] lg:grid-rows-[auto_minmax(0,1fr)]"
+    class="mb-4 flex flex-col gap-3 lg:mb-0 lg:grid lg:min-h-0 lg:grow lg:grid-cols-[auto_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)]"
     @pointerdown.capture="touched"
   >
     <h2 id="orders-title" class="sr-only">Ordini</h2>

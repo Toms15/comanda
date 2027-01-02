@@ -27,7 +27,7 @@ onMounted(() => summary.value?.focus())
 </script>
 
 <template>
-  <section aria-labelledby="confirmed-title" class="mb-6 grid gap-6 lg:grid-cols-2 lg:items-start">
+  <section aria-labelledby="confirmed-title" class="mb-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:items-start">
     <Card class="border-4 border-success">
       <CardContent>
         <div ref="summary" tabindex="-1" class="flex flex-col gap-3 outline-none">

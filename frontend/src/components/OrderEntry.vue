@@ -322,7 +322,7 @@ defineExpose({ inProgress, draft, showing, giving, redo, next })
 <template>
   <OrderConfirmation v-if="confirmed" v-model:received="received" :order="confirmed" :settling="settling" @next="next" />
 
-  <div v-show="!confirmed" :inert="settling" class="mb-6 lg:mb-0 lg:grid lg:min-h-0 lg:grow lg:grid-cols-[1fr_26rem] lg:grid-rows-[minmax(0,1fr)_auto] lg:gap-x-6">
+  <div v-show="!confirmed" :inert="settling" class="mb-6 lg:mb-0 lg:grid lg:min-h-0 lg:grow lg:grid-cols-[minmax(0,1fr)_26rem] lg:grid-rows-[minmax(0,1fr)_auto] lg:gap-x-6">
     <!-- `relative` wherever something scrolls: text for screen readers is positioned, and would otherwise stretch the page. -->
     <div class="flex min-w-0 flex-col lg:min-h-0">
       <div ref="products" class="relative min-w-0 lg:-m-1 lg:min-h-0 lg:grow lg:basis-0 lg:overflow-y-auto lg:p-1">

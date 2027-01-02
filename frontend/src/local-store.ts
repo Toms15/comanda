@@ -4,7 +4,7 @@ import type { Line } from './cart'
 import { sameUnfinished, type Unfinished } from './closing'
 import { isCounted, type Counting, type CountOutcome } from './counting'
 import {
-  allClosed, arrivalIn, currentEvening, lastChange, lastEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
+  allClosed, arrivalIn, currentEvening, isMissing, lastChange, lastEvening, merge, operationsOf, sequenceOf, subjects, toOrders, type EveningRecord, type Order, type OrderRecord, type ProductRecord,
 } from './merge'
 import { deliveryOf, sendingOf, type Delivery, type TrackedOrder } from './delivery'
 import { nextNumber } from './numbering'
@@ -79,6 +79,9 @@ export type ClosedEvening = Evening & { openedAt: number; closedAt: number; orde
 /** The id is chosen when the order is started, so confirming twice creates one order. The rest is what the screen shows. */
 export type NewOrder = { id: string; number: number; customer: string; note: string; lines: Line[] }
 
+/** An evening of which only the orders have arrived. `open`: those still open. */
+export type MissingEvening = { id: string; orders: number; open: number }
+
 /** `known`: it was already here, however it had arrived. */
 export type Scanned = { order: Order; known: boolean }
 
@@ -101,6 +104,13 @@ export type LocalStore = {
   unfinished: (eveningId: string) => Promise<Unfinished>
   /** Saves nothing, and answers false, if the evening is no longer in progress or something is not as the cashier has seen it. */
   closeEvening: (eveningId: string, seen: Unfinished) => Promise<boolean>
+  /**
+   * Opened on a device that has never managed to say so, and maybe never will: nobody has it in progress, but until it is closed the
+   * stock cannot be counted. Null if there is none, or while the data are being checked with the server.
+   */
+  missingEvening: () => Promise<MissingEvening | null>
+  /** Saves nothing, and answers false, if it is not as the cashier has seen it. Whatever arrives later, it stays closed. */
+  closeMissingEvening: (seen: MissingEvening) => Promise<boolean>
   /** Only the last one, and only if none is open: otherwise saves nothing, and answers false. */
   reopenEvening: (eveningId: string) => Promise<boolean>
   /**
@@ -334,6 +344,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     const refused = new Set(await db.refused.toCollection().primaryKeys())
     const doubtful = await isDoubtful()
     const shown = new Set(records.flatMap(({ id, qrShown }) => (qrShown ? id : [])))
+    const opened = new Set((await db.evenings.toArray()).flatMap(({ id, open }) => (open ? id : [])))
     return toOrders(records).map((order) => {
       const sending = (id: string) => ({ queued: queued.has(id), refused: refused.has(id), doubtful })
       return {
@@ -341,6 +352,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
         delivery: deliveryOf(order, sending(order.id)),
         cancelDelivery: order.cancellation && sendingOf(sending(cancelId(order.id))),
         qrShown: shown.has(order.id),
+        unopened: !opened.has(order.eveningId),
       }
     })
   }
@@ -415,6 +427,14 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
   const changeEvening = async (type: 'evening.close' | 'evening.reopen', id: string) => {
     const sequence = sequenceOf(lastChange((await db.evenings.get(id))!)) + 1
     await perform(type, 'cashier', { evening_id: id, sequence })
+  }
+
+  const readMissing = async (): Promise<MissingEvening | null> => {
+    if (await isDoubtful()) return null
+    const evening = (await db.evenings.toArray()).find(isMissing)
+    if (!evening) return null
+    const orders = toOrders(await db.orders.where('evening').equals(evening.id).toArray())
+    return { id: evening.id, orders: orders.length, open: orders.filter(isOpen).length }
   }
 
   const readUnfinished = async (eveningId: string): Promise<Unfinished> => {
@@ -499,7 +519,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     const records = await db.orders.toArray()
     const orders = records.flatMap((order) => operationsOf({ order }))
     // The cashier sends them again too, once back online: whoever is first.
-    const scanned = role() === 'operator' ? records.flatMap(({ create, scanned }) => (create && scanned ? { ...create, via: 'qr' as const } : [])) : []
+    const scanned = records.flatMap(({ create, scanned }) => (create && scanned ? { ...create, via: 'qr' as const } : []))
     const movements = (await db.movements.orderBy('operation.at').toArray()).flatMap(({ operation }) => operation ?? [])
     // A load can also be the last word on its product.
     const states = (await db.productStates.toArray()).flatMap((product) => operationsOf({ product })).filter(({ type }) => type === 'product.status')
@@ -587,9 +607,9 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
         return { id: evening.id, nextNumber: await nextNumberOf(evening) }
       }),
     orders: async () => toOrders(await db.orders.toArray()),
-    trackedOrders: () => db.transaction('r', db.orders, db.queue, db.refused, db.meta, async () => track(await db.orders.toArray())),
+    trackedOrders: () => db.transaction('r', [db.evenings, db.orders, db.queue, db.refused, db.meta], async () => track(await db.orders.toArray())),
     delivery: (orderId) =>
-      db.transaction('r', db.orders, db.queue, db.refused, db.meta, async () => {
+      db.transaction('r', [db.evenings, db.orders, db.queue, db.refused, db.meta], async () => {
         const record = await db.orders.get(orderId)
         return record && (await track([record]))[0]?.delivery
       }),
@@ -618,6 +638,14 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
       db.transaction('rw', [db.evenings, db.orders, db.queue, db.refused, db.meta], async () => {
         if ((await readCurrentEvening())?.id !== eveningId || !sameUnfinished(seen, await readUnfinished(eveningId))) return false
         await changeEvening('evening.close', eveningId)
+        return true
+      }),
+    missingEvening: () => db.transaction('r', db.evenings, db.orders, db.meta, readMissing),
+    closeMissingEvening: (seen) =>
+      db.transaction('rw', db.evenings, db.orders, db.queue, db.meta, async () => {
+        const now = await readMissing()
+        if (now?.id !== seen.id || now.orders !== seen.orders || now.open !== seen.open) return false
+        await changeEvening('evening.close', seen.id)
         return true
       }),
     reopenEvening: (eveningId) =>
