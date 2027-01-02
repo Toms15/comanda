@@ -32,6 +32,14 @@ Le operazioni fatte su un dispositivo che il server non ha ancora confermato. Ap
 Un'operazione che il server ha detto di non accettare. Resta salvata sul dispositivo con il motivo, e si può riprovare.
 _Avoid_: Errore, operazione persa
 
+**QR dell'ordine**:
+Il codice con cui la cassa passa un ordine all'operatore senza rete. Un ordine molto lungo ne ha più d'uno, numerati. «Mostrato» non vuol dire letto: lo è solo quando l'ordine risulta ricevuto.
+_Avoid_: Scontrino, ricevuta
+
+**Ordine importato**:
+Un ordine che l'operatore ha letto dal QR. È lo stesso ordine della cassa, e lo può portare al server chiunque dei due si colleghi per primo.
+_Avoid_: Copia, ordine dell'operatore
+
 **Posto** (`seat`):
 Il diritto di lavorare come cassa o come operatore. Per ogni ruolo lo ha un solo dispositivo per volta; l'admin non ne ha bisogno.
 _Avoid_: Licenza, sessione
