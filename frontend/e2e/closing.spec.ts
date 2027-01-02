@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { cart, confirmation, nameField, order, tile } from './cashier'
-import { openKitchen, type Example } from './kitchen'
+import { made, openKitchen, type Example } from './kitchen'
 import { freeDatabase, keepDatabaseBusy } from './offline'
 
 const stock = [{ name: 'Salamella' }]
@@ -12,7 +12,7 @@ const askToClose = async (page: Page) => {
 }
 const newEvening = (page: Page) => page.getByRole('heading', { name: 'Apri una nuova serata' })
 const slip = (page: Page, number: number) => page.getByRole('heading', { name: `Foglietto n. ${number}` })
-const changes = (kitchen: Awaited<ReturnType<typeof openStand>>) => kitchen.sent.filter(({ type }) => /^evening/.test(type)).map(({ type, data }) => [type, data.sequence])
+const changes = (kitchen: Awaited<ReturnType<typeof openStand>>) => made(kitchen).filter(({ type }) => /^evening/.test(type)).map(({ type, data }) => [type, data.sequence])
 
 test('closing tells what is unfinished, each apart, and goes on all the same; the orders stay in sight', async ({ page }) => {
   const kitchen = await openStand(page, [{}, { status: 'ready' }, { status: 'delivered' }, { status: 'delivered', cancelled: {} }])
@@ -36,7 +36,7 @@ test('closing tells what is unfinished, each apart, and goes on all the same; th
   await expect(page.getByRole('button', { name: 'Chiudi serata…' })).toBeHidden()
   kitchen.offline = false
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible({ timeout: 20_000 })
-  expect(kitchen.sent.map(({ type }) => type)).toEqual(['order.create', 'evening.close'])
+  expect(made(kitchen).map(({ type }) => type)).toEqual(['order.create', 'evening.close'])
 })
 
 test('the next evening goes on from the last slip, or from another one', async ({ page }) => {
@@ -239,7 +239,7 @@ test('the operator goes on with the open orders of a closed evening', async ({ p
   await page.waitForTimeout(3500)
   await page.getByRole('button', { name: 'Inizia il n. 1' }).click()
   await expect(page.getByRole('button', { name: 'È pronto' })).toBeVisible()
-  await expect.poll(() => kitchen.sent.map(({ type }) => type)).toContain('order.status')
+  await expect.poll(() => made(kitchen).map(({ type }) => type)).toContain('order.status')
 })
 
 for (const [name, width, height] of [['wide', 1080, 810], ['tall', 810, 1080], ['phone', 390, 844]] as const) {

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
 import { cart, confirmation, confirmButton, nameField, openCashier, openOperator, order, tile, unique } from './cashier'
-import { openKitchen } from './kitchen'
+import { made, openKitchen } from './kitchen'
 import { login } from './login'
 import { freeDatabase, keepDatabaseBusy, readyOffline } from './offline'
 
@@ -264,7 +264,7 @@ test('a nervous finger loads once, and the mistake is corrected by saying how ma
   await expect(stock(page)).toContainText('Carico corretto: da 42 a 32 pezzi.')
   await expect(stock(page).getByRole('listitem').filter({ hasText: 'corretto, era +30' })).toContainText('+20')
 
-  await expect.poll(() => kitchen.sent.filter(({ type }) => type === 'stock.movement').map(({ data }) => [data.kind, data.quantity])).toEqual([
+  await expect.poll(() => made(kitchen).filter(({ type }) => type === 'stock.movement').map(({ data }) => [data.kind, data.quantity])).toEqual([
     ['load', 10], ['load', 30], ['correction', -10],
   ])
 
@@ -272,7 +272,7 @@ test('a nervous finger loads once, and the mistake is corrected by saying how ma
   await stock(page).getByRole('button', { name: 'Chiudi' }).dblclick()
   await expect(stock(page)).toBeHidden()
   await expect(page.getByRole('region', { name: 'Nuovi', exact: true }).getByRole('listitem')).not.toHaveCount(0)
-  expect(kitchen.sent.filter(({ type }) => type === 'order.status')).toEqual([])
+  expect(made(kitchen).filter(({ type }) => type === 'order.status')).toEqual([])
 })
 
 test('a load that another device has just corrected is not said to be corrected here', async ({ page }) => {
@@ -292,7 +292,7 @@ test('a load that another device has just corrected is not said to be corrected 
   await expect(stock(page)).toContainText("Il carico era già stato corretto da un altro dispositivo: ora è di 20 pezzi. Se non è giusto, correggilo di nuovo.")
   await expect(stock(page)).not.toContainText('Carico corretto')
   await expect(quantity(page)).toHaveText('22 pz')
-  expect(kitchen.sent).toHaveLength(1)
+  expect(made(kitchen)).toHaveLength(1)
 })
 
 test('closing and opening again while a load is being saved cannot load twice', async ({ page }) => {

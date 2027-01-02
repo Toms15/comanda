@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { tile } from './cashier'
-import { openKitchen } from './kitchen'
+import { made, openKitchen } from './kitchen'
 import { login } from './login'
 import { freeDatabase, keepDatabaseBusy } from './offline'
 
@@ -9,8 +9,8 @@ const dialog = (page: Page) => page.getByRole('dialog', { name: /^Conta i pezzi/
 const counted = (page: Page) => dialog(page).getByLabel('Quanti pezzi ci sono davvero?')
 const register = (page: Page) => dialog(page).getByRole('button', { name: /^Registra/ })
 const quantity = (page: Page) => stock(page).locator('[data-quantity]')
-const adjustments = (kitchen: { sent: { type: string; data: Record<string, unknown> }[] }) =>
-  kitchen.sent.filter(({ type }) => type === 'stock.adjustment').map(({ data }) => [data.product_id, data.quantity, data.sequence])
+const adjustments = (kitchen: Parameters<typeof made>[0]) =>
+  made(kitchen).filter(({ type }) => type === 'stock.adjustment').map(({ data }) => [data.product_id, data.quantity, data.sequence])
 
 async function openProduct(page: Page, name: string) {
   await page.getByRole('button', { name: 'Scorte' }).click()

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { confirmation, confirmButton, nameField, tile } from './cashier'
 import { panel, question, takeOver } from './devices'
 import { fakeDevice } from './device'
-import { openKitchen } from './kitchen'
+import { made, openKitchen } from './kitchen'
 
 test('the last order stays on the screen of the device that was replaced, with its change', async ({ page }) => {
   const kitchen = await openKitchen(page, [], { stock: [{ name: 'Piadina' }], role: 'cashier' })
@@ -17,13 +17,13 @@ test('the last order stays on the screen of the device that was replaced, with i
   await page.getByRole('button', { name: 'Nuovo ordine' }).click()
   await expect(panel(page)).toHaveText('Questo dispositivo è stato sostituito')
   await expect(page.getByRole('region', { name: 'Ordine non confermato' })).toBeHidden()
-  expect(kitchen.sent.map(({ type }) => type)).toEqual(['order.create'])
+  expect(made(kitchen).map(({ type }) => type)).toEqual(['order.create'])
 })
 
 test('the operator who was replaced neither receives nor signals the orders, until the seat is theirs again', async ({ page }) => {
   await fakeDevice(page)
   const device = () => page.evaluate(() => (window as unknown as { device: { signals: number; held: number } }).device)
-  const receipts = () => kitchen.sent.filter(({ type }) => type === 'order.received').length
+  const receipts = () => made(kitchen).filter(({ type }) => type === 'order.received').length
   const kitchen = await openKitchen(page, [], { stock: [{ name: 'Crescentina' }] })
   await page.getByRole('button', { name: /Inizia servizio/ }).filter({ visible: true }).click()
   await expect(page.getByRole('button', { name: /In servizio/ }).filter({ visible: true })).toBeVisible()

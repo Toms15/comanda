@@ -143,3 +143,10 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
     },
   })
 }
+
+type Sent = Awaited<ReturnType<typeof openKitchen>>['sent'][number]
+/**
+ * What the device has sent, each operation once: one whose answer was lost goes again, rightly, as it was. The same id with another
+ * content would still be there twice.
+ */
+export const made = ({ sent }: { sent: Sent[] }) => [...new Map(sent.map((operation) => [JSON.stringify(operation), operation])).values()]

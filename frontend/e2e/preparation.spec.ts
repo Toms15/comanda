@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
 import { cards, cart, nameField, openCashier, openOperator, order, tile, unique } from './cashier'
-import { openKitchen, type Example } from './kitchen'
+import { made, openKitchen, type Example } from './kitchen'
 import { freeDatabase, keepDatabaseBusy, readyOffline } from './offline'
 
 test.afterEach(closeOtherDevices)
@@ -102,7 +102,7 @@ test('a nervous finger moves one order by one step, and never the one that comes
   await page.mouse.click(x + width / 2, y + height / 2)
   await expect.poll(inPreparation, { intervals: [20] }).toEqual([1, 2])
   await page.clock.resume()
-  await expect.poll(() => kitchen.sent.filter(({ type }) => type === 'order.status').map(({ data }) => [data.status, data.sequence])).toEqual([
+  await expect.poll(() => made(kitchen).filter(({ type }) => type === 'order.status').map(({ data }) => [data.status, data.sequence])).toEqual([
     ['preparing', 1],
     ['preparing', 1],
   ])
