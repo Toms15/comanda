@@ -1,16 +1,16 @@
 import { expect, test } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
-import { openCashier, order, tile, unique } from './cashier'
+import { cart, openCashier, order, tile, unique } from './cashier'
+import { enter, openDevice, panel } from './devices'
 import { openKitchen } from './kitchen'
-import { login } from './login'
-import { readyOffline } from './offline'
+import { readyOffline, syncNow } from './offline'
 
 test.afterEach(closeOtherDevices)
 
 test('in the engine of the iPads, an order made offline survives a reload and is sent later', async ({ page, context, browser }) => {
   const product = unique('Raviola')
   await (await openAdmin(browser)).addProduct(product, 300)
-  await login(page, 'cashier')
+  await openCashier(page, (page) => enter(page, 'cashier'))
   const tile = page.getByRole('button', { name: product }).and(page.locator('ul button.text-left'))
   await expect(tile).toBeVisible()
   await readyOffline(page)
@@ -35,7 +35,7 @@ test('in the engine of the iPads, an order is cancelled offline, and is still ca
   const product = unique('Crostata')
   await (await openAdmin(browser)).addProduct(product, 300, { initial_quantity: 5 })
   const customer = unique('Webkit due')
-  await openCashier(page)
+  await openCashier(page, (page) => enter(page, 'cashier'))
   await order(page, product, customer)
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
   await readyOffline(page)
@@ -54,6 +54,27 @@ test('in the engine of the iPads, an order is cancelled offline, and is still ca
   await expect(page.getByText('Operazioni in coda: 1')).toBeVisible()
   await context.setOffline(false)
   await expect(page.getByText('Operazioni in coda: 0')).toBeVisible({ timeout: 20_000 })
+})
+
+test('in the engine of the iPads, another device takes the place of the cashier, and receives what was still to be sent', async ({ page, context, browser }) => {
+  const product = unique('Tigella')
+  await (await openAdmin(browser)).addProduct(product, 300)
+  await openCashier(page, (page) => enter(page, 'cashier'))
+  await readyOffline(page)
+  await expect(tile(page, product)).toBeVisible({ timeout: 10_000 })
+  await context.setOffline(true)
+  const customer = unique('Webkit tre')
+  await order(page, product, customer)
+
+  const next = await openDevice(browser, 'cashier')
+  await context.setOffline(false)
+  await syncNow(page)
+  await expect(panel(page)).toHaveText('Questo dispositivo è stato sostituito')
+  await expect(cart(page)).toBeHidden()
+  await expect(page.getByText('Tutto ciò che hai confermato qui è arrivato al server: puoi uscire.')).toBeVisible()
+  await next.getByRole('button', { name: /^Ordini/ }).click()
+  await next.getByLabel('Cerca un ordine per numero o nome').fill(customer)
+  await expect(next.getByRole('listitem').filter({ hasText: customer })).toHaveCount(1, { timeout: 10_000 })
 })
 
 test.describe('without the service worker, which would hide the requests from the test', () => {

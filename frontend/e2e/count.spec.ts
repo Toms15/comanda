@@ -211,7 +211,7 @@ test('correcting a load counted since says that the stock may be right already, 
 
 /** The admin's device with a server of its own, which only has this product. */
 async function openAdminCount(page: Page) {
-  const server = { stock: 10, last: 0, soldAfter: 0, open: false, lost: false, down: false, cashierSeenAgo: 1000, operatorSeenAgo: 1000, received: [] as object[] }
+  const server = { stock: 10, last: 0, soldAfter: 0, open: false, lost: false, down: false, cashierSeenAgo: 1000, operatorSeenAgo: 1000, awaited: [] as { id: number }[], received: [] as object[] }
   const list = () => ({
     categories: [{
       id: 1, name: 'Panini', active: true, products: [{
@@ -219,9 +219,13 @@ async function openAdminCount(page: Page) {
         sold: 0, loaded: 0, adjusted: server.stock - 10, last_adjustment: server.last, undelivered: 2, status: 'available',
       }],
     }],
-    evening_open: server.open, cashier_seen_ago: server.cashierSeenAgo, operator_seen_ago: server.operatorSeenAgo,
+    evening_open: server.open, cashier_seen_ago: server.cashierSeenAgo, operator_seen_ago: server.operatorSeenAgo, awaited: server.awaited,
   })
   await page.route('**/api/admin/price-list', (route) => (server.down ? route.abort() : route.fulfill({ json: list() })))
+  await page.route('**/api/admin/awaited/*/dismiss', (route) => {
+    server.awaited = server.awaited.filter(({ id }) => !route.request().url().includes(`/${id}/`))
+    return route.fulfill({ json: list() })
+  })
   await page.route('**/api/admin/products/1/count', (route) => {
     const { counted, stock, sequence } = route.request().postDataJSON()
     server.received.push({ counted, stock, sequence })
@@ -270,6 +274,56 @@ test('the admin counts one product after the other, and is told what may be miss
   await expect(dialog(page)).toBeHidden()
   await expect(page.getByRole('button', { name: 'Conta i pezzi' })).toBeFocused()
 })
+
+const left = { id: 7, role: 'cashier', replaced_ago: 600_000 as number | null, seen_ago: 900_000, queued: 3, refused: 0 }
+
+test('the operator is told of a cashier that was replaced and still has something to send, and what arrives late adds up', async ({ page }) => {
+  const kitchen = await openKitchen(page, [], { stock: [{ name: 'Salamella', quantity: 20 }] })
+  kitchen.changeEvening('close', 1)
+  kitchen.awaited = [left]
+  await openProduct(page, 'Salamella')
+  await openCount(page)
+  const warning = dialog(page).getByRole('status').filter({ hasText: 'Possono mancare dei dati' })
+  await expect(warning).toContainText(/La cassa sostituita alle \d\d:\d\d può avere ordini o annullamenti non ancora arrivati: si è collegata l'ultima volta alle \d\d:\d\d, con 3 operazioni da inviare\./)
+  await expect(warning).toContainText("l'admin può toglierlo")
+  kitchen.awaited = []
+  await expect(warning).toBeHidden()
+  await dialog(page).getByRole('button', { name: 'Annulla' }).click()
+  kitchen.create(1)
+  await expect(quantity(page)).toHaveText('19 pz')
+})
+
+for (const width of [390, 1080]) {
+  test(`the admin stops waiting for a device that will not come back, with ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const server = await openAdminCount(page)
+    server.awaited = [left, { ...left, id: 8, role: 'operator' }, { ...left, id: 9, replaced_ago: null }]
+    await page.reload()
+    await page.getByRole('button', { name: 'Conta i pezzi' }).click()
+    await choose(page)
+    await expect(dialog(page)).toContainText('La cassa sostituita alle')
+    await expect(dialog(page)).toContainText('Un altro dispositivo della cassa può avere ordini')
+    const buttons = dialog(page).getByRole('button', { name: /^Non aspettare più/ })
+    await expect(buttons).toHaveText([
+      /la cassa sostituita alle \d\d:\d\d$/, /l'operatore sostituito alle \d\d:\d\d$/, /l'altro dispositivo della cassa, visto alle \d\d:\d\d$/,
+    ])
+    for (const button of await buttons.all()) {
+      await button.scrollIntoViewIfNeeded()
+      // The text, and not only the button, is all inside the window.
+      expect(await button.evaluate((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const [text, box, around] = [range, element, element.closest('[role=dialog]')!].map((item) => item.getBoundingClientRect())
+        return text!.left >= box!.left && text!.right <= box!.right && text!.bottom <= box!.bottom && box!.right <= around!.right
+      })).toBe(true)
+    }
+    for (const count of [2, 1, 0]) {
+      await buttons.first().click()
+      await expect(buttons).toHaveCount(count)
+    }
+    await expect(dialog(page)).not.toContainText('Possono mancare dei dati')
+  })
+}
 
 test('the admin reads the stock the server has after the count, not the one counted', async ({ page }) => {
   const server = await openAdminCount(page)

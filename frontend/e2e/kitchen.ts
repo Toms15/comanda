@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { adjustmentId } from '../src/operations'
 import { nameUuid } from '../src/uuid'
-import { login } from './login'
+import { loginAsDevice } from './login'
 import { syncNow } from './offline'
 
 const EVENING = 'e0000000-0000-4000-8000-000000000001'
@@ -12,6 +12,9 @@ const idOf = (kind: string, number: number) => `${kind}0000000-0000-4000-8000-${
 /** What the cashier has said when cancelling. */
 export type Cancelled = { restock?: boolean; reason?: string; money?: string }
 export type Example = { number?: number; customer?: string; note?: string; status?: string; received?: boolean; minutesAgo?: number; cancelled?: Cancelled; lines?: [name: string, quantity: number][] }
+
+/** The device at work in place of this one. */
+type Rival = { since_ago: number; seen_ago: number | null; queued: number | null }
 
 /** A product on sale: without a quantity it is unlimited. */
 export type Stocked = { name: string; quantity?: number; threshold?: number; status?: string; expected?: number }
@@ -107,21 +110,32 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
   /** As the admin would do, counting the pieces. */
   const adjust = (productId: number, quantity: number, sequence = 1) =>
     arrive(operation(adjustmentId(productId, sequence), 'stock.adjustment', 'admin', Date.now(), { product_id: productId, quantity, sequence }))
+  /** Another device takes the place of this one. */
+  const replace = (rival: Partial<Rival> = {}) => {
+    Object.assign(kitchen, { generation: kitchen.generation + 1, rival: { since_ago: 0, seen_ago: 0, queued: 0, ...rival } })
+    hurry()
+  }
+  const describeSeat = (role: string) => ({ role, active: !kitchen.rival, generation: kitchen.generation, ...kitchen.rival })
   const receive = (id: string) => arrive(operation(crypto.randomUUID(), 'order.received', 'operator', now, { order_id: id }))
-  const kitchen = { offline: false, silent: false, refuse: false, operatorSeenAgo: 1000 as number | null, cashierSeenAgo: 1000 as number | null, adjust, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, changeEvening, create, load, mark, correct, reprice }
+  const kitchen = { offline: false, silent: false, refuse: false, operatorSeenAgo: 1000 as number | null, cashierSeenAgo: 1000 as number | null, generation: 0, rival: null as Rival | null, awaited: [] as object[], replace, adjust, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, changeEvening, create, load, mark, correct, reprice }
   await page.route('**/api/sync', (route) => {
     if (kitchen.offline) return route.abort()
     // The app gives up by itself.
     if (kitchen.silent) return
-    const { cursor, operations = [] } = route.request().postDataJSON()
+    const { cursor, operations = [], seat } = route.request().postDataJSON()
     kitchen.sent.push(...operations)
     const ids: string[] = operations.map(({ id }: { id: string }) => id)
     const answers = kitchen.refuse ? { accepted: [], refused: ids.map((id) => ({ id, reason: 'malformed' })) } : { accepted: ids, refused: [] }
     const news = entries.slice(cursor, cursor + pageSize)
     const next = cursor + news.length
-    return route.fulfill({ json: { ...answers, entries: news, cursor: next, more: next < entries.length, operator_seen_ago: kitchen.operatorSeenAgo, cashier_seen_ago: kitchen.cashierSeenAgo } })
+    return route.fulfill({ json: { ...answers, entries: news, cursor: next, more: next < entries.length, operator_seen_ago: kitchen.operatorSeenAgo, cashier_seen_ago: kitchen.cashierSeenAgo, awaited: kitchen.awaited, seat: describeSeat(seat.role) } })
   })
-  await login(page, role)
+  await page.route('**/api/takeover', (route) => {
+    if (kitchen.offline) return route.abort()
+    Object.assign(kitchen, { generation: kitchen.generation + 1, rival: null })
+    return route.fulfill({ json: { seat: describeSeat(route.request().postDataJSON().role) } })
+  })
+  await loginAsDevice(page, role)
   return new Proxy(kitchen, {
     set(target, name, value) {
       hurry()

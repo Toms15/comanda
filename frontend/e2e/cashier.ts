@@ -9,8 +9,8 @@ let cashiers = 0
  * A cashier with a block of slips of its own. The tests share the evening: with the same numbers, each would be asked about
  * the orders of the others.
  */
-export async function openCashier(page: Page) {
-  await login(page, 'cashier')
+export async function openCashier(page: Page, enter = (page: Page) => login(page, 'cashier')) {
+  await enter(page)
   await expect(cart(page)).toBeVisible()
   // The evening has just arrived: for an instant the screen does not answer, as after any change of screen.
   await expect(page.locator('main [inert]')).toHaveCount(0)
