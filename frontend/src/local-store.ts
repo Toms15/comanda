@@ -311,6 +311,14 @@ export function openDatabase(options?: DexieOptions): Database {
     const sync = await meta.get('sync')
     if (sync) await meta.put({ ...sync, cursor: Number.MAX_SAFE_INTEGER }, 'sync')
   })
+  // The previous app did not mark the cancellations it made for the operator who may not have them. Those still here go on being told.
+  db.version(11).upgrade(async (transaction) => {
+    const queued = await transaction.table<Queued>('queue').toArray()
+    const refused = await transaction.table<Refused>('refused').toArray()
+    for (const operation of [...queued, ...refused.map(({ operation }) => operation)]) {
+      if (operation.type === 'order.cancel') await transaction.table<OrderRow>('orders').update(operation.data.order_id, { cancelToPass: true })
+    }
+  })
   return db
 }
 
@@ -789,7 +797,10 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
       db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
         await mustWorkAs('operator')
         const { order_id: orderId } = operation.data
-        const known = (await db.orders.get(orderId))?.cancel !== undefined
+        const before = await db.orders.get(orderId)
+        const known = before?.cancel !== undefined
+        // Told by the server, but nobody here could call it by name.
+        if (known && !before.create && !before.cancelSeen) await db.orders.put({ ...before, slip })
         if (!known) {
           await apply(operation, false)
           const order = (await db.orders.get(orderId))!

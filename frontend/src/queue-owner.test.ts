@@ -371,7 +371,7 @@ describe('updating the app', () => {
     6: { productStates: 'id', movements: 'id, productId, operation.at' },
   }
 
-  test.each([1, 2, 3, 4, 5, 6, 7, 8, 9])('from version %i of the local data the queue and the refused operations stay as they were, and leave', async (version) => {
+  test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])('from version %i of the local data the queue and the refused operations stay as they were, and leave', async (version) => {
     const options = { indexedDB: new IDBFactory(), IDBKeyRange }
     const old = new Dexie('comanda', options)
     for (let number = 1; number <= version; number++) old.version(number).stores(STORES[number] ?? {})

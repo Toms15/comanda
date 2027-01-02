@@ -1,9 +1,11 @@
+import Dexie from 'dexie'
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { describe, expect, test } from 'vitest'
 import { bases } from '../../shared/malformed-operations.json'
 import mergeCases from '../../shared/merge-cases.json'
 import qrExchange from '../../shared/qr-exchange.json'
 import { cancelQrs, createScan, orderQrs, stockQrs, type StockOperation } from './exchange-qr'
-import { NotAtWork } from './local-store'
+import { NotAtWork, openDatabase } from './local-store'
 import { adjustmentId, cancelId, senderOf, type Operation, type OrderCancel, type OrderCreate, type Queued } from './operations'
 import type { Role } from './session'
 import { category, createDatabase, createDevice, createServer, news, openApp, product, type Reply } from './sync-fakes'
@@ -119,10 +121,43 @@ describe('a cancellation read from a QR', () => {
     await second.talk()
     expect(await second.store.importCancel(cancel, slip)).toMatchObject({ known: true })
     expect(await second.queue()).toEqual([])
+    // Its card says who it is.
+    expect((await second.db.orders.get(order.id))!.slip).toBeUndefined()
     for (const { stock, store } of [first, second]) {
       expect(await stock()).toEqual([10, 'available', null])
       expect(await store.orders()).toHaveLength(1)
     }
+  })
+
+  test('already told by the server, without its order, gets the number and the name from the QR, until it is seen', async () => {
+    const { db, store, talk, queue } = open('operator')
+    await talk(news(3, [...list, entry(cancel)]))
+    expect(await store.unknownCancelled()).toEqual([])
+    expect(await store.importCancel(cancel, slip)).toEqual({ known: true, order: null, slip })
+    // Nothing to send: the server has it.
+    expect(await queue()).toEqual([])
+    const told = [{ id: order.id, at: cancel.at, reason: 'Allergia di Zoë', ...slip }]
+    for (const { store } of [open('operator', db), open('operator', db)]) expect(await store.unknownCancelled()).toEqual(told)
+
+    await store.seeCancellation(order.id)
+    await store.importCancel(cancel, slip)
+    expect(await store.unknownCancelled()).toEqual([])
+    const confirmed = open('operator')
+    await confirmed.db.orders.put({ id: order.id, cancel, cancelSeen: true })
+    await confirmed.store.importCancel(cancel, slip)
+    expect((await confirmed.db.orders.get(order.id))!.slip).toBeUndefined()
+    await talk(news(5, [entry(evening), entry(order)]))
+    await store.importCancel(cancel, slip)
+    expect((await db.orders.get(order.id))!.slip).toBeUndefined()
+  })
+
+  test('belongs to the operator who has read it, until it is sent', async () => {
+    const { db, store } = open('operator')
+    await store.importCancel(cancel, slip)
+    expect(await store.unsent()).toMatchObject({ queued: 1 })
+    expect(await store.claims()).toEqual([{ role: 'operator', username: 'mario', count: 1 }])
+    expect(await store.admit({ username: 'cassa', role: 'cashier' })).toHaveLength(1)
+    expect(await createDevice('cashier', db).pending(10)).toEqual([])
   })
 
   test('goes again from here if the server has lost it, after its order', async () => {
@@ -304,6 +339,31 @@ describe('the cancellations the operator may still not have', () => {
     expect(await toPass(device)).toEqual([[true, 'server', true]])
     await device.store.passCancels([order.id])
     expect(await toPass(device)).toEqual([[false, 'server', true]])
+  })
+
+  test('are also those the previous app had still to send, and only those', async () => {
+    const options = { indexedDB: new IDBFactory(), IDBKeyRange }
+    const old = new Dexie('comanda', options)
+    old.version(10).stores({
+      categories: 'id', products: 'id', meta: '', evenings: 'id', orders: 'id, evening, unconfirmed', queue: '++, id', refused: 'id', movements: 'id, productId, operation.at', productStates: 'id',
+    })
+    const made = [1, 2, 3].map((number) => {
+      const create = { ...order, id: uuid(number), at: order.at + number }
+      return { create, cancel: { ...cancel, id: cancelId(create.id), data: { order_id: create.id, restock: true } } }
+    })
+    await old.table('orders').bulkAdd(made.map(({ create, cancel }) => ({ id: create.id, evening: create.data.evening_id, create, cancel })))
+    await old.table('queue').add(made[0]!.cancel)
+    await old.table('refused').add({ id: made[1]!.cancel.id, reason: 'malformed', operation: made[1]!.cancel })
+    await old.table('meta').put({ cursor: 5, syncedAt: 5 }, 'sync')
+    old.close()
+
+    const device = open('cashier', openDatabase(options))
+    expect(await toPass(device)).toEqual([[true, 'queued', false], [true, 'refused', false], [false, 'server', false]])
+    expect(await device.queue()).toEqual(['order.cancel'])
+    // Once sent the operator may still not have them.
+    await device.talk()
+    expect((await toPass(device))[0]).toEqual([true, 'server', false])
+    expect((await device.store.syncState()).cursor).toBe(5)
   })
 
   test('are not those of a device that has just received everything', async () => {
