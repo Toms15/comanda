@@ -1,9 +1,12 @@
 import { expect, test } from '@playwright/test'
+import { exampleOrder } from './example-order'
 import { closeOtherDevices, openAdmin } from './admin'
-import { cart, openCashier, order, tile, unique } from './cashier'
+import { fakeCamera, frameText, liveCameras } from './camera'
+import { cards, cart, openCashier, order, tile, unique } from './cashier'
 import { enter, openDevice, panel } from './devices'
 import { openKitchen } from './kitchen'
 import { readyOffline, syncNow } from './offline'
+import { orderQrs } from '../src/order-qr'
 
 test.afterEach(closeOtherDevices)
 
@@ -94,6 +97,26 @@ test.describe('without the service worker, which would hide the requests from th
     await page.getByRole('dialog').getByRole('button', { name: 'Riapri serata' }).click()
     await expect(page.getByRole('heading', { name: 'Foglietto n. 2' })).toBeVisible()
     await expect.poll(() => kitchen.sent.map(({ type }) => type)).toEqual(['evening.close', 'evening.reopen'])
+  })
+})
+
+test.describe('without the service worker, as above', () => {
+  test.use({ serviceWorkers: 'block' })
+
+  test('in the engine of the iPads, an order is read from its QR without network, and is sent later', async ({ page }) => {
+    await fakeCamera(page)
+    const kitchen = await openKitchen(page, [], { stock: [{ name: 'Salamella' }] })
+    await expect(page.getByText('Online', { exact: true }).first()).toBeVisible()
+    kitchen.offline = true
+    await page.getByRole('button', { name: 'Scansiona QR' }).click()
+    await expect(page.getByText('Inquadra il QR')).toBeVisible()
+    await frameText(page, orderQrs(exampleOrder({ customer: 'Zoë 🍺' }))[0]!)
+    await expect(page.getByRole('region', { name: 'Esito' })).toContainText('Zoë 🍺')
+    expect(await liveCameras(page)).toBe(0)
+    await page.reload()
+    await expect(cards(page, 'Zoë 🍺')).toBeVisible()
+    kitchen.offline = false
+    await expect.poll(() => kitchen.sent.map(({ type }) => type)).toEqual(['order.create', 'order.received'])
   })
 })
 

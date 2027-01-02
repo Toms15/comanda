@@ -353,7 +353,7 @@ test('a refused order is never said to be on the server', async ({ page }) => {
   await expect(confirmation(page)).toContainText('Rifiutato dal server')
   await toList(page)
   await rows(page).getByRole('button').click()
-  await expect(detail(page)).toContainText("L'operatore non lo riceverà: avvisalo a voce")
+  await expect(detail(page)).toContainText("L'operatore non lo riceverà dal server: mostragli il QR")
 })
 
 for (const [device, viewport] of DEVICES) {
