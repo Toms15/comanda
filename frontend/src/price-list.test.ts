@@ -536,7 +536,7 @@ describe('counting the pieces', () => {
   })
 
   test('a replaced device that will never come back is no longer waited for', async () => {
-    const awaited = [{ id: 4, role: 'cashier', replaced_ago: 1000, seen_ago: null, queued: 2 }]
+    const awaited = [{ id: 4, role: 'cashier', replaced_ago: 1000, seen_ago: null, queued: 2, refused: 0 }]
     const before = { evening_open: false, cashier_seen_ago: 1000, operator_seen_ago: 1000, awaited }
     const priceList = await openPriceList(stand(10, 0, before), 'offline', stand(10, 0, { ...before, awaited: [] }))
     expect(priceList.stand.value.awaited).toMatchObject([{ id: 4, role: 'cashier', seenAt: null, queued: 2 }])

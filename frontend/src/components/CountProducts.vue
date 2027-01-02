@@ -5,9 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import { missingOnServer } from '../counting'
+import { missingOnServer, nameAwaited } from '../counting'
 import type { Category, PriceList } from '../price-list'
-import { atTime } from '../sync-text'
 import CountForm from './CountForm.vue'
 
 /** The count made by the admin, one product after the other. It is the server that says whether it can be done. */
@@ -115,8 +114,8 @@ watch(uncertain, (still) => {
       >
         <template v-if="stand.awaited.length > 0" #missing>
           <p>Se quel dispositivo è rotto o non tornerà più, smetti di aspettarlo. Se invece torna, i suoi dati sono accettati lo stesso.</p>
-          <Button v-for="{ id, role, replacedAt } in stand.awaited" :key="id" type="button" variant="outline" class="mt-2 mr-2 touch-manipulation" :disabled="busy" @click="stopWaiting(id)">
-            Non aspettare più {{ role === 'cashier' ? 'la cassa sostituita' : "l'operatore sostituito" }} {{ atTime(replacedAt, now) }}
+          <Button v-for="device in stand.awaited" :key="device.id" type="button" variant="outline" class="mt-2 mr-2 max-w-full shrink touch-manipulation text-left whitespace-normal" :disabled="busy" @click="stopWaiting(device.id)">
+            Non aspettare più {{ nameAwaited(device, now) }}
           </Button>
         </template>
         <p v-if="problem" ref="problemText" role="alert" class="font-semibold text-destructive">{{ problem }}</p>

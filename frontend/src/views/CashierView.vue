@@ -22,7 +22,7 @@ import { useSettling } from '../settling'
 const store = useLocalStore()
 const evening = useLive(store.evening)
 const closedEvening = useLive(store.closedEvening)
-const { seat, seated, away, turn } = useSeat()
+const { seat, lost, away, turn } = useSeat()
 useScreenOn(() => (away.value ? false : evening.value === undefined ? undefined : evening.value !== null))
 const toVerify = useLive(store.toVerify)
 const entry = useTemplateRef<InstanceType<typeof OrderEntry>>('entry')
@@ -54,8 +54,8 @@ const working: ComputedRef<Evening | undefined> = computed(() => evening.value ?
 const opening = computed(() => !away.value && evening.value !== undefined && !evening.value && !entry.value?.showing)
 /** Another device is at work, or this one has still to receive everything. First the last order is done with: its change may not have been given yet. */
 const stopped = computed(() => away.value && !entry.value?.showing)
-watch(seated, (now) => {
-  if (now) return
+watch(lost, (now) => {
+  if (!now) return
   closing.value = null
   void show(false)
 })
@@ -96,7 +96,7 @@ function redo(order: Order) {
           :variant="listing === list ? 'default' : 'outline'"
           class="relative touch-manipulation px-3 max-sm:px-2 max-sm:text-base"
           :aria-pressed="listing === list"
-          :disabled="!seated"
+          :disabled="lost"
           @click="show(list)"
         >
           {{ list ? 'Ordini' : 'Vendita' }}

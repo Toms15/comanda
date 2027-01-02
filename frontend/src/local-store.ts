@@ -284,6 +284,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
 
   const readOwners = async () => ((await db.meta.get('owners')) as Partial<Record<Role, string>> | undefined) ?? {}
   const queuedBy = (author: Role | undefined) => db.queue.filter((operation) => operation.author === author).count()
+  const refusedBy = (author: Role | undefined) => db.refused.filter(({ operation }) => operation.author === author).count()
 
   /**
    * Whoever is signed in owns what the queue is about to hold, if nobody of the same role had something there. By name and not
@@ -765,7 +766,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     unsent: () =>
       db.transaction('r', db.queue, db.refused, db.meta, async () => ({
         queued: await queuedBy(role()),
-        refused: await db.refused.filter(({ operation }) => operation.author === role()).count(),
+        refused: await refusedBy(role()),
         doubtful: await isDoubtful(),
       })),
     claims: () => db.transaction('r', db.queue, db.meta, readClaims),
@@ -804,11 +805,11 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
       return (current && (await readSeats())[current]) ?? null
     },
     identify: () =>
-      db.transaction('rw', db.queue, db.meta, async () => {
+      db.transaction('rw', db.queue, db.refused, db.meta, async () => {
         const current = role()
         if (!current || current === 'admin') return null
-        const queued = (await isDoubtful()) ? null : await queuedBy(current)
-        return describeSeat(current satisfies SeatRole, await readDevice(), (await readSeats())[current], queued)
+        const left = (await isDoubtful()) ? null : { queued: await queuedBy(current), refused: await refusedBy(current) }
+        return describeSeat(current satisfies SeatRole, await readDevice(), (await readSeats())[current], left)
       }),
     hearSeat: (answer, at) =>
       db.transaction('rw', db.meta, async () => {

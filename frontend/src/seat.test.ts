@@ -95,6 +95,20 @@ describe('the first device', () => {
     expect((stand.log.at(-1) as { data: object }).data).not.toHaveProperty('generation')
   })
 
+  test('cannot work with only a part of what is on the server', async () => {
+    const stand = createStand()
+    stand.state.pageSize = 1
+    const { store } = openTablet()
+    const app = openApp(createServer(stand.sync, 'offline'), store)
+    await vi.waitFor(() => expect(app.sync.status.value).toBe('offline'))
+    app.sync.stop()
+    expect((await store.seat())!.state).toBe('receiving')
+    await expect(store.openEvening(1)).rejects.toThrow(NotAtWork)
+    await talk(stand, store)
+    await store.openEvening(1)
+    expect(await store.queued()).toBe(1)
+  })
+
   test('who was already working when the seats arrived goes on', async () => {
     const stand = createStand()
     const { store } = openTablet()
@@ -223,6 +237,57 @@ describe('the device that was replaced', () => {
     expect((await old.store.orders()).map(({ customer }) => customer)).toEqual(['Mario', 'Ora'])
   })
 
+  test('gives way also to one of the same generation: so it is when the seats arrive and the server has chosen the other', async () => {
+    const { stand, old, next } = await replaceCashier()
+    stand.seats.cashier = { device: (await next.store.identify())!.device, generation: 0 }
+    await talk(stand, old.store)
+    expect(await old.store.seat()).toMatchObject({ state: 'replaced', generation: 0 })
+  })
+
+  test('two tabs stop together, and what each has confirmed until then is sent', async () => {
+    const { stand, old, take } = await replaceCashier()
+    const other = createDevice('cashier', old.db)
+    await confirm(old.store, 'Prima scheda')
+    await confirm(other, 'Seconda scheda')
+    await take()
+    await talk(stand, other)
+    for (const tab of [old.store, other]) {
+      expect((await tab.seat())!.state).toBe('replaced')
+      await expect(confirm(tab, 'Tardi')).rejects.toThrow(NotAtWork)
+      expect(await tab.queued()).toBe(0)
+    }
+    expect(stand.log.map((item) => (item as { data: { data?: { customer?: string } } }).data.data?.customer).filter(Boolean)).toEqual(['Mario', 'Prima scheda', 'Seconda scheda'])
+  })
+
+  test('tells what it still has, refused operations included, unless it is not sure', async () => {
+    const { old } = await replaceCashier()
+    await confirm(old.store, 'Uno')
+    const refused = await confirm(old.store, 'Due')
+    await old.store.settle([], [{ id: refused, reason: 'malformed' }])
+    expect(await old.store.identify()).toMatchObject({ queued: 1, refused: 1 })
+    await old.store.doubtServer()
+    const identity = await old.store.identify()
+    expect(identity).not.toHaveProperty('queued')
+    expect(identity).not.toHaveProperty('refused')
+  })
+
+  test('can go back to work without being reopened when the server has lost the seats', async () => {
+    const { stand, old, take } = await replaceCashier()
+    await take()
+    const server = createServer(stand.sync, stand.sync)
+    const app = openApp(server, old.store)
+    await vi.waitFor(() => expect(app.sync.rival.value).toMatchObject({ generation: 1 }))
+    await app.idleFor(3000)
+    server.replies.length = 0
+    app.clock.pass(3000)
+    await vi.waitFor(() => expect(app.sync.rival.value).toBeNull())
+    expect((await old.store.seat())!.state).toBe('replaced')
+    app.sync.stop()
+
+    const lost = async () => ({ status: 409, retryAfter: null, data: { seat: null } })
+    expect(await takeOver({ api: lost, store: old.store }, 1)).toBe('changed')
+  })
+
   test('remembers it after a restart, and can still empty its queue and then be left', async () => {
     const { stand, old, take } = await replaceCashier()
     await confirm(old.store, 'Ultimo')
@@ -287,6 +352,24 @@ describe('the device that was replaced', () => {
   })
 })
 
+test('the version of the server counts, even if an older one has dropped the generation', async () => {
+  const stand = createStand()
+  const { db, store } = openTablet('operator')
+  await talk(stand, store)
+  const order = uuid()
+  const decided = (status: string, sequence: number, more = {}) =>
+    ({ id: uuid(), type: 'order.status', author: 'operator', device: uuid(), at: START, data: { order_id: order, status, sequence }, ...more }) as Operation
+  const ready = decided('ready', 1, { generation: 1 })
+  stand.log.push(entry(ready))
+  await talk(stand, store)
+  const { generation: _dropped, ...older } = ready as Operation & { generation: number }
+  const preparing = decided('preparing', 2)
+  stand.log.push(entry(older), entry(preparing))
+  await talk(stand, store)
+  // As the server and whoever has received only its version.
+  expect((await db.orders.get(order))!.status).toEqual(preparing)
+})
+
 test('an app of before keeps its queue as it was, and receives again the generations it had dropped', async () => {
   const name = { indexedDB: new IDBFactory(), IDBKeyRange }
   const old = new Dexie('comanda', name)
@@ -307,7 +390,7 @@ test('an app of before keeps its queue as it was, and receives again the generat
   const store = createDevice('cashier', openDatabase(name))
   expect(await store.evening()).toBeNull()
   expect(await store.pending(200)).toEqual(queue)
-  expect(await store.identify()).toEqual({ role: 'cashier', device, queued: 120 })
+  expect(await store.identify()).toEqual({ role: 'cashier', device, queued: 120, refused: 0 })
 
   const answers: Reply[] = [{ status: 409 }, news(5, [...list, entry(opening), entry(close), entry({ ...reopen, generation: 1 })])]
   const app = openApp(createServer(...answers), store)
@@ -321,7 +404,7 @@ test('an app of before keeps its queue as it was, and receives again the generat
 describe('who counts the stock', () => {
   const now = START
   const here = { state: 'here', seenAt: now, ago: 0 } as const
-  const lost = { id: 1, role: 'cashier', replacedAt: now - 600_000, seenAt: now - 900_000, queued: 3 } as const
+  const lost = { id: 1, role: 'cashier', replacedAt: now - 600_000, seenAt: now - 900_000, queued: 3, refused: 0 } as const
   test('is told which device is missing, and since when, while another one works in its place', () => {
     expect(missingHere('online', now, false, here, now, [])).toEqual([])
     expect(missingHere('online', now, false, here, now, [lost])).toEqual([
@@ -329,6 +412,12 @@ describe('who counts the stock', () => {
     ])
     expect(missingOnServer(here, here, now, [{ ...lost, role: 'operator', seenAt: null, queued: null }])).toEqual([
       "L'app dell'operatore sostituita alle 19:50 può avere carichi o conteggi non ancora arrivati: non si sa quando si è collegata l'ultima volta.",
+    ])
+    expect(missingHere('online', now, false, here, now, [{ ...lost, queued: 0, refused: 1 }])[0]).toMatch(/19:45, con 1 operazione rifiutata\.$/)
+    expect(missingHere('online', now, false, here, now, [{ ...lost, queued: 1, refused: 2 }])[0]).toMatch(/, con 1 operazione da inviare e 2 rifiutate\.$/)
+    // One that has never been at work has not been replaced.
+    expect(missingHere('online', now, false, here, now, [{ ...lost, replacedAt: null }])).toEqual([
+      "Un altro dispositivo della cassa può avere ordini o annullamenti non ancora arrivati: si è collegato l'ultima volta alle 19:45, con 3 operazioni da inviare.",
     ])
     // Nothing was left then, which does not mean that nothing has been done since.
     expect(missingHere('online', now, false, here, now, [{ ...lost, queued: 0 }])[0]).toMatch(/19:45\.$/)

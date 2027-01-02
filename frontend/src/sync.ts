@@ -151,6 +151,8 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       awaited.value = readAwaited(data, answeredAt)
       const seat = readSeat(data)
       const seated = seat === null || seat.active
+      // The server may have lost the seats: then there is nobody to take the place of, and asking for that of the old rival would never work.
+      if (!seat) rival.value = null
       if (seat && seat.role === identity?.role) {
         // Before the page: a device that was replaced must not tell that the operator has received what is in it.
         blame = 'storage'

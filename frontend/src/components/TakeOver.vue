@@ -59,7 +59,7 @@ async function confirm() {
           <p class="text-base leading-snug">Ciò che non ha ancora inviato arriva solo quando torna in rete: tienilo acceso e non eliminare l'app.</p>
         </div>
       </div>
-      <p>L'altro dispositivo smette di lavorare appena si collega.</p>
+      <p>Avvisa chi usa l'altro dispositivo: può continuare a lavorare finché non si collega, e anche dopo se la sua app non è aggiornata.</p>
       <p v-if="role === 'cashier'">I numeri ripartono dal più alto arrivato al server: prima del primo ordine controlla il foglietto.</p>
       <p v-if="!online" role="alert" class="font-semibold text-destructive">Serve la rete: solo il server può far lavorare questo dispositivo al posto dell'altro. Aspetta che in alto torni «Online».</p>
       <p v-else-if="problem" role="alert" class="font-semibold text-destructive">{{ problem }}</p>
