@@ -4,7 +4,7 @@ import { createBlocks } from './blocks'
 import type { Clock } from './clock'
 import type { LocalStore } from './local-store'
 import { followContact, type Contact } from './contact'
-import { OPERATION_TYPES, type Operation } from './operations'
+import { OPERATION_TYPES, senderOf, type Queued } from './operations'
 import { readAwaited, readSeat, type Awaited, type Rival, type SeatRequest } from './seat'
 import type { Role } from './session'
 import { isOurRefusal, readAnswers, readSeen, readSyncPage, readTypes, type SyncPage } from './sync-page'
@@ -50,10 +50,10 @@ export type Sync = {
 }
 
 /**
- * The role is that of the operations: the server refuses them all if another user has signed in meanwhile. `types` are the
+ * The role is that of who sends the operations: the server refuses them all if another user has signed in meanwhile. `types` are the
  * operations this version understands.
  */
-export type SyncRequest = { cursor: number; types: readonly string[]; seat?: SeatRequest; role?: Role; operations?: Operation[] }
+export type SyncRequest = { cursor: number; types: readonly string[]; seat?: SeatRequest; role?: Role; operations?: Queued[] }
 
 type Options = {
   /** Rejects when the server cannot be reached. */
@@ -117,7 +117,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       void clock.sleep(SLOW, attempt.signal).then(() => {
         if (!attempt.signal.aborted && blame === 'offline') slow.value = true
       })
-      const { status, data } = await send({ cursor, types: OPERATION_TYPES, ...(identity && { seat: identity }), ...(first && { role: first.author, operations }) }, attempt.signal)
+      const { status, data } = await send({ cursor, types: OPERATION_TYPES, ...(identity && { seat: identity }), ...(first && { role: senderOf(first), operations }) }, attempt.signal)
       const answeredAt = clock.now()
       // Only a prompt answer ends it: with a slow network it would go on and off at each attempt.
       if (answeredAt - askedAt < SLOW) slow.value = false

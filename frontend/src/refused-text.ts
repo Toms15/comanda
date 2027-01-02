@@ -1,5 +1,5 @@
 import type { RefusedOperation } from './local-store'
-import type { Operation } from './operations'
+import type { Operation, Queued } from './operations'
 
 const STATUS = { new: 'Nuovo', preparing: 'In preparazione', ready: 'Pronto', delivered: 'Consegnato' }
 const PRODUCT_STATUS = { available: 'Disponibile', reworking: 'In rifacimento', sold_out: 'Esaurito' }
@@ -40,8 +40,9 @@ function describe({ type, data }: Operation, order: string, product: string): st
 }
 
 /** Why, in clear words. */
-export function explainRefusal(reason: string): string {
+export function explainRefusal(reason: string, { via }: Pick<Queued, 'via'> = {}): string {
   if (reason === 'malformed') return "Il server non la riconosce: di solito ha una versione più vecchia dell'app."
+  if (reason === 'role' && via) return "Il server ha una versione più vecchia dell'app: non accetta ancora gli ordini letti da QR. Partirà da sola quando sarà aggiornato."
   if (reason === 'role') return 'Il server non la accetta da questo tipo di utente.'
   return `Il server non la accetta (motivo: ${reason}).`
 }

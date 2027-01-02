@@ -2,8 +2,11 @@ import type { Order } from './merge'
 
 /** How far an order has got on its way to the operator. It has nothing to do with its preparation. */
 export type Delivery = 'queued' | 'refused' | 'server' | 'received'
-/** `cancelDelivery` is how far its cancellation has got, null if it is not cancelled: nobody says whether the operator has it. */
-export type TrackedOrder = Order & { delivery: Delivery; cancelDelivery: Exclude<Delivery, 'received'> | null }
+/**
+ * `cancelDelivery` is how far its cancellation has got, null if it is not cancelled: nobody says whether the operator has it.
+ * `qrShown`: its QR has been shown, which does not mean that it was read.
+ */
+export type TrackedOrder = Order & { delivery: Delivery; cancelDelivery: Exclude<Delivery, 'received'> | null; qrShown: boolean }
 
 /** What this device knows of the operation that made the order. `doubtful`: the server may have lost what it had. */
 export type Sending = { queued: boolean; refused: boolean; doubtful: boolean }

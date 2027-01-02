@@ -1,4 +1,5 @@
 import * as z from 'zod/mini'
+import type { Role } from './session'
 import { nameUuid } from './uuid'
 
 // The same rules as backend/app/Sync/Operation.php, both tested on shared/malformed-operations.json.
@@ -201,3 +202,13 @@ export type StockMovement = z.infer<typeof stockMovement>
 export type StockAdjustment = z.infer<typeof stockAdjustment>
 export type ProductStatusChange = z.infer<typeof productStatus>
 export type Operation = z.infer<typeof operation>
+
+/**
+ * As it waits in the queue and is sent. `via` is beside the operation, which stays as its author wrote it: the operator has read
+ * it from a QR on the cashier's screen, and sends it for them.
+ */
+export type Queued = Operation & { via?: 'qr' }
+/** The role that has to send it: what has been read from a QR belongs to who has read it. */
+export const senderOf = ({ author, via }: Pick<Queued, 'author' | 'via'>): Role => (via === 'qr' ? 'operator' : author)
+/** What a server has to understand to accept it, as it says in `types`: one may know the orders, and not those read from a QR. */
+export const kindOf = ({ type, via }: Pick<Queued, 'type' | 'via'>) => (via ? `${type}:${via}` : type)

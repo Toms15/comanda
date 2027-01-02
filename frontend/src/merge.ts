@@ -28,6 +28,10 @@ export type OrderRecord = {
   cancelSeen?: true
   /** Set on the operator's device while the order is new to them. */
   arrival?: Arrival
+  /** The operator has read it on this device from the cashier's screen: if the server loses it, it is sent again from here too. */
+  scanned?: true
+  /** The cashier has shown its QR on this device. Nobody knows whether it was read. */
+  qrShown?: true
 }
 /** An order the operator has not seen yet: still to be signalled, or already. */
 export type Arrival = 'untold' | 'told'

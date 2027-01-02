@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { useLocalStore, useSession, useSync } from '../injection'
 import { ROLE_NAME } from '../claim-text'
 import { useLive } from '../live'
+import { senderOf } from '../operations'
 import { describeRefused, explainRefusal } from '../refused-text'
 import { useSaving } from '../saving'
 import { formatSyncTime } from '../sync-text'
@@ -14,8 +15,8 @@ const sync = useSync()
 const session = useSession()
 const items = useLive(store.refusedOperations)
 /** Only those of the role now signed in can be sent again from here. */
-const mine = computed(() => items.value?.filter(({ operation }) => operation.author === session.user.value?.role) ?? [])
-const others = computed(() => [...new Set(items.value?.filter((item) => !mine.value.includes(item)).map(({ operation }) => `«${ROLE_NAME[operation.author]}»`))])
+const mine = computed(() => items.value?.filter(({ operation }) => senderOf(operation) === session.user.value?.role) ?? [])
+const others = computed(() => [...new Set(items.value?.filter((item) => !mine.value.includes(item)).map(({ operation }) => `«${ROLE_NAME[senderOf(operation)]}»`))])
 const { busy, slow, failed, save } = useSaving()
 const queued = useLive(store.queued)
 /** They leave the list as soon as they are in the queue again, and come back if the server refuses them again. */
@@ -45,7 +46,7 @@ async function retry() {
     <ul v-if="items?.length" aria-label="Operazioni rifiutate" class="flex flex-col gap-2">
       <li v-for="item in items" :key="item.id" class="rounded-md border-2 border-foreground bg-note px-3 py-2">
         <strong class="block leading-snug break-words">{{ describeRefused(item) }}</strong>
-        <span class="block text-base leading-snug">{{ formatSyncTime(item.operation.at, Date.now()) }} · {{ explainRefusal(item.reason) }}</span>
+        <span class="block text-base leading-snug">{{ formatSyncTime(item.operation.at, Date.now()) }} · {{ explainRefusal(item.reason, item.operation) }}</span>
       </li>
     </ul>
     <p v-if="mine.length" role="status" class="font-semibold">

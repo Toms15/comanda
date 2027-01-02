@@ -1,4 +1,4 @@
-import type { Operation } from './operations'
+import type { Queued } from './operations'
 
 /** Operations sent in one request. The server takes up to 100. */
 const BLOCK = 50
@@ -8,7 +8,7 @@ const PATIENCE = 3
 const SHRINK = 7
 
 /** `closings`: whether those of the evenings can go too. */
-export type Pending = (limit: number, held: ReadonlySet<string>, closings: boolean) => Promise<Operation[]>
+export type Pending = (limit: number, held: ReadonlySet<string>, closings: boolean) => Promise<Queued[]>
 
 /**
  * Chooses what to send, so that one block that always fails never stops the rest of the queue for good. After a few failures
@@ -24,7 +24,7 @@ export function createBlocks(pending: Pending) {
   let trial = false
   /** A trial has failed: if nothing else has to be sent, the next request is only for the news. */
   let resting = false
-  let block: Operation[] = []
+  let block: Queued[] = []
   /** In the order in which they are tried again. */
   const held = new Set<string>()
   /** Of those held, the ones that have failed again alone. */
@@ -45,7 +45,7 @@ export function createBlocks(pending: Pending) {
 
   return {
     /** `reading`: the news go on from the page before, and a request that fails would stop them halfway. */
-    async next(reading = false): Promise<Operation[]> {
+    async next(reading = false): Promise<Queued[]> {
       trial = false
       if (asking) return []
       block = await others(size)

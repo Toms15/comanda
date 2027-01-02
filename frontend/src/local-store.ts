@@ -11,8 +11,8 @@ import { nextNumber } from './numbering'
 import { isOpen, undelivered } from './open-orders'
 import { isLimited, onSale, type Category, type CategoryOnSale, type Product } from './on-sale'
 import {
-  adjustmentId, cancelId, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, type EveningOpen, type Money, type Operation, type OrderStatus,
-  type ProductStatus,
+  adjustmentId, cancelId, kindOf, MAX_CUSTOMER_LENGTH, MAX_NOTE_LENGTH, MAX_REASON_LENGTH, operation as operationSchema, resolveId, senderOf, type EveningOpen, type Money, type Operation,
+  type OrderCreate, type OrderStatus, type ProductStatus, type Queued,
 } from './operations'
 import { canWork, describeSeat, followSeat, type Seat, type SeatAnswer, type SeatRequest, type SeatRole } from './seat'
 import type { Claim, Role, User } from './session'
@@ -46,7 +46,7 @@ type OrderRow = OrderRecord & {
 export type NewsBatch = { at: number; items: StockNews[]; seen: boolean }
 
 /** `known`: the server that refused it understands this type of operation, so sending it again by itself would change nothing. */
-export type Refused = { id: string; reason: string; operation: Operation; known?: boolean }
+export type Refused = { id: string; reason: string; operation: Queued; known?: boolean }
 /** To say on the screen which operation it is. */
 export type RefusedOperation = Refused & { order?: { number: number; customer: string }; product?: string }
 
@@ -63,7 +63,7 @@ type Database = Dexie & {
   /** By the id of the product, which may not have arrived yet. */
   productStates: EntityTable<ProductRecord, 'id'>
   /** Operations waiting to be sent, in the order they were made. Only the server's answer takes them out. */
-  queue: Table<Operation, number>
+  queue: Table<Queued, number>
   /** Operations the server will never accept, with the reason. */
   refused: EntityTable<Refused, 'id'>
   /** Single values, each under its own key. */
@@ -78,6 +78,9 @@ export type ClosedEvening = Evening & { openedAt: number; closedAt: number; orde
 
 /** The id is chosen when the order is started, so confirming twice creates one order. The rest is what the screen shows. */
 export type NewOrder = { id: string; number: number; customer: string; note: string; lines: Line[] }
+
+/** `known`: it was already here, however it had arrived. */
+export type Scanned = { order: Order; known: boolean }
 
 /** The data cashier and operator work on. */
 export type LocalStore = {
@@ -114,6 +117,15 @@ export type LocalStore = {
   resolveOrder: (orderId: string, money: Money) => Promise<boolean>
   /** Those the cashier still has to verify, of whatever evening, from the oldest. */
   toVerify: () => Promise<Order[]>
+  /**
+   * The operator has read this order from the cashier's screen: it is here at once, and is sent to the server before whatever
+   * they do with it. It may also be cancelled, or already begun on another device: that is in the answer.
+   */
+  importOrder: (operation: OrderCreate) => Promise<Scanned>
+  /** As the cashier has made it, to be shown in a QR. Undefined if it is not here. */
+  orderCreate: (orderId: string) => Promise<OrderCreate | undefined>
+  /** The cashier has shown its QR: it no longer has to stand out. */
+  markQrShown: (orderId: string) => Promise<void>
   /** The operator has seen that it is cancelled. Known only to this device: another one has to be told too. */
   seeCancellation: (orderId: string) => Promise<void>
   /** The orders just arrived that nobody has signalled yet, from now on signalled: so only one tab does, and only once. */
@@ -168,7 +180,7 @@ export type LocalStore = {
   /** Null if this user can work on this device, or else those it is waiting for. */
   admit: (user: User) => Promise<Claim[] | null>
   /** The first operations to send, only of the role now signed in: the server would refuse the others. */
-  pending: (limit: number, held?: ReadonlySet<string>, closings?: boolean) => Promise<Operation[]>
+  pending: (limit: number, held?: ReadonlySet<string>, closings?: boolean) => Promise<Queued[]>
   /** Takes out of the queue what the server has answered about. `types`: the operations it understands, if it says so. */
   settle: (accepted: Answers['accepted'], refused: Answers['refused'], types?: string[]) => Promise<void>
   /** Whether this device is the one at work, as far as it knows. Null until the server has said it. */
@@ -283,8 +295,8 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
   // From here on, only inside a transaction.
 
   const readOwners = async () => ((await db.meta.get('owners')) as Partial<Record<Role, string>> | undefined) ?? {}
-  const queuedBy = (author: Role | undefined) => db.queue.filter((operation) => operation.author === author).count()
-  const refusedBy = (author: Role | undefined) => db.refused.filter(({ operation }) => operation.author === author).count()
+  const queuedBy = (sender: Role | undefined) => db.queue.filter((operation) => senderOf(operation) === sender).count()
+  const refusedBy = (sender: Role | undefined) => db.refused.filter(({ operation }) => senderOf(operation) === sender).count()
 
   /**
    * Whoever is signed in owns what the queue is about to hold, if nobody of the same role had something there. By name and not
@@ -302,10 +314,10 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
   const readClaims = async (): Promise<Claim[]> => {
     const owners = await readOwners()
     const doubtful = await db.meta.get('doubtful')
-    const authors = (await db.queue.toArray()).map(({ author }) => author)
-    // What the server has lost can only be sent again by who made it. Before this version the role was not saved.
-    const roles = new Set<Role>([...authors, ...(typeof doubtful === 'string' ? [doubtful as Role] : [])])
-    return [...roles].map((role) => ({ role, username: owners[role] ?? null, count: authors.filter((author) => author === role).length }))
+    const senders = (await db.queue.toArray()).map(senderOf)
+    // What the server has lost can only be sent again by who sent it. Before this version the role was not saved.
+    const roles = new Set<Role>([...senders, ...(typeof doubtful === 'string' ? [doubtful as Role] : [])])
+    return [...roles].map((role) => ({ role, username: owners[role] ?? null, count: senders.filter((sender) => sender === role).length }))
   }
 
   /** Of the slip after the last one used: the same whether the evening is in progress or closed. */
@@ -321,12 +333,14 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
     const queued = new Set((await db.queue.toArray()).map(({ id }) => id))
     const refused = new Set(await db.refused.toCollection().primaryKeys())
     const doubtful = await isDoubtful()
+    const shown = new Set(records.flatMap(({ id, qrShown }) => (qrShown ? id : [])))
     return toOrders(records).map((order) => {
       const sending = (id: string) => ({ queued: queued.has(id), refused: refused.has(id), doubtful })
       return {
         ...order,
         delivery: deliveryOf(order, sending(order.id)),
         cancelDelivery: order.cancellation && sendingOf(sending(cancelId(order.id))),
+        qrShown: shown.has(order.id),
       }
     })
   }
@@ -439,7 +453,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
   }
 
   /** In front of what is already waiting, which is newer. */
-  const putFirst = async (operations: Operation[]) => {
+  const putFirst = async (operations: Queued[]) => {
     if (operations.length === 0) return
     await own()
     const waiting = await db.queue.toArray()
@@ -461,7 +475,10 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
   const retry = async (again: Refused[]) => {
     if (again.length === 0) return
     const ofEvening = ({ type }: Operation) => type.startsWith('evening.')
-    const operations = again.map(({ operation }) => operation).sort((a, b) => Number(ofEvening(b)) - Number(ofEvening(a)) || a.at - b.at)
+    // What was read from a QR before what was then done with it: the two clocks may differ.
+    const operations = again
+      .map(({ operation }) => operation)
+      .sort((a, b) => Number(ofEvening(b)) - Number(ofEvening(a)) || Number(!!b.via) - Number(!!a.via) || a.at - b.at)
     await putFirst(operations.filter((operation) => !isClosing(operation)))
     await own()
     await db.queue.bulkAdd(operations.filter(isClosing))
@@ -479,13 +496,16 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
       ...(await db.refused.toArray()).map(({ id }) => id),
     ])
     const evenings = (await db.evenings.toArray()).flatMap((evening) => operationsOf({ evening }))
-    const orders = (await db.orders.toArray()).flatMap((order) => operationsOf({ order }))
+    const records = await db.orders.toArray()
+    const orders = records.flatMap((order) => operationsOf({ order }))
+    // The cashier sends them again too, once back online: whoever is first.
+    const scanned = role() === 'operator' ? records.flatMap(({ create, scanned }) => (create && scanned ? { ...create, via: 'qr' as const } : [])) : []
     const movements = (await db.movements.orderBy('operation.at').toArray()).flatMap(({ operation }) => operation ?? [])
     // A load can also be the last word on its product.
     const states = (await db.productStates.toArray()).flatMap((product) => operationsOf({ product })).filter(({ type }) => type === 'product.status')
     const others = [...orders, ...movements, ...states].sort((a, b) => a.at - b.at)
-    const lost = [...evenings.filter((operation) => !isClosing(operation)), ...others, ...evenings.filter(isClosing)]
-      .filter(({ id, author }) => author === role() && !known.has(id))
+    const lost = ([...evenings.filter((operation) => !isClosing(operation)), ...scanned, ...others, ...evenings.filter(isClosing)] as Queued[])
+      .filter((operation) => senderOf(operation) === role() && !known.has(operation.id))
     await putFirst(lost)
   }
 
@@ -652,6 +672,24 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
         return true
       }),
     toVerify: async () => toOrders(await db.orders.toArray()).filter(isToVerify),
+    importOrder: (operation) =>
+      db.transaction('rw', [db.evenings, db.orders, db.movements, db.queue, db.meta], async () => {
+        if (role() !== 'operator' || !canWork((await readSeats()).operator)) throw new NotAtWork()
+        const before = await db.orders.get(operation.id)
+        const known = before?.create !== undefined
+        if (!known) {
+          await apply(operation, false)
+          const order = (await db.orders.get(operation.id))!
+          // Who has just read it needs no sound, but still has to find its card.
+          await db.orders.put({ ...order, scanned: true, ...(!order.status && !order.cancel && { arrival: 'told' }) })
+          await own()
+          await db.queue.add({ ...operation, via: 'qr' })
+          if (!order.received) await perform('order.received', 'operator', { order_id: operation.id })
+        }
+        return { known, order: toOrders([(await db.orders.get(operation.id))!])[0]! }
+      }),
+    orderCreate: async (orderId) => (await db.orders.get(orderId))?.create,
+    markQrShown: async (orderId) => void (await db.orders.update(orderId, { qrShown: true })),
     seeCancellation: (orderId) =>
       db.transaction('rw', db.orders, async () => {
         const order = await db.orders.get(orderId)
@@ -757,11 +795,11 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
       }),
     retryRefused: () =>
       db.transaction('rw', db.queue, db.refused, db.meta, async () => {
-        await retry(await db.refused.filter(({ operation }) => operation.author === role()).toArray())
+        await retry(await db.refused.filter(({ operation }) => senderOf(operation) === role()).toArray())
       }),
     retryUnknown: (types) =>
       db.transaction('rw', db.queue, db.refused, db.meta, async () => {
-        await retry(await db.refused.filter(({ operation, known }) => operation.author === role() && !known && types.includes(operation.type)).toArray())
+        await retry(await db.refused.filter(({ operation, known }) => senderOf(operation) === role() && !known && types.includes(kindOf(operation))).toArray())
       }),
     unsent: () =>
       db.transaction('r', db.queue, db.refused, db.meta, async () => ({
@@ -785,7 +823,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
         // A closing waits until it is known which orders the server has lost: they have to get there first.
         const doubtful = await isDoubtful()
         return db.queue
-          .filter((operation) => operation.author === role() && !held.has(operation.id) && !((doubtful || !closings) && isClosing(operation)))
+          .filter((operation) => senderOf(operation) === role() && !held.has(operation.id) && !((doubtful || !closings) && isClosing(operation)))
           .limit(limit)
           .toArray()
       }),
@@ -793,7 +831,7 @@ export function createLocalStore(db: Database, { user, now }: Options): LocalSto
       db.transaction('rw', db.queue, db.refused, async () => {
         for (const { id, reason } of refused) {
           const operation = await db.queue.where('id').equals(id).first()
-          if (operation) await db.refused.put({ id, reason, operation, ...(types.includes(operation.type) && { known: true }) })
+          if (operation) await db.refused.put({ id, reason, operation, ...(types.includes(kindOf(operation)) && { known: true }) })
         }
         await db.queue
           .where('id')
