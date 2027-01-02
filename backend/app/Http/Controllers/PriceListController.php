@@ -8,6 +8,7 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Sync\Operation;
 use App\Sync\Presence;
+use App\Sync\Seats;
 use App\Sync\Stock;
 use App\Sync\SyncLog;
 use Closure;
@@ -70,6 +71,7 @@ class PriceListController extends Controller
             // Milliseconds, or null if never: see App\Sync\Presence.
             'cashier_seen_ago' => Presence::ago(Role::Cashier),
             'operator_seen_ago' => Presence::ago(Role::Operator),
+            'awaited' => Seats::awaited(),
         ]);
     }
 
@@ -161,6 +163,14 @@ class PriceListController extends Controller
                 Stock::move($operation);
             }
         });
+
+        return $this->show();
+    }
+
+    /** A replaced device that is broken, or lost, will never say that it has sent everything: only a person knows. */
+    public function stopWaiting(int $seat): JsonResponse
+    {
+        Seats::dismiss($seat);
 
         return $this->show();
     }

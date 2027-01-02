@@ -6,11 +6,12 @@ use App\Enums\Role;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * When a device of the cashier, or of the operator, last received an answer to a sync. The cashier wants to know whether the
+ * When the device at work as the cashier, or as the operator, last received an answer to a sync. One that has been replaced does
+ * not count: nobody is looking at it. The cashier wants to know whether the
  * operator is there, and whoever counts the stock whether something may still have to arrive.
  *
  * It is written every 3 seconds, so not in the log, where entries stay for good and writers wait for each other. In the
- * cache each role has one row of its own: emptying it only means that nobody has been seen until their next sync.
+ * cache each role has one row of its own, and so has each device: emptying it only means that nobody has been seen until their next sync.
  */
 final class Presence
 {
@@ -31,8 +32,28 @@ final class Presence
         return is_numeric($seenAt) ? max(0, now()->getTimestampMs() - (int) $seenAt) : null;
     }
 
-    private static function key(Role $role): string
+    /** `queued`: how many operations it still has to send after this answer, or null if it is not known. */
+    public static function recordDevice(Role $role, string $device, ?int $queued): void
     {
-        return "{$role->value}-seen-at";
+        rescue(fn () => Cache::forever(self::key($role, $device), ['at' => now()->getTimestampMs(), 'queued' => $queued]));
+    }
+
+    /**
+     * Of one device, whether or not it is the one at work.
+     *
+     * @return array{ago: ?int, queued: ?int}
+     */
+    public static function ofDevice(Role $role, string $device): array
+    {
+        $seen = rescue(fn () => Cache::get(self::key($role, $device)));
+
+        return is_array($seen)
+            ? ['ago' => max(0, now()->getTimestampMs() - $seen['at']), 'queued' => $seen['queued']]
+            : ['ago' => null, 'queued' => null];
+    }
+
+    private static function key(Role $role, ?string $device = null): string
+    {
+        return $device === null ? "{$role->value}-seen-at" : "{$role->value}-seen-$device";
     }
 }

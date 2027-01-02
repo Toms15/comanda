@@ -19,7 +19,10 @@ use Throwable;
  */
 final class OperationIntake
 {
-    private function __construct(private readonly SyncLog $log) {}
+    /** @var array<string, bool> By device. */
+    private array $outOfSeat = [];
+
+    private function __construct(private readonly SyncLog $log, private readonly ?string $device) {}
 
     /**
      * Each operation stands on its own. One that is neither accepted nor refused could not be saved because of a problem
@@ -27,12 +30,14 @@ final class OperationIntake
      * what is accepted here is always committed.
      *
      * @param  list<mixed>  $inputs
+     *                               `device`: the one that sends them, if it says so. It is not always the one that made them: after a backup is restored a
+     *                               device sends again whatever it knows.
      * @return array{accepted: list<string>, refused: list<array{id: ?string, reason: string}>}
      */
-    public static function receive(array $inputs, Role $sender): array
+    public static function receive(array $inputs, Role $sender, ?string $device = null): array
     {
         try {
-            return SyncLog::write(fn (SyncLog $log) => (new self($log))->receiveAll($inputs, $sender));
+            return SyncLog::write(fn (SyncLog $log) => (new self($log, $device))->receiveAll($inputs, $sender));
         } catch (Throwable $error) {
             throw self::withoutValues('Operations not saved', $error);
         }
@@ -99,6 +104,7 @@ final class OperationIntake
         }
 
         $this->log->appendOperation($operation);
+        $this->flagReplaced($operation);
         match ($operation->type) {
             OperationType::EveningOpen => $this->openEvening($operation),
             OperationType::EveningClose => $this->changeEvening($operation, closed: true),
@@ -114,6 +120,15 @@ final class OperationIntake
         };
     }
 
+    /** Only what had not arrived before: an operation sent again is no news. */
+    private function flagReplaced(Operation $operation): void
+    {
+        $device = $this->device ?? $operation->device;
+        if ($this->outOfSeat[$device] ??= Seats::isOutOfSeat($operation->author, $device, identified: $this->device !== null)) {
+            $this->flag('replaced-device', ['id' => $operation->id, 'type' => $operation->type->value, 'device' => $device]);
+        }
+    }
+
     private function openEvening(Operation $operation): void
     {
         DB::table('evenings')->updateOrInsert(['id' => $operation->id], [
@@ -126,12 +141,13 @@ final class OperationIntake
     private function changeEvening(Operation $operation, bool $closed): void
     {
         ['evening_id' => $eveningId, 'sequence' => $sequence] = $operation->data;
-        $known = DB::table('evenings')->where('id', $eveningId)->first(['state_sequence', 'state_at', 'state_operation_id']);
-        if ($known && ! $this->comesAfter($operation, $known->state_sequence, $known->state_at, $known->state_operation_id)) {
+        $known = DB::table('evenings')->where('id', $eveningId)->first();
+        if ($known && ! $this->comesAfter($operation, $known->state_generation ?? 0, $known->state_sequence, $known->state_at, $known->state_operation_id)) {
             return;
         }
         DB::table('evenings')->updateOrInsert(['id' => $eveningId], [
             'closed' => $closed,
+            ...self::generation('state_generation', $operation),
             'state_sequence' => $sequence,
             'state_at' => $operation->at,
             'state_operation_id' => $operation->id,
@@ -250,12 +266,13 @@ final class OperationIntake
     private function changeStatus(Operation $operation): void
     {
         ['order_id' => $orderId, 'status' => $status, 'sequence' => $sequence] = $operation->data;
-        $known = DB::table('orders')->where('id', $orderId)->first(['number', 'status', 'status_sequence', 'status_at', 'status_operation_id']);
-        if ($known && ! $this->comesAfter($operation, $known->status_sequence, $known->status_at, $known->status_operation_id)) {
+        $known = DB::table('orders')->where('id', $orderId)->first();
+        if ($known && ! $this->comesAfter($operation, $known->status_generation ?? 0, $known->status_sequence, $known->status_at, $known->status_operation_id)) {
             return;
         }
         DB::table('orders')->updateOrInsert(['id' => $orderId], [
             'status' => $status,
+            ...self::generation('status_generation', $operation),
             'status_sequence' => $sequence,
             'status_at' => $operation->at,
             'status_operation_id' => $operation->id,
@@ -280,12 +297,13 @@ final class OperationIntake
     {
         ['product_id' => $productId, 'sequence' => $sequence] = $operation->data;
         $known = DB::table('product_states')->where('product_id', $productId)->first();
-        if ($known && ! $this->comesAfter($operation, $known->sequence, $known->at, $known->operation_id)) {
+        if ($known && ! $this->comesAfter($operation, $known->generation ?? 0, $known->sequence, $known->at, $known->operation_id)) {
             return;
         }
         DB::table('product_states')->updateOrInsert(['product_id' => $productId], [
             'status' => $status,
             'expected' => $expected,
+            ...self::generation('generation', $operation),
             'sequence' => $sequence,
             'at' => $operation->at,
             'operation_id' => $operation->id,
@@ -293,12 +311,23 @@ final class OperationIntake
     }
 
     /**
-     * The highest sequence counts, whatever the order of arrival. Two devices of the same role may use the same one: then the
+     * Left out when it is 0: then the one stored is 0 too, or it would have won. So until the migration that adds the seats is
+     * run nothing changes.
+     *
+     * @return array<string, int>
+     */
+    private static function generation(string $column, Operation $operation): array
+    {
+        return $operation->generation > 0 ? [$column => $operation->generation] : [];
+    }
+
+    /**
+     * What the latest device says counts, and then the highest sequence, whatever the order of arrival. Two devices of the same generation may use the same one: then the
      * later by their clocks, then the higher id. Any rule would do, as long as every device follows the same one.
      */
-    private function comesAfter(Operation $operation, int $sequence, ?int $at, ?string $id): bool
+    private function comesAfter(Operation $operation, int $generation, int $sequence, ?int $at, ?string $id): bool
     {
-        return [$operation->data['sequence'], $operation->at, $operation->id] >= [$sequence, $at, $id];
+        return [$operation->generation, $operation->data['sequence'], $operation->at, $operation->id] >= [$generation, $sequence, $at, $id];
     }
 
     /**

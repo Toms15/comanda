@@ -17,7 +17,7 @@ use Illuminate\Validation\Rule;
  */
 final readonly class Operation
 {
-    private const UUID = 'regex:/\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/';
+    public const UUID = 'regex:/\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/';
 
     /** The last moment JavaScript can show: no clock goes further. */
     private const MAX_TIME = 8_640_000_000_000_000;
@@ -48,6 +48,8 @@ final readonly class Operation
         public string $device,
         public int $at,
         public array $data,
+        /** That of the seat of its device: see App\Sync\Seats. Left out when it is 0, as in the operations made before the seats. */
+        public int $generation = 0,
     ) {}
 
     /** Null when it is malformed. */
@@ -63,6 +65,7 @@ final readonly class Operation
             'author' => ['required', 'string', Rule::in(array_column($type->authors(), 'value'))],
             'device' => ['bail', 'required', 'string', self::UUID],
             'at' => ['required', 'integer:strict', 'min:0', 'max:'.self::MAX_TIME],
+            'generation' => ['sometimes', 'required', 'integer:strict', 'min:1', 'max:'.self::MAX_SEQUENCE],
             'data' => ['required', 'array'],
             ...Arr::prependKeysWith(self::dataRules($type, Arr::get($input, 'data.kind')), 'data.'),
         ]);
@@ -118,6 +121,7 @@ final readonly class Operation
             $operation['device'],
             $operation['at'],
             $operation['data'],
+            $operation['generation'] ?? 0,
         );
     }
 
@@ -130,13 +134,14 @@ final readonly class Operation
             'author' => $this->author->value,
             'device' => $this->device,
             'at' => $this->at,
+            ...($this->generation > 0 ? ['generation' => $this->generation] : []),
             'data' => $this->data,
         ];
     }
 
     /**
      * What makes two operations with the same id the same operation. Without the customer's name, the note and the reason, which
-     * can be removed after the event, and without the device, which is not what was sold. Two devices may make the same
+     * can be removed after the event, and without the device and its generation, which are not what was sold: an older server has dropped the generation. Two devices may make the same
      * correction, count or cancellation, with the same id: when is not what they disagree on.
      *
      * @return array<string, mixed>

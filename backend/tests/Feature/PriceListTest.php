@@ -19,7 +19,7 @@ describe('for the admin', function () {
 
     test('starts empty', function () {
         $this->getJson('/api/admin/price-list')->assertOk()->assertExactJson(
-            ['categories' => [], 'evening_open' => false, 'cashier_seen_ago' => null, 'operator_seen_ago' => null],
+            ['categories' => [], 'awaited' => [], 'evening_open' => false, 'cashier_seen_ago' => null, 'operator_seen_ago' => null],
         );
     });
 
@@ -36,7 +36,7 @@ describe('for the admin', function () {
         [$salamella, $vegetariano] = Product::orderBy('id')->pluck('id')->all();
         $unlimited = ['initial_quantity' => null, 'low_stock_threshold' => 0, 'stock' => 0, 'sold' => 0, 'loaded' => 0,
             'adjusted' => 0, 'last_adjustment' => 0, 'undelivered' => 0, 'status' => 'available'];
-        $response->assertOk()->assertExactJson(['evening_open' => false, 'cashier_seen_ago' => null, 'operator_seen_ago' => null, 'categories' => [
+        $response->assertOk()->assertExactJson(['evening_open' => false, 'cashier_seen_ago' => null, 'operator_seen_ago' => null, 'awaited' => [], 'categories' => [
             ['id' => $panini, 'name' => 'Panini', 'active' => true, 'products' => [
                 ['id' => $salamella, 'name' => 'Salamella', 'price_cents' => 550, 'active' => true, ...$unlimited],
                 ['id' => $vegetariano, 'name' => 'Vegetariano', 'price_cents' => 0, 'active' => false, ...$unlimited],
