@@ -26,14 +26,15 @@ return new class extends Migration
                 $table->id();
                 $table->string('role', 20);
                 $table->uuid('device');
-                // The highest one of a role is at work. The others have been replaced.
                 $table->unsignedInteger('generation');
-                // All in milliseconds, by the clock of the server.
-                $table->unsignedBigInteger('since');
+                // All in milliseconds, by the clock of the server. Null if it has never had the seat: it is here because it has something to send.
+                $table->unsignedBigInteger('since')->nullable();
+                // Null only for the one at work.
                 $table->unsignedBigInteger('replaced_at')->nullable();
                 // As they were when it was replaced: later contacts are in the cache.
                 $table->unsignedBigInteger('seen_at')->nullable();
                 $table->unsignedInteger('queued')->nullable();
+                $table->unsignedInteger('refused')->nullable();
                 // It has sent everything, or nobody waits for it any more.
                 $table->unsignedBigInteger('settled_at')->nullable();
             });
@@ -58,7 +59,9 @@ return new class extends Migration
     private function seatWhoIsWorking(): void
     {
         foreach (['cashier', 'operator'] as $role) {
-            $device = DB::table('sync_log')->where('type', 'operation')->where('data->author', $role)->orderByDesc('id')->value('data->device');
+            $operations = fn () => DB::table('sync_log')->where('type', 'operation')->where('data->author', $role)->orderByDesc('id');
+            // An operator's device receives the orders by itself, also with nobody in front of it.
+            $device = $operations()->where('data->type', '!=', 'order.received')->value('data->device') ?? $operations()->value('data->device');
             if ($device && DB::table('seats')->where('role', $role)->doesntExist()) {
                 DB::table('seats')->insert(['role' => $role, 'device' => $device, 'generation' => 0, 'since' => now()->getTimestampMs()]);
             }

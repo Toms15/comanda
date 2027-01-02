@@ -32,24 +32,24 @@ final class Presence
         return is_numeric($seenAt) ? max(0, now()->getTimestampMs() - (int) $seenAt) : null;
     }
 
-    /** `queued`: how many operations it still has to send after this answer, or null if it is not known. */
-    public static function recordDevice(Role $role, string $device, ?int $queued): void
+    /** `queued`: how many operations it still has to send after this answer, and `refused` those the server has refused. Null if it is not known. */
+    public static function recordDevice(Role $role, string $device, ?int $queued, ?int $refused): void
     {
-        rescue(fn () => Cache::forever(self::key($role, $device), ['at' => now()->getTimestampMs(), 'queued' => $queued]));
+        rescue(fn () => Cache::forever(self::key($role, $device), ['at' => now()->getTimestampMs(), 'queued' => $queued, 'refused' => $refused]));
     }
 
     /**
      * Of one device, whether or not it is the one at work.
      *
-     * @return array{ago: ?int, queued: ?int}
+     * @return array{ago: ?int, queued: ?int, refused: ?int}
      */
     public static function ofDevice(Role $role, string $device): array
     {
         $seen = rescue(fn () => Cache::get(self::key($role, $device)));
 
         return is_array($seen)
-            ? ['ago' => max(0, now()->getTimestampMs() - $seen['at']), 'queued' => $seen['queued']]
-            : ['ago' => null, 'queued' => null];
+            ? ['ago' => max(0, now()->getTimestampMs() - $seen['at']), 'queued' => $seen['queued'], 'refused' => $seen['refused'] ?? null]
+            : ['ago' => null, 'queued' => null, 'refused' => null];
     }
 
     private static function key(Role $role, ?string $device = null): string

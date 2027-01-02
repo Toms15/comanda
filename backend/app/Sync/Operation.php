@@ -52,6 +52,11 @@ final readonly class Operation
         public int $generation = 0,
     ) {}
 
+    public function withGeneration(int $generation): self
+    {
+        return new self($this->id, $this->type, $this->author, $this->device, $this->at, $this->data, $generation);
+    }
+
     /** Null when it is malformed. */
     public static function read(mixed $input): ?self
     {

@@ -86,3 +86,20 @@ test('two devices that take over at the same moment have two generations, and on
     expect(DB::table('seats')->orderBy('generation')->pluck('generation')->all())->toBe([0, 1]);
     expect(DB::table('seats')->whereNull('replaced_at')->count())->toBe(1);
 });
+
+test('a second operator that has only received the orders does not take the place of the one at work', function () {
+    $evening = opening();
+    $order = order($evening['id']);
+    $receipt = fn (string $device) => operation('order.received', ['order_id' => $order['id']], ['device' => $device]);
+    $seatedAgain = function () {
+        DB::table('seats')->delete();
+        seatsMigration()->up();
+
+        return array_column(array_filter(seated(), fn (array $seat) => $seat[0] === 'operator'), 1);
+    };
+    sendEach([$evening, $order, $receipt(OLD_CASHIER)]);
+    // Unless there is nothing else.
+    expect($seatedAgain())->toBe([OLD_CASHIER]);
+    sendEach([status($order['id'], 'ready', 1, ['device' => NEW_CASHIER]), $receipt(OLD_CASHIER)]);
+    expect($seatedAgain())->toBe([NEW_CASHIER]);
+});

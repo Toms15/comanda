@@ -37,7 +37,7 @@ class SyncController extends Controller
         abort_if($request->has('role') && $request->input('role') !== $role->value, 403);
 
         // Before the page: who has just taken over goes on only when it has received everything there was at that moment.
-        ['device' => $device, 'generation' => $generation, 'holding' => $holding, 'queued' => $queued] = $this->readSeat($request, $role);
+        ['device' => $device, 'generation' => $generation, 'holding' => $holding, 'queued' => $queued, 'refused' => $refused] = $this->readSeat($request, $role);
         // A problem here must never stop an order.
         $seat = $device === null ? null : rescue(fn () => Seats::enter($role, $device, $generation, $holding === true));
 
@@ -49,8 +49,9 @@ class SyncController extends Controller
             $outcome = OperationIntake::receive($operations, $role, $device);
             $page = SyncLog::after($cursor, $types);
         }
-        $answered = count($outcome['accepted']) + count($outcome['refused']);
-        rescue(fn () => $this->follow($role, $device, $seat, $holding, $queued === null ? null : max(0, $queued - $answered), $operations));
+        $left = $queued === null ? null : max(0, $queued - count($outcome['accepted']) - count($outcome['refused']));
+        $refused = $queued === null ? null : ($refused ?? 0) + count($outcome['refused']);
+        rescue(fn () => $this->follow($role, $device, $seat, $holding, $left, $refused, $operations));
         $other = $role === Role::Cashier ? Role::Operator : Role::Cashier;
 
         return response()->json([
@@ -69,7 +70,7 @@ class SyncController extends Controller
      * What the device says of itself. Never a reason to refuse the request: with something wrong, or of another role because
      * another tab has changed user, it is as if it had said nothing. So do the apps made before the seats.
      *
-     * @return array{device: ?string, generation: ?int, holding: ?bool, queued: ?int}
+     * @return array{device: ?string, generation: ?int, holding: ?bool, queued: ?int, refused: ?int}
      */
     private function readSeat(Request $request, Role $role): array
     {
@@ -81,16 +82,17 @@ class SyncController extends Controller
             'holding' => ['sometimes', 'required', 'boolean:strict'],
             // Left out when it does not know: it may have to send again what the server has lost.
             'queued' => ['sometimes', 'required', 'integer:strict', 'min:0'],
+            'refused' => ['sometimes', 'required', 'integer:strict', 'min:0'],
         ]);
 
-        return ($validator->fails() ? [] : $validator->validated()) + ['device' => null, 'generation' => null, 'holding' => null, 'queued' => null];
+        return ($validator->fails() ? [] : $validator->validated()) + ['device' => null, 'generation' => null, 'holding' => null, 'queued' => null, 'refused' => null];
     }
 
     /**
      * @param  array<string, mixed>|null  $seat
      * @param  list<mixed>  $operations
      */
-    private function follow(Role $role, ?string $device, ?array $seat, ?bool $holding, ?int $left, array $operations): void
+    private function follow(Role $role, ?string $device, ?array $seat, ?bool $holding, ?int $left, ?int $refused, array $operations): void
     {
         if ($device === null) {
             $last = Operation::read(end($operations) ?: null);
@@ -103,9 +105,11 @@ class SyncController extends Controller
 
             return;
         }
-        Presence::recordDevice($role, $device, $left);
+        Presence::recordDevice($role, $device, $left, $refused);
         if ($seat === null || $seat['active']) {
             Presence::record($role);
+        } elseif ($left + $refused > 0) {
+            Seats::await($role, $device, $left, $refused);
         } elseif ($holding === false && $left === 0) {
             Seats::settle($role, $device);
         }

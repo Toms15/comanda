@@ -4,11 +4,12 @@ namespace App\Sync;
 
 use App\Enums\Role;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Only one device at a time works as the cashier, and one as the operator: the one with the highest generation. Each takeover
+ * Only one device at a time works as the cashier, and one as the operator: the one nobody has replaced. Each takeover
  * gives the next one, under the same lock as the log. Generation 0 is that of before any takeover, and of every operation
  * that does not say its own.
  *
@@ -98,10 +99,31 @@ final class Seats
         $rows = self::rows();
         $active = $rows === null ? null : self::activeIn($rows, $role);
 
-        return $active !== null && $active->device !== $device && ($identified || self::rowOf($rows, $role, $device) !== null);
+        return $active !== null && $active->device !== $device && ($identified || self::rowOf($rows, $role, $device)?->since !== null);
     }
 
-    /** A device that knows it has been replaced does nothing more: once its queue is empty, nothing is missing. */
+    /** That of the seat of this device, or 0 if it does not have it. */
+    public static function generationOf(Role $role, string $device): int
+    {
+        $active = self::activeIn(self::rows() ?? collect(), $role);
+
+        return $active?->device === $device ? $active->generation : 0;
+    }
+
+    /** A device that is not at work has something left: whoever counts has to know, also if it has never had the seat. */
+    public static function await(Role $role, string $device, int $queued, int $refused): void
+    {
+        $rows = self::rows();
+        if ($rows === null || self::rowOf($rows, $role, $device)) {
+            return;
+        }
+        $now = now()->getTimestampMs();
+        DB::table('seats')->insertOrIgnore([
+            'role' => $role->value, 'device' => $device, 'generation' => 0, 'replaced_at' => $now, 'seen_at' => $now, 'queued' => $queued, 'refused' => $refused,
+        ]);
+    }
+
+    /** A device that knows it is not at work does nothing more: once it has nothing left, not even refused, nothing is missing. */
     public static function settle(Role $role, string $device): void
     {
         $row = ($rows = self::rows()) === null ? null : self::rowOf($rows, $role, $device);
@@ -117,15 +139,16 @@ final class Seats
     }
 
     /**
-     * The devices that have been replaced and may still have something to send. The times are elapsed milliseconds.
+     * The devices not at work that may still have something to send. The times are elapsed milliseconds; `replaced_ago` is null for
+     * one that has never had the seat.
      *
-     * @return list<array{id: int, role: string, replaced_ago: int, seen_ago: ?int, queued: ?int}>
+     * @return list<array{id: int, role: string, replaced_ago: ?int, seen_ago: ?int, queued: ?int, refused: ?int}>
      */
     public static function awaited(): array
     {
         return (self::rows() ?? collect())->whereNotNull('replaced_at')->whereNull('settled_at')->sortBy('replaced_at')
             ->map(fn (object $row) => [
-                'id' => $row->id, 'role' => $row->role, 'replaced_ago' => self::ago($row->replaced_at), ...self::contactOf($row),
+                'id' => $row->id, 'role' => $row->role, 'replaced_ago' => $row->since === null ? null : self::ago($row->replaced_at), ...self::contactOf($row),
             ])->values()->all();
     }
 
@@ -133,11 +156,11 @@ final class Seats
     {
         $now = now()->getTimestampMs();
         foreach (self::rows()->where('role', $role->value)->where('device', '!=', $device)->whereNull('replaced_at') as $row) {
-            ['seen_ago' => $ago, 'queued' => $queued] = self::contactOf($row);
-            DB::table('seats')->where('id', $row->id)->update(['replaced_at' => $now, 'seen_at' => $ago === null ? null : $now - $ago, 'queued' => $queued]);
+            ['seen_ago' => $ago, 'queued' => $queued, 'refused' => $refused] = self::contactOf($row);
+            DB::table('seats')->where('id', $row->id)->update(['replaced_at' => $now, 'seen_at' => $ago === null ? null : $now - $ago, 'queued' => $queued, 'refused' => $refused]);
         }
         DB::table('seats')->updateOrInsert(['role' => $role->value, 'device' => $device], [
-            'generation' => $generation, 'since' => $now, 'replaced_at' => null, 'seen_at' => null, 'queued' => null, 'settled_at' => null,
+            'generation' => $generation, 'since' => $now, 'replaced_at' => null, 'seen_at' => null, 'queued' => null, 'refused' => null, 'settled_at' => null,
         ]);
     }
 
@@ -153,27 +176,27 @@ final class Seats
         }
         $seat = ['role' => $role->value, 'active' => $active->device === $device, 'generation' => $active->generation];
 
-        return $seat['active'] ? $seat : [...$seat, 'since_ago' => self::ago($active->since), ...self::contactOf($active)];
+        return $seat['active'] ? $seat : [...$seat, 'since_ago' => self::ago($active->since), ...Arr::except(self::contactOf($active), 'refused')];
     }
 
     /**
-     * When it was last heard of, and how many operations it had left then: null if nobody knows.
+     * When it was last heard of, and how many operations it had then, to send or refused: null if nobody knows.
      *
-     * @return array{seen_ago: ?int, queued: ?int}
+     * @return array{seen_ago: ?int, queued: ?int, refused: ?int}
      */
     private static function contactOf(object $row): array
     {
-        ['ago' => $ago, 'queued' => $queued] = Presence::ofDevice(Role::from($row->role), $row->device);
+        ['ago' => $ago, 'queued' => $queued, 'refused' => $refused] = Presence::ofDevice(Role::from($row->role), $row->device);
         if ($ago === null && $row->seen_at !== null) {
-            [$ago, $queued] = [self::ago($row->seen_at), $row->queued];
+            [$ago, $queued, $refused] = [self::ago($row->seen_at), $row->queued, $row->refused];
         }
         // An app made before the seats is only heard of by its role.
         $ofRole = $row->replaced_at === null ? Presence::ago(Role::from($row->role)) : null;
         if ($ofRole !== null && ($ago === null || $ofRole < $ago - 1000)) {
-            [$ago, $queued] = [$ofRole, null];
+            [$ago, $queued, $refused] = [$ofRole, null, null];
         }
 
-        return ['seen_ago' => $ago, 'queued' => $queued];
+        return ['seen_ago' => $ago, 'queued' => $queued, 'refused' => $refused];
     }
 
     private static function ago(int $time): int
@@ -184,7 +207,7 @@ final class Seats
     /** @param Collection<int, object> $rows */
     private static function activeIn(Collection $rows, Role $role): ?object
     {
-        return $rows->firstWhere('role', $role->value);
+        return $rows->whereNull('replaced_at')->firstWhere('role', $role->value);
     }
 
     /** @param Collection<int, object> $rows */

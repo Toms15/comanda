@@ -103,6 +103,11 @@ final class OperationIntake
             return;
         }
 
+        if ($this->device === null && $operation->generation === 0) {
+            // An older app that has gone back to work on the device that has the seat drops its generation: without it what it decides
+            // would be stored and never count. Everybody has it from the log, so they all agree.
+            $operation = $operation->withGeneration(Seats::generationOf($operation->author, $operation->device));
+        }
         $this->log->appendOperation($operation);
         $this->flagReplaced($operation);
         match ($operation->type) {

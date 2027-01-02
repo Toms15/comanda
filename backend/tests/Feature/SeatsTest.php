@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\Role;
+use App\Models\Product;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -259,4 +260,107 @@ test('the generation goes through the log as it was sent, and an operation that 
     unset($closing['generation']);
     send([$closing])->assertJsonCount(1, 'accepted');
     expect(anomalies())->toBe([]);
+});
+
+test('a device that has never had the seat but still has something to send is waited for, until it has sent it', function () {
+    syncFrom(TABLET_A);
+    $evening = from(TABLET_B, opening());
+    $left = ['role' => 'cashier', 'replaced_ago' => null, 'seen_ago' => 0, 'queued' => 6, 'refused' => 0];
+    syncFrom(TABLET_B, ['queued' => 7], [$evening])->assertJsonPath('seat.active', false);
+    expect(awaited())->toHaveCount(1)->and(awaited()[0])->toMatchArray($left);
+    syncFrom(TABLET_C, role: Role::Operator)->assertJsonPath('awaited.0', awaited()[0]);
+    Cache::flush();
+    expect(awaited()[0])->toMatchArray($left);
+    // It changes nothing for the one at work, and it is not one that was replaced.
+    syncFrom(TABLET_A, ['generation' => 0, 'holding' => true])->assertJsonPath('seat.active', true);
+    send([from(TABLET_B, order($evening['id']))])->assertJsonCount(1, 'accepted');
+    expect(array_column(anomalies(), 0))->toBe(['replaced-device']);
+
+    syncFrom(TABLET_B, ['generation' => 0, 'holding' => false, 'queued' => 0]);
+    expect(awaited())->toBe([]);
+    // With nothing left it is nobody to wait for.
+    syncFrom(TABLET_C, ['queued' => 1], [from(TABLET_C, order($evening['id'], ['number' => 2]))]);
+    syncFrom(TABLET_C, ['generation' => 0, 'holding' => false, 'queued' => 0]);
+    expect(awaited())->toBe([]);
+});
+
+test('the admin can stop waiting also for one that has never had the seat, and it can still take it', function () {
+    syncFrom(TABLET_A);
+    syncFrom(TABLET_B, ['queued' => 7]);
+    $this->actingAs(User::factory()->create(['role' => Role::Admin]))->postJson('/api/admin/awaited/'.awaited()[0]['id'].'/dismiss')->assertOk();
+    syncFrom(TABLET_B, ['generation' => 0, 'holding' => false, 'queued' => 7]);
+    expect(awaited())->toBe([]);
+
+    takeOver(TABLET_B, 0, 0)->assertOk()->assertJsonPath('seat.generation', 1);
+    takeOver(TABLET_A, 1, 1)->assertOk();
+    expect(array_column(awaited(), 'replaced_ago'))->toBe([0]);
+});
+
+test('a replaced device whose operations were refused is waited for: they can be tried again', function () {
+    $evening = from(TABLET_A, opening());
+    syncFrom(TABLET_A);
+    takeOver(TABLET_B, 0, 0);
+    syncFrom(TABLET_A, ['generation' => 1, 'holding' => false, 'queued' => 2, 'refused' => 0], [$evening, [...from(TABLET_A, order($evening['id'])), 'at' => 'x']])
+        ->assertJsonCount(1, 'refused');
+    expect(awaited())->toHaveCount(1)->and(awaited()[0])->toMatchArray(['queued' => 0, 'refused' => 1]);
+    syncFrom(TABLET_A, ['generation' => 1, 'holding' => false, 'queued' => 0, 'refused' => 1]);
+    expect(awaited())->toHaveCount(1);
+    syncFrom(TABLET_A, ['generation' => 1, 'holding' => false, 'queued' => 0, 'refused' => 0]);
+    expect(awaited())->toBe([]);
+});
+
+describe('an older app on the device at work after a takeover', function () {
+    beforeEach(function () {
+        $this->product = Product::factory()->create()->id;
+        $this->evening = from(TABLET_A, opening());
+        $this->order = from(TABLET_A, order($this->evening['id']));
+        syncFrom(TABLET_A, operations: [$this->evening, $this->order]);
+        syncFrom(TABLET_A, role: Role::Operator);
+        foreach ([Role::Cashier, Role::Operator] as $role) {
+            takeOver(TABLET_B, 0, 0, $role)->assertOk();
+        }
+        // What it had decided with the newer app.
+        syncFrom(TABLET_B, ['generation' => 1, 'holding' => true], [from(TABLET_B, reopening($this->evening['id'], 2, ['generation' => 1]))]);
+        syncFrom(TABLET_B, ['generation' => 1, 'holding' => true], [
+            from(TABLET_B, status($this->order['id'], 'preparing', 1, ['generation' => 1])),
+            from(TABLET_B, productStatus($this->product, 'sold_out', 1) + ['generation' => 1]),
+        ], Role::Operator);
+        $this->state = fn () => [
+            DB::table('evenings')->value('closed'), DB::table('orders')->value('status'), DB::table('product_states')->value('status'),
+        ];
+    });
+
+    test('goes on deciding, and everybody is told the generation the server has given', function () {
+        $closing = from(TABLET_B, closing($this->evening['id'], 3));
+        $decisions = [from(TABLET_B, status($this->order['id'], 'ready', 2)), from(TABLET_B, load($this->product, 5, 2))];
+        foreach (range(1, 2) as $_) {
+            send([$closing])->assertJson(['accepted' => [$closing['id']]]);
+            send($decisions, Role::Operator)->assertJsonCount(2, 'accepted');
+        }
+        expect(($this->state)())->toBe([1, 'ready', 'available']);
+        foreach ([$closing, ...$decisions] as $operation) {
+            expect(json_decode(DB::table('sync_log')->where('operation_id', $operation['id'])->value('data'), true))->toEqual([...$operation, 'generation' => 1]);
+        }
+        expect(anomalies())->toBe([]);
+
+        // An old one that arrives late does not prevail over them.
+        syncFrom(TABLET_B, ['generation' => 1, 'holding' => true], [from(TABLET_B, productStatus($this->product, 'sold_out', 1) + ['generation' => 1])], Role::Operator);
+        expect(($this->state)())->toBe([1, 'ready', 'available']);
+    });
+
+    test('but not in place of another device, nor for what a newer app had made before', function () {
+        send([from(TABLET_A, closing($this->evening['id'], 3))]);
+        send([from(TABLET_A, status($this->order['id'], 'ready', 2))], Role::Operator);
+        syncFrom(TABLET_B, ['generation' => 1, 'holding' => true], [from(TABLET_B, load($this->product, 5, 2))], Role::Operator);
+        expect(($this->state)())->toBe([0, 'preparing', 'sold_out']);
+    });
+});
+
+test('with the seats lost, who asks without knowing of anybody gets one again', function () {
+    syncFrom(TABLET_A);
+    takeOver(TABLET_B, 0, 0);
+    DB::table('seats')->delete();
+    syncFrom(TABLET_A, ['generation' => 1, 'holding' => false])->assertJsonMissingPath('seat');
+    takeOver(TABLET_A, 1, 1)->assertConflict()->assertJsonPath('seat', null);
+    takeOver(TABLET_A, 1, null)->assertOk()->assertJsonPath('seat', ['role' => 'cashier', 'active' => true, 'generation' => 2]);
 });
