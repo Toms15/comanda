@@ -36,6 +36,14 @@ _Avoid_: Errore, operazione persa
 Il codice con cui la cassa passa un ordine all'operatore senza rete. Un ordine molto lungo ne ha più d'uno, numerati. «Mostrato» non vuol dire letto: lo è solo quando l'ordine risulta ricevuto.
 _Avoid_: Scontrino, ricevuta
 
+**QR di annullamento**:
+Il codice con cui la cassa dice all'operatore, senza rete, che un ordine è annullato. Vale anche se l'operatore non ha ancora ricevuto l'ordine.
+_Avoid_: QR dell'ordine, storno
+
+**QR delle scorte**:
+Il codice con cui l'operatore passa alla cassa carichi, correzioni, conteggi e stati dei prodotti che la cassa potrebbe non avere ancora. Nell'app è «QR per la cassa».
+_Avoid_: Inventario, listino
+
 **Ordine importato**:
 Un ordine che l'operatore ha letto dal QR. È lo stesso ordine della cassa, e lo può portare al server chiunque dei due si colleghi per primo.
 _Avoid_: Copia, ordine dell'operatore

@@ -184,11 +184,24 @@ A: ________ B: ________ Luce: ________
 | 37 | Chiudi l'app su B e conferma un ordine su A | Entro 15 secondi in alto compare «Mostra QR», senza spostare i prodotti | |
 | 38 | Metti A e B in modalità aereo e riapri B. Su A conferma un ordine con 8 prodotti, nome e nota con accenti ed emoji, poi tocca **Mostra QR**. Su B tocca **Scansiona QR** e inquadralo | Si legge in pochi secondi: «Importato», con numero, nome e nota giusti. La spia della fotocamera si spegne | |
 | 39 | Conferma altri due ordini. Su A tocca **Mostra QR** in alto e poi **Fatto, prossimo ordine**; su B **Scansiona il prossimo** | Gli ordini passano uno dopo l'altro. Su A diventano «QR mostrato» e in alto resta «N senza conferma», che sparisce quando B torna in rete | |
-| 40 | Rileggi uno di questi QR, poi inquadra un QR qualsiasi, per esempio di una confezione | «Già presente», poi «Non è un ordine» | |
+| 40 | Rileggi uno di questi QR, poi inquadra un QR qualsiasi, per esempio di una confezione | «Già presente», poi «Non è un QR della cassa» | |
 | 41 | Se il listino lo permette, fai un ordine con oltre 20 prodotti diversi e leggi tutti i suoi QR | B dice quali mancano e salva solo alla fine | |
 | 42 | Su B tocca **Inizia** su un ordine letto. Togli la modalità aereo prima a B, poi ad A | Su A c'è un solo ordine, «In preparazione» e «Ricevuto dall'operatore» | |
 | 43 | Ripeti la 38 e la 42 collegando prima A, poi B | Come sopra | |
 | 44 | Su B apri **Scansiona QR**, passa a un'altra app e torna; poi tocca **Chiudi** | Fuori dall'app la spia è spenta, al ritorno l'immagine riparte, alla chiusura si spegne | |
+
+### Annullamenti e scorte con il QR (#21)
+
+Con gli stessi dispositivi: A cassa con una serata aperta, B operatore. Nel listino serve un prodotto con quantità limitata.
+
+| | Prova | Risultato atteso | Esito |
+| --- | --- | --- | --- |
+| 45 | Con la rete, conferma un ordine su A e tocca **Inizia** su B. Metti A e B in modalità aereo. Su A annulla l'ordine scrivendo un motivo, poi tocca **Mostra QR**; su B **Scansiona QR** e inquadralo | Il QR di A è intitolato «Annullamento». B dice «Ordine annullato. Smetti di prepararlo», e la scheda mostra il motivo finché non tocchi **Ho visto** | |
+| 46 | Ancora senza rete, su A conferma un ordine, non farlo leggere, annullalo e fai leggere il QR di annullamento | B mostra numero e nome e dice che l'ordine non è ancora arrivato. Se chiudi senza toccare **Ho visto**, resta l'avviso rosso, anche riaprendo l'app | |
+| 47 | Su B apri **Scorte**, carica 20 pezzi di un prodotto e segna «Esaurito» un altro; poi tocca **QR per la cassa**. Su A, con un ordine cominciato, apri **Ordini**, tocca **Scansiona QR** e inquadralo | «Scorte aggiornate» con i due prodotti. In **Vendita** le disponibilità sono cambiate e l'ordine cominciato è ancora lì | |
+| 48 | Rileggi lo stesso QR, poi su A inquadra un QR d'ordine mostrato da un altro dispositivo o fotografato | «Niente di nuovo», poi «Questo QR è per l'operatore» | |
+| 49 | Togli la modalità aereo prima ad A, poi a B | La coda si svuota su entrambi, i 20 pezzi contano una volta sola e l'annullamento compare una volta sola | |
+| 50 | Ripeti la 47 e la 49 collegando prima B, poi A | Come sopra | |
 
 ## 4. Chiudere
 
