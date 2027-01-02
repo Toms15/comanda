@@ -2,7 +2,7 @@ import { computed, onScopeDispose, shallowRef, watch, type Ref } from 'vue'
 import type { Contact } from './contact'
 import type { TrackedOrder } from './delivery'
 import { isOpen } from './open-orders'
-import { createPassing } from './passing'
+import { createPassing, type Reach } from './passing'
 import type { SyncStatus } from './sync'
 
 /** The operator's device asks for news every 3 seconds: after this long, something is wrong. */
@@ -12,13 +12,14 @@ type Options = {
   orders: Readonly<Ref<TrackedOrder[] | undefined>>
   status: Readonly<Ref<SyncStatus>>
   operator: Readonly<Ref<Contact>>
+  reach: Readonly<Ref<Reach>>
   /** These cancellations have got to the operator through the server. */
   pass: (orderIds: string[]) => void
 }
 
 /**
- * Whether the operator has still to be told of the cancellation. Nobody says that they have received it: it goes by when they last asked
- * the server for news. Once the order is delivered there is nothing left to stop.
+ * Whether the operator has still to be told of the cancellation. Nobody says that they have received it: it goes by how much
+ * of the server's log they have saved. Once the order is delivered there is nothing left to stop.
  */
 const isCancelToPass = ({ cancellation, cancelToPass, status }: TrackedOrder) => cancellation !== null && cancelToPass && status !== 'delivered'
 
@@ -34,7 +35,7 @@ export type QrOffers = { waiting: Readonly<Ref<TrackedOrder[]>>; toShow: Readonl
  * Once offered an order stays so until the operator has it: with a network that comes and goes nothing flashes. The time runs from
  * when this screen has first seen it waiting, and not by any clock, which may be wrong or be changed.
  */
-export function useQrOffers({ orders, status, operator, pass }: Options): Pick<QrOffers, 'waiting' | 'toShow'> {
+export function useQrOffers({ orders, status, operator, reach, pass }: Options): Pick<QrOffers, 'waiting' | 'toShow'> {
   const since = new Map<string, number>()
   const offered = shallowRef<ReadonlySet<string>>(new Set())
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -50,10 +51,8 @@ export function useQrOffers({ orders, status, operator, pass }: Options): Pick<Q
   })
 
   const follow = createPassing()
-  // Each answer of the server brings another contact, even when nothing has changed.
-  watch(operator, (contact) => {
-    if (contact.state === 'unknown' || contact.state === 'never') return
-    const passed = follow(missing.value.flatMap(({ id, cancelDelivery }) => (cancelDelivery === 'server' ? id : [])), contact.ago)
+  watch(reach, (reach) => {
+    const passed = follow(missing.value.flatMap(({ id, cancelDelivery }) => (cancelDelivery === 'server' ? id : [])), reach)
     if (passed.length > 0) pass(passed)
   })
 

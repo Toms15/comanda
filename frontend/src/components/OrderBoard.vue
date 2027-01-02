@@ -88,11 +88,9 @@ watch([stockOpen, scanning], ([stock, scan]) => {
 })
 const toPass = useLive(store.stockToPass)
 const follow = createPassing()
-// Each answer of the server brings another contact, even when nothing has changed.
-watch(sync.cashier, async (contact) => {
-  if (contact.state === 'unknown' || contact.state === 'never') return
+watch(sync.reach, async (reach) => {
   try {
-    const passed = follow((await store.stockToPass()).onServer, contact.ago)
+    const passed = follow((await store.stockToPass()).onServer, reach)
     if (passed.length > 0) await store.passStock(passed)
   } catch (error) {
     console.error('Stock not passed', error)

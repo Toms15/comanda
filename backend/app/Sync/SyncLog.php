@@ -69,6 +69,11 @@ final class SyncLog
         ]);
     }
 
+    public static function has(int $cursor): bool
+    {
+        return DB::table('sync_log')->where('id', $cursor)->exists();
+    }
+
     /**
      * Null when the log does not hold the entry at the cursor. Entries are never deleted, so the device received it from
      * a log that is no longer this one, for example before a backup was restored.

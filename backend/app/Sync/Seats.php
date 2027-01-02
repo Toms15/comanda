@@ -102,6 +102,12 @@ final class Seats
         return $active !== null && $active->device !== $device && ($identified || self::rowOf($rows, $role, $device)?->since !== null);
     }
 
+    /** Null if nobody has the seat, or if there are no seats yet. */
+    public static function deviceAtWork(Role $role): ?string
+    {
+        return self::activeIn(self::rows() ?? collect(), $role)?->device;
+    }
+
     /** That of the seat of this device, or 0 if it does not have it. */
     public static function generationOf(Role $role, string $device): int
     {

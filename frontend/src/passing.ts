@@ -1,22 +1,26 @@
-/** Two rounds of the other device: the answer to one may have been lost. */
-const MARGIN_MS = 5000
+/**
+ * Up to where the log of the server is known, at its last answer: to this device, and to the one at work in the other role, which has
+ * saved everything up to there. Null if it is not known, or there is more to receive.
+ */
+export type Reach = { mine: number | null; theirs: number | null }
 
 /**
- * What the other device can be taken to have received from the server. Nobody says it: it is known only that a thing is on the server, and
- * when the other device last asked for news. So it has to have asked well after the thing was there. In doubt it has not. The time is not
- * that of the clock, which may be put right just when the network comes back, and after a restart everything starts again.
+ * What the other device has received from the server. It asks for the news after a cursor, which it moves only when it saves them: an
+ * answer that gets lost moves nothing. So it has a thing if its cursor has got to where the log was when this device first knew that the
+ * thing was on the server. In doubt it has not, and after a restart everything starts again.
  */
-export function createPassing(now = () => performance.now()) {
+export function createPassing() {
   const since = new Map<string, number>()
-  let before = now()
-  /** At each answer of the server. `onServer` is all there is to follow, `ago` how long before that answer the other device had asked. */
-  return (onServer: string[], ago: number | null): string[] => {
-    // The answer may have taken long to get here: what is sure is that the server gave it after the one before.
-    const answered = before
-    before = now()
+  /** At each answer of the server. `onServer` is all there is to follow, as of that answer. */
+  return (onServer: string[], { mine, theirs }: Reach): string[] => {
+    // It may be receiving another log: where things were in the one before says nothing.
+    if (mine === null) {
+      since.clear()
+      return []
+    }
     const ids = new Set(onServer)
     for (const id of since.keys()) if (!ids.has(id)) since.delete(id)
-    for (const id of ids) if (!since.has(id)) since.set(id, before)
-    return ago === null ? [] : onServer.filter((id) => answered - ago >= since.get(id)! + MARGIN_MS)
+    for (const id of ids) if (!since.has(id)) since.set(id, mine)
+    return theirs === null ? [] : onServer.filter((id) => theirs >= since.get(id)!)
   }
 }

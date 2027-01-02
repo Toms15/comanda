@@ -5,9 +5,10 @@ import type { Clock } from './clock'
 import type { LocalStore } from './local-store'
 import { followContact, type Contact } from './contact'
 import { OPERATION_TYPES, senderOf, type Queued } from './operations'
+import type { Reach } from './passing'
 import { readAwaited, readSeat, type Awaited, type Rival, type SeatRequest } from './seat'
 import type { Role } from './session'
-import { isOurRefusal, readAnswers, readSeen, readSyncPage, readTypes, type SyncPage } from './sync-page'
+import { isOurRefusal, readAnswers, readSeen, readTheirCursor, readSyncPage, readTypes, type SyncPage } from './sync-page'
 
 /** The outcome of the last attempt, never a guess: `waiting` until there is one. */
 export type SyncStatus =
@@ -33,6 +34,8 @@ export type Sync = {
   operator: Readonly<Ref<Contact>>
   /** The same of the cashier, only for the operator. */
   cashier: Readonly<Ref<Contact>>
+  /** What the device at work in the other role has saved of the log, as of the last answer: another object at each of them. */
+  reach: Readonly<Ref<Reach>>
   /**
    * The server is taking long to answer, or did the last time: what it said before may no longer be true. The status says so
    * only when the attempt is given up.
@@ -78,6 +81,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
   const status = shallowRef<SyncStatus>('waiting')
   const operator = shallowRef<Contact>({ state: 'unknown' })
   const cashier = shallowRef<Contact>({ state: 'unknown' })
+  const reach = shallowRef<Reach>({ mine: null, theirs: null })
   const rival = shallowRef<Rival | null>(null)
   const awaited = shallowRef<Awaited[]>([])
   const slow = shallowRef(false)
@@ -148,6 +152,8 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
       const seen = readSeen(data)
       operator.value = followContact(operator.value, seen.operator, answeredAt)
       cashier.value = followContact(cashier.value, seen.cashier, answeredAt)
+      // What was sent is already in the log of this page. While everything is received again it is not known what the server has lost.
+      reach.value = { mine: page.more || rebuild ? null : page.cursor, theirs: readTheirCursor(data) }
       awaited.value = readAwaited(data, answeredAt)
       const seat = readSeat(data)
       const seated = seat === null || seat.active
@@ -228,6 +234,7 @@ export function createSync({ send, store, exclusive, clock }: Options): Sync {
     status: readonly(status),
     operator: readonly(operator),
     cashier: readonly(cashier),
+    reach: readonly(reach),
     rival: readonly(rival),
     awaited: readonly(awaited),
     slow: readonly(slow),

@@ -117,7 +117,10 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
   }
   const describeSeat = (role: string) => ({ role, active: !kitchen.rival, generation: kitchen.generation, ...kitchen.rival })
   const receive = (id: string) => arrive(operation(crypto.randomUUID(), 'order.received', 'operator', now, { order_id: id }))
-  const kitchen = { offline: false, silent: false, refuse: false, operatorSeenAgo: 1000 as number | null, cashierSeenAgo: 1000 as number | null, generation: 0, rival: null as Rival | null, awaited: [] as object[], replace, adjust, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, changeEvening, create, load, mark, correct, reprice }
+  /** Up to where the other device has saved: what there was at the last answer, unless it is away or `lost`. */
+  let [reached, before] = [0, 0]
+  /** `lost`: the other device asks, but the answers do not get there. */
+  const kitchen = { lost: false, offline: false, silent: false, refuse: false, operatorSeenAgo: 1000 as number | null, cashierSeenAgo: 1000 as number | null, generation: 0, rival: null as Rival | null, awaited: [] as object[], replace, adjust, receive, sent: [] as { id: string; type: string; data: Record<string, unknown> }[], status, cancel, changeEvening, create, load, mark, correct, reprice }
   await page.route('**/api/sync', (route) => {
     if (kitchen.offline) return route.abort()
     // The app gives up by itself.
@@ -128,7 +131,10 @@ export async function openKitchen(page: Page, examples: Example[], { stock = [],
     const answers = kitchen.refuse ? { accepted: [], refused: ids.map((id) => ({ id, reason: 'malformed' })) } : { accepted: ids, refused: [] }
     const news = entries.slice(cursor, cursor + pageSize)
     const next = cursor + news.length
-    return route.fulfill({ json: { ...answers, entries: news, cursor: next, more: next < entries.length, operator_seen_ago: kitchen.operatorSeenAgo, cashier_seen_ago: kitchen.cashierSeenAgo, awaited: kitchen.awaited, seat: describeSeat(seat.role) } })
+    const isThere = ((role === 'operator' ? kitchen.cashierSeenAgo : kitchen.operatorSeenAgo) ?? Infinity) < 15_000
+    if (isThere && !kitchen.lost) reached = before
+    before = entries.length
+    return route.fulfill({ json: { ...answers, operator_cursor: reached, cashier_cursor: reached, entries: news, cursor: next, more: next < entries.length, operator_seen_ago: kitchen.operatorSeenAgo, cashier_seen_ago: kitchen.cashierSeenAgo, awaited: kitchen.awaited, seat: describeSeat(seat.role) } })
   })
   await page.route('**/api/takeover', (route) => {
     if (kitchen.offline) return route.abort()

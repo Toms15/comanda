@@ -120,10 +120,21 @@ test('without network the cashier is offered the QR of a cancellation first, tol
   await expect(dialog(page)).not.toContainText('Annullamento')
   await button(page, 'Fatto').click()
   await expect(page.getByRole('button', { name: 'senza conferma' })).toHaveText(/^2 senza conferma/)
-  // Once the operator has asked the server for news well after it was there, nothing is left to show.
+  // Once the operator has received it from the server, nothing is left to show.
   kitchen.offline = false
   kitchen.receive('a0000000-0000-4000-8000-000000000001')
   await expect(page.getByRole('button', { name: 'senza conferma' })).toBeHidden({ timeout: 20_000 })
+})
+
+test('a cancellation whose answers the operator loses is offered all the same, although they go on asking, until they have it', async ({ page }) => {
+  const kitchen = await openKitchen(page, [{ customer: 'Ada', status: 'preparing' }], { stock: SALAMELLA, role: 'cashier' })
+  await isOnline(page)
+  kitchen.lost = true
+  kitchen.cancel(1)
+  await expect(offer(page)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText('Online', { exact: true }).first()).toBeVisible()
+  kitchen.lost = false
+  await expect(offer(page)).toBeHidden({ timeout: 10_000 })
 })
 
 test('the cashier reads the stock with an order in progress, which stays as it was, and is told once', async ({ page }) => {

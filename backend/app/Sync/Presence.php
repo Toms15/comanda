@@ -32,10 +32,27 @@ final class Presence
         return is_numeric($seenAt) ? max(0, now()->getTimestampMs() - (int) $seenAt) : null;
     }
 
-    /** `queued`: how many operations it still has to send after this answer, and `refused` those the server has refused. Null if it is not known. */
-    public static function recordDevice(Role $role, string $device, ?int $queued, ?int $refused): void
+    /**
+     * Up to which entry of the log the device at work has saved everything, or null if nobody knows. Not what it has been sent: the
+     * answer may have been lost. A backup restored in the meantime may not have that entry: then it is of another log, and says nothing.
+     */
+    public static function savedUpTo(Role $role): ?int
     {
-        rescue(fn () => Cache::forever(self::key($role, $device), ['at' => now()->getTimestampMs(), 'queued' => $queued, 'refused' => $refused]));
+        return rescue(function () use ($role) {
+            $device = Seats::deviceAtWork($role);
+            $cursor = $device === null ? null : Cache::get(self::key($role, $device))['cursor'] ?? null;
+
+            return $cursor !== null && SyncLog::has($cursor) ? $cursor : null;
+        });
+    }
+
+    /**
+     * `queued`: how many operations it still has to send after this answer, and `refused` those the server has refused. `cursor`: up to
+     * where it has saved the log. Null if it is not known.
+     */
+    public static function recordDevice(Role $role, string $device, ?int $queued, ?int $refused, ?int $cursor): void
+    {
+        rescue(fn () => Cache::forever(self::key($role, $device), ['at' => now()->getTimestampMs(), 'queued' => $queued, 'refused' => $refused, 'cursor' => $cursor]));
     }
 
     /**

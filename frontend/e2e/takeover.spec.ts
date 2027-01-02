@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { closeOtherDevices, openAdmin } from './admin'
+import { fakeCamera, frame } from './camera'
 import { cart, nameField, tile, unique } from './cashier'
-import { openDevice, panel, question, sell, takeOver } from './devices'
+import { enter, openDevice, panel, question, sell, takeOver } from './devices'
 import { loginAsDevice } from './login'
 import { readyOffline, syncNow } from './offline'
 
@@ -87,4 +88,54 @@ test('another device takes the place of the cashier: nothing paid is lost, and t
   expect(await number(old)).toBe(start + 3)
   await syncNow(next)
   await expect(panel(next)).toHaveText('Questo dispositivo è stato sostituito')
+})
+
+test('a load whose answers the cashier loses stays in the QR, although they go on asking, and they read it there', async ({ page, browser }) => {
+  test.setTimeout(90_000)
+  const product = unique('Arancina')
+  await (await openAdmin(browser)).addProduct(product, 250, { initial_quantity: 2 })
+  await fakeCamera(page)
+  await enter(page, 'cashier')
+  const operator = await openDevice(browser, 'operator')
+  await expect(tile(page, product)).toContainText('2 pz', { timeout: 10_000 })
+  await operator.getByRole('button', { name: 'Scorte' }).click()
+  const stock = operator.getByRole('dialog', { name: 'Scorte', exact: true })
+  await stock.getByRole('button', { name: product }).click()
+  const forCashier = stock.getByRole('button', { name: /^QR per la cassa/ })
+  // With the network nobody has to do anything: what the other tests have loaded is already there.
+  await expect(forCashier).toHaveText(/0 prodotti/, { timeout: 20_000 })
+
+  let asked = 0
+  await page.route('**/api/sync', async (route) => {
+    expect((await route.fetch()).status()).toBe(200)
+    asked++
+    await route.abort()
+  })
+  await stock.getByRole('button', { name: 'Carica 20', exact: true }).click()
+  await expect(forCashier).toHaveText(/1 prodotto/)
+  await expect(operator.getByText('Operazioni in coda: 0')).toBeVisible()
+  for (let round = 0; round < 4; round++) {
+    const before = asked
+    await syncNow(page)
+    await expect.poll(() => asked).toBeGreaterThan(before)
+    await operator.waitForResponse('**/api/sync')
+  }
+  await expect(forCashier).toHaveText(/1 prodotto/)
+  await expect(tile(page, product)).toContainText('2 pz')
+
+  await forCashier.click()
+  await page.getByRole('button', { name: /^Ordini/ }).click()
+  await page.getByRole('button', { name: 'Scansiona QR' }).click()
+  await frame(page, await operator.getByRole('img', { name: 'QR delle scorte' }).screenshot())
+  await expect(page.getByRole('region', { name: 'Esito' })).toContainText(`${product}: 20 pezzi pronti`)
+  await page.getByRole('dialog').getByRole('button', { name: 'Chiudi' }).first().click()
+  await page.getByRole('button', { name: 'Vendita' }).click()
+  await expect(tile(page, product)).toContainText('22 pz')
+  await operator.getByRole('button', { name: 'Fatto', exact: true }).click()
+
+  await page.unroute('**/api/sync')
+  await syncNow(page)
+  await expect(forCashier).toHaveText(/0 prodotti/, { timeout: 20_000 })
+  await expect(page.getByText('Operazioni in coda: 0')).toBeVisible()
+  await expect(tile(page, product)).toContainText('22 pz')
 })

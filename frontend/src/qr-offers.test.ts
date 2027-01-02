@@ -3,6 +3,7 @@ import { effectScope, nextTick, shallowRef, type EffectScope } from 'vue'
 import type { Contact } from './contact'
 import type { Delivery, TrackedOrder } from './delivery'
 import { useQrOffers } from './qr-offers'
+import type { Reach } from './passing'
 import type { SyncStatus } from './sync'
 
 let scope: EffectScope
@@ -23,9 +24,10 @@ function open(...list: TrackedOrder[]) {
   const orders = shallowRef<TrackedOrder[] | undefined>(list)
   const status = shallowRef<SyncStatus>('online')
   const operator = shallowRef<Contact>(here)
+  const reach = shallowRef<Reach>({ mine: null, theirs: null })
   const passed: string[][] = []
-  const offers = scope.run(() => useQrOffers({ orders, status, operator, pass: (ids) => passed.push(ids) }))!
-  return { orders, status, operator, passed, offered: () => offers.waiting.value.map(({ number }) => number), toShow: () => offers.toShow.value.map(({ number }) => number) }
+  const offers = scope.run(() => useQrOffers({ orders, status, operator, reach, pass: (ids) => passed.push(ids) }))!
+  return { orders, status, operator, reach, passed, offered: () => offers.waiting.value.map(({ number }) => number), toShow: () => offers.toShow.value.map(({ number }) => number) }
 }
 
 test('an order not received within 15 seconds is offered, whatever the clock says', async () => {
@@ -107,24 +109,27 @@ test('cancellations come before the orders, as soon as the network is missing, u
   expect(toShow()).toEqual([2, 6, 1])
 })
 
-test('a cancellation is offered at once if refused, and otherwise only if the operator does not ask the server for it', async () => {
-  const { orders, operator, offered, passed } = open()
+test('a cancellation is offered at once if refused, and otherwise only if the operator does not get it from the server', async () => {
+  const { orders, operator, reach, offered, passed } = open()
   orders.value = [cancelled(1, 'refused'), cancelled(2, 'server'), cancelled(3, 'queued')]
-  const answer = async (ms: number, ago = 1000) => {
+  const answer = async (ms: number, theirs: number, ago = 1000) => {
     await vi.advanceTimersByTimeAsync(ms)
     operator.value = { state: 'here', seenAt: 0, ago }
+    reach.value = { mine: 7, theirs }
     await nextTick()
   }
-  await answer(0)
+  await answer(0, 6)
   expect(offered()).toEqual([1])
-  await answer(3000)
-  await answer(3000)
+  // They ask, but the answers are lost.
+  await answer(3000, 6)
+  await answer(3000, 6)
+  await answer(3000, 6)
   expect(passed).toEqual([])
-  await answer(3000)
+  await answer(3000, 7)
   // Only what was there to be asked for.
   expect(passed).toEqual([['2']])
   orders.value = [cancelled(1, 'refused'), cancelled(2, 'server', { cancelToPass: false }), cancelled(3, 'queued')]
-  await answer(20_000, 30_000)
+  await answer(20_000, 7, 30_000)
   expect(offered()).toEqual([1, 3])
   expect(passed).toHaveLength(1)
 })

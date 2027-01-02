@@ -72,6 +72,14 @@ export function readSeen(data: unknown): { operator?: number | null; cashier?: n
   return { operator, cashier }
 }
 
+const saved = z.object({ operator_cursor: z.optional(z.nullable(count)), cashier_cursor: z.optional(z.nullable(count)) })
+
+/** Up to where the device at work in the other role has saved the log. Null also if the server does not say it, as an older one. */
+export function readTheirCursor(data: unknown): number | null {
+  const { operator_cursor: operator, cashier_cursor: cashier } = saved.safeParse(data).data ?? {}
+  return operator ?? cashier ?? null
+}
+
 const ourRefusal = z.object({ message: z.literal('') })
 
 /**
